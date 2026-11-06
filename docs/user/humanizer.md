@@ -77,7 +77,8 @@ mind when setting client deadlines.
 
 Priority 130 permits rewrite demand to borrow VRAM from the voice subprocess.
 The 11,000 MB scheduling estimate retains the 1,500 MB BGE embedding, 700 MB
-reranker, and 2,600 MB GTE members within the 16,384 MB group budget. Orpheus
+reranker, and 2,600 MB GTE members within the 16,384 MB group budget (GTE is 2,400 MB on the
+llama.cpp b11847 runtime, S8). Orpheus
 may unload during rewrites. The full resident set during the rewrite probe peaked at 13,492.8 MiB, leaving about 2.8 GiB
 of physical headroom.
 The group uses a five-second `gpu.swapCooldown` override. The controller honors

@@ -54,7 +54,11 @@ spec:
     # admits this lane; priority only orders VRAM admission under contention.
     priority: 114
     count: 1
-    vramEstimateMB: 2600
+    # 2,600 on llama.cpp b11335. S8 (2026-11-05): b11847 skips the LM head and
+    # logits buffer for pooled embeddings; peak 2,071 -> 1,834 MiB per process
+    # (KFD, canary row gfx906-llamacpp-b11847-2026-11-05), so -200 with the same
+    # headroom rule as before.
+    vramEstimateMB: 2400
   serverless:
     enabled: true
     # Warm-pinned: this is the default write-path embedder for loom-core
