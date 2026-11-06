@@ -39,8 +39,12 @@ metadata:
     # (spec.runtime.image). The verdict MR rewrites the evidence to the
     # row's verdict on a PASS; a FAIL reverts the MR that added these three
     # keys (.loom/32-iteration-plan-d5a-diarize-job-2026-11-01.md).
-    flexinfer.ai/backend-certificate-pyannote-speaker-diarization: registry.harbor.lan/flexinfer/runtime@sha256:cb4c8dc3c2bd55e0a5935642ed71b06d6fa1236ddd00f15b73627c1660359bc5
-    flexinfer.ai/backend-certificate-pyannote-speaker-diarization-since: "2026-11-02T18:43:35Z"
+    # 2026-11-06: re-issued on the master rebuild 13e8d6aa after the first
+    # window (cb4c8dc3, !1262) failed its warm-up load with "unknown backend:
+    # pyannote": that image's flexinfer-runtime predated the backend. Same
+    # provisional evidence; KT-DIAR has still not run.
+    flexinfer.ai/backend-certificate-pyannote-speaker-diarization: registry.harbor.lan/flexinfer/runtime@sha256:13e8d6aa73e581dbc1ddfa970ef48c54a6dcc437da709c28157dc6b67a9ffa3f
+    flexinfer.ai/backend-certificate-pyannote-speaker-diarization-since: "2026-11-06T22:59:29Z"
     flexinfer.ai/backend-certificate-pyannote-speaker-diarization-evidence: ".loom/60-validation-matrix.md#gfx906-diarize-job-2026-11-xx (provisional: KT-DIAR window, verdict pending)"
 spec:
   architecture: gfx906

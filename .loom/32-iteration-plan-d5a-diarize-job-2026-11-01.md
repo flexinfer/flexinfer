@@ -73,6 +73,18 @@ features), or keep two rolls (simpler rollback). This plan assumes two.
 
 ## Window as prepared 2026-11-02 (replaces W1–W6; W7–W8 amended)
 
+> **Refresh 2026-11-06.** The first window ran G1 and G2 (!1255, !1261). G3 (!1262) then failed its
+> warm-up: `runtime load failed (status 500): {"error":"unknown backend: pyannote"}`. The
+> `flexinfer-runtime` in `cb4c8dc3` (and its base `6fc6fcbd`, built from `5ca58769`) predates the
+> backend `f9a9bdfc4`. !1262 was reverted in !1321. The rebuilt image is
+> `runtime@sha256:13e8d6aa73e581dbc1ddfa970ef48c54a6dcc437da709c28157dc6b67a9ffa3f`
+> (`rocm-gfx906-cd27a0a0dab2-llamacpp-b11847`, `pinned-13e8d6aa73e5`): CI's master rebuild
+> `rocm-gfx906-5d815c0d`, then this plan's pyannote layer, then the S8 llama.cpp b11847 layer. Its
+> prewarm is !1325 and its repin is the Draft !1326, which replaces S8's !1287. G3 is this Draft
+> again (a revert of !1321), with the provisional certificate bound to `13e8d6aa`. The steps below
+> are unchanged from G3 on. Where they say `cb4c8dc3` or `${NEW}`, read `13e8d6aa`; the rollback
+> anchor of the repin is `cb4c8dc3`.
+
 Prepared by the agent on 2026-11-02, with nothing live applied. The layer is built and in Harbor,
 and every live step is a merge request the owner merges. The certificate goes through git instead
 of the W5 kubectl annotation, so Flux stays on: `flexinfer-models` applies `./deploy` (models and

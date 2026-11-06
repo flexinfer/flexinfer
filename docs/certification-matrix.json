@@ -497,10 +497,10 @@
       "backend": "pyannote",
       "gpu_class": "gfx906",
       "capability": "speaker-diarization",
-      "image": "registry.harbor.lan/flexinfer/runtime@sha256:cb4c8dc3c2bd55e0a5935642ed71b06d6fa1236ddd00f15b73627c1660359bc5",
+      "image": "registry.harbor.lan/flexinfer/runtime@sha256:13e8d6aa73e581dbc1ddfa970ef48c54a6dcc437da709c28157dc6b67a9ffa3f",
       "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx906-diarize-job-2026-11-xx (provisional: KT-DIAR window, verdict pending)",
-      "date": "2026-11-02",
+      "date": "2026-11-06",
       "source": "deploy/gpuprofiles/gfx906.yaml"
     },
     {
