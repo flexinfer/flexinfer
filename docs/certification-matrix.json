@@ -274,11 +274,11 @@
       "gpu_class": "gfx1100",
       "decision": "pass",
       "evidenced": true,
-      "evidence": ".loom/60-validation-matrix.md#gfx1100-xtx-fp8-upcast-warm-stock-boot-2026-11-27",
+      "evidence": ".loom/60-validation-matrix.md#gfx1100-xtx-fp8-upcast-rebased-validation-2026-11-28",
       "validation_rows": [
-        "gfx1100-xtx-fp8-upcast-warm-stock-boot-2026-11-27"
+        "gfx1100-xtx-fp8-upcast-rebased-validation-2026-11-28"
       ],
-      "date": "2026-11-27",
+      "date": "2026-11-28",
       "source": "deploy/gpuprofiles/gfx1100.yaml"
     },
     {
@@ -1849,9 +1849,9 @@
       "nodes": [
         "7900xtx"
       ],
-      "decision": "pending",
+      "decision": "pass",
       "title": "the validation rows gfx1100-xtx-fp8-upcast-upstream-validation-2026-11-27 and gfx1100-xtx-fp8-upcast-warm-stock-boot-2026-11-27 again, for the patches as rebased. Written 2026-11-28, before anything…",
-      "evidenced": false,
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx1100-xtx-fp8-upcast-rebased-validation-2026-11-28",
       "date": "2026-11-28",
       "source": ".loom/60-validation-matrix.md"
