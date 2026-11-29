@@ -1841,6 +1841,22 @@
       "source": "deploy/models/embeddings.yaml"
     },
     {
+      "id": "gfx1100-xtx-fp8-upcast-on-pr64424-validation-2026-11-29",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "vllm",
+      "gpu_class": "gfx1100",
+      "nodes": [
+        "7900xtx"
+      ],
+      "decision": "pending",
+      "title": "row gfx1100-xtx-fp8-upcast-rebased-validation-2026-11-28 again, for the two upstream commits as rebased onto an unmerged upstream pull request. Written 2026-11-29, before anything runs (owner: \"let's…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#gfx1100-xtx-fp8-upcast-on-pr64424-validation-2026-11-29",
+      "date": "2026-11-29",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
       "id": "gfx1100-xtx-fp8-upcast-rebased-validation-2026-11-28",
       "kind": "validation",
       "support_level": "experimental",
