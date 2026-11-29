@@ -274,9 +274,9 @@
       "gpu_class": "gfx1100",
       "decision": "pass",
       "evidenced": true,
-      "evidence": ".loom/60-validation-matrix.md#gfx1100-xtx-fp8-upcast-on-pr64424-validation-2026-11-29",
+      "evidence": ".loom/60-validation-matrix.md#gfx1100-xtx-fp8-upcast-gfx11-only-revalidation-2026-11-29",
       "validation_rows": [
-        "gfx1100-xtx-fp8-upcast-on-pr64424-validation-2026-11-29"
+        "gfx1100-xtx-fp8-upcast-gfx11-only-revalidation-2026-11-29"
       ],
       "date": "2026-11-29",
       "source": "deploy/gpuprofiles/gfx1100.yaml"
@@ -1849,9 +1849,9 @@
       "nodes": [
         "7900xtx"
       ],
-      "decision": "pending",
+      "decision": "pass",
       "title": "a short rerun of row gfx1100-xtx-fp8-upcast-on-pr64424-validation-2026-11-29 for one more commit. Written 2026-11-29, before anything runs. Why again: in the line review on 2026-11-29 the owner chose…",
-      "evidenced": false,
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx1100-xtx-fp8-upcast-gfx11-only-revalidation-2026-11-29",
       "date": "2026-11-29",
       "source": ".loom/60-validation-matrix.md"
