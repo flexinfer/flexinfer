@@ -274,11 +274,11 @@
       "gpu_class": "gfx1100",
       "decision": "pass",
       "evidenced": true,
-      "evidence": ".loom/60-validation-matrix.md#gfx1100-xtx-fp8-upcast-rebased-validation-2026-11-28",
+      "evidence": ".loom/60-validation-matrix.md#gfx1100-xtx-fp8-upcast-on-pr64424-validation-2026-11-29",
       "validation_rows": [
-        "gfx1100-xtx-fp8-upcast-rebased-validation-2026-11-28"
+        "gfx1100-xtx-fp8-upcast-on-pr64424-validation-2026-11-29"
       ],
-      "date": "2026-11-28",
+      "date": "2026-11-29",
       "source": "deploy/gpuprofiles/gfx1100.yaml"
     },
     {
@@ -1849,9 +1849,9 @@
       "nodes": [
         "7900xtx"
       ],
-      "decision": "pending",
+      "decision": "pass",
       "title": "row gfx1100-xtx-fp8-upcast-rebased-validation-2026-11-28 again, for the two upstream commits as rebased onto an unmerged upstream pull request. Written 2026-11-29, before anything runs (owner: \"let's…",
-      "evidenced": false,
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx1100-xtx-fp8-upcast-on-pr64424-validation-2026-11-29",
       "date": "2026-11-29",
       "source": ".loom/60-validation-matrix.md"
