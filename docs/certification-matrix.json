@@ -1841,6 +1841,22 @@
       "source": "deploy/models/embeddings.yaml"
     },
     {
+      "id": "gfx1100-xtx-fp8-upcast-gfx11-only-revalidation-2026-11-29",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "vllm",
+      "gpu_class": "gfx1100",
+      "nodes": [
+        "7900xtx"
+      ],
+      "decision": "pending",
+      "title": "a short rerun of row gfx1100-xtx-fp8-upcast-on-pr64424-validation-2026-11-29 for one more commit. Written 2026-11-29, before anything runs. Why again: in the line review on 2026-11-29 the owner chose…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#gfx1100-xtx-fp8-upcast-gfx11-only-revalidation-2026-11-29",
+      "date": "2026-11-29",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
       "id": "gfx1100-xtx-fp8-upcast-on-pr64424-validation-2026-11-29",
       "kind": "validation",
       "support_level": "experimental",
