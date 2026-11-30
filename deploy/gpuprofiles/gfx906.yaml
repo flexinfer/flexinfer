@@ -211,7 +211,11 @@ spec:
     # plus the pyannote venv layer, aligned with values-k3s runtime.profiles
     # gfx906. The pyannote backend certificate (KT-DIAR) binds to this value:
     # a later repin must move the certificate too or the lane turns Failed.
-    image: registry.harbor.lan/flexinfer/runtime@sha256:cb4c8dc3c2bd55e0a5935642ed71b06d6fa1236ddd00f15b73627c1660359bc5
+    # 2026-11-06 (replaces the S8 repin !1287): rocm-gfx906-cd27a0a0dab2-llamacpp-b11847
+    # (pinned-13e8d6aa73e5): CI's master rebuild rocm-gfx906-5d815c0d, whose
+    # flexinfer-runtime has the pyannote backend, plus the pyannote venv layer and
+    # the llama.cpp b11847 layer. Aligned with values-k3s runtime.profiles gfx906.
+    image: registry.harbor.lan/flexinfer/runtime@sha256:13e8d6aa73e581dbc1ddfa970ef48c54a6dcc437da709c28157dc6b67a9ffa3f
   containerMemoryGB: 56
   maxGPUMemoryGB: 12
   maxCPUMemoryGB: 56

@@ -109,7 +109,10 @@ The deployed lanes (!1146) were verified through `flexinfer-proxy`:
 
 With both Qwen3 lanes loaded, the total is 20 queues. No new `Runlist is getting
 oversubscribed` message appeared after the cap. Admission estimates are
-8,100 + 5,600 + 1,700 = 15,400 of 16,384 MB.
+8,100 + 5,600 + 1,700 = 15,400 of 16,384 MB. On the llama.cpp b11847 runtime (S8, from
+the 2026-11-05 owner window), which skips the LM head for pooled output, gte, Qwen3-Embedding
+and Qwen3-Reranker are estimated at 2,400, 5,400 and 1,200 MB, so the same set admits at
+7,900 + 5,400 + 1,200 = 14,500 MB.
 
 Humanizer (priority 130, 11,000 MB) evicts both lanes and orpheus when called. Callers see
 the usual cold-start wait: 5.3 s for the embedding lane and 3.8 s for the reranker with warm

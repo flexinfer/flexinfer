@@ -51,8 +51,11 @@ spec:
     shared: radeonvii-models
     priority: 89
     # Measured 5,105 MiB per process (model 4,076 + KV 576 + compute 305 MiB
-    # + HIP context); token_embd stays CPU-mapped (393 MiB host).
-    vramEstimateMB: 5600
+    # + HIP context) on b11335; token_embd stays CPU-mapped (393 MiB host).
+    # S8 (2026-11-05): 5,163 -> 4,939 MiB peak on b11847, which skips the LM
+    # head and logits buffer for pooled embeddings (KFD, canary row
+    # gfx906-llamacpp-b11847-2026-11-05), so 5,600 -> 5,400.
+    vramEstimateMB: 5400
   serverless:
     enabled: true
     minReplicas: 0

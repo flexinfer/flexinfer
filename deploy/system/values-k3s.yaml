@@ -1455,7 +1455,19 @@ runtime:
       # whisper-server are byte-identical to 6fc6fcbd (sha256).
       # Prewarmed on the Radeon VII first. Rollback anchor: 6fc6fcbd
       # (rocm-gfx906-5ca58769), still prewarmed.
-      image: "registry.harbor.lan/flexinfer/runtime@sha256:cb4c8dc3c2bd55e0a5935642ed71b06d6fa1236ddd00f15b73627c1660359bc5"
+      # 2026-11-06 (LIVE-IMPACTING Draft, owner window; replaces the S8 repin !1287):
+      # repinned to rocm-gfx906-cd27a0a0dab2-llamacpp-b11847 (pinned-13e8d6aa73e5),
+      # one image for three things. Its base is CI's master rebuild
+      # rocm-gfx906-5d815c0d (ba518bdf, publish_runtime_rocm_gfx906), so
+      # flexinfer-runtime carries the pyannote backend (f9a9bdfc4, D5-a MR1) that
+      # 5ca58769 lacked (KT-DIAR load 2026-11-06: "unknown backend: pyannote").
+      # On it: the pyannote venv layer (build/Dockerfile.runtime-gfx906-pyannote,
+      # rocm-gfx906-pyannote-ba518bdf0d6b) and the llama.cpp b11847 layer
+      # (build/Dockerfile.runtime-gfx906-llamacpp, 9145ddb9, ROCm 6.2 builder;
+      # owner accepted S8's canary, row gfx906-llamacpp-b11847-2026-11-05).
+      # Built on the 7900xtx host 2026-11-06; prewarmed on the Radeon VII first.
+      # Rollback anchor: cb4c8dc3, still prewarmed.
+      image: "registry.harbor.lan/flexinfer/runtime@sha256:13e8d6aa73e581dbc1ddfa970ef48c54a6dcc437da709c28157dc6b67a9ffa3f"
       gpuVendor: amd
       gpuArch: gfx906
       gpuCount: 1

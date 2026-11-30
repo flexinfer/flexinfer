@@ -44,8 +44,11 @@ spec:
     count: 1
     shared: radeonvii-models
     priority: 88
-    # Measured 1,463 MiB per process (model 604 + KV 112 + compute 598 MiB).
-    vramEstimateMB: 1700
+    # Measured 1,463 MiB per process on b11335 (model 604 + KV 112 + compute
+    # 598 MiB). S8 (2026-11-05): 1,477 -> 934 MiB peak on b11847, which skips
+    # the LM head and logits buffer for pooled/rank output (KFD, canary row
+    # gfx906-llamacpp-b11847-2026-11-05), so 1,700 -> 1,200.
+    vramEstimateMB: 1200
   serverless:
     enabled: true
     minReplicas: 0
