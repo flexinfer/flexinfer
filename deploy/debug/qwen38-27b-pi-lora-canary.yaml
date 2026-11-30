@@ -90,11 +90,22 @@ spec:
       - -lc
       - |
         echo "pi-lora-canary: embed_host=${FLEXINFER_EMBED_HOST:-} at $(date -u +%FT%TZ)"
-        exec vllm serve "$@" --jit-monitor-verbose
+        # The controller renders --max-loras 4 (ApplyLoRAConfig floors it at 4
+        # and overwrites config.maxLoras); the row runs one slot. Rewrite the
+        # value here; a render without LoRA (arm B0) has no --max-loras.
+        argv=("$@")
+        for i in "${!argv[@]}"; do
+          if [ "${argv[$i]}" = "--max-loras" ] && [ -n "${PI_LORA_CANARY_MAX_LORAS:-}" ]; then
+            echo "pi-lora-canary: --max-loras ${argv[$((i+1))]} -> ${PI_LORA_CANARY_MAX_LORAS}"
+            argv[$((i+1))]="${PI_LORA_CANARY_MAX_LORAS}"
+          fi
+        done
+        exec vllm serve "${argv[@]}" --jit-monitor-verbose
       - vllm
     env:
       FLEXINFER_QWEN35_MTP_HEAD: checkpoint
       FLEXINFER_EMBED_HOST: "1"
+      PI_LORA_CANARY_MAX_LORAS: "1"
     vllmVersion: "0.33.0"
     cudagraphMetrics: true
     kvPoolRecheck: false
