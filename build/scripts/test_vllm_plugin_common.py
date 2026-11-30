@@ -5,8 +5,11 @@ Covers the FlexInfer changes that sit behind env flags: the relaxed FLA
 autotune pruning (``FLEXINFER_FLA_AUTOTUNE``), the segmented-attention
 autotune at the runtime block-table width
 (``FLEXINFER_SEGMENTED_RUNTIME_TABLES``), the input-embedding table in mapped
-host memory (``FLEXINFER_EMBED_HOST``) and fp8 KV on segmented attention for
-gfx11 (``FLEXINFER_SEGMENTED_FP8_GFX11``). Neither vLLM nor torch is needed:
+host memory (``FLEXINFER_EMBED_HOST``), fp8 KV on segmented attention for
+gfx11 (``FLEXINFER_SEGMENTED_FP8_GFX11``), that fp8 KV converted through a
+table (``FLEXINFER_SEGMENTED_FP8_LUT``) and the scheduler's prefill chunk
+sizing (``FLEXINFER_PREFILL_SOLO_CAP``, ``FLEXINFER_PREFILL_CAP_EXEMPT``).
+Neither vLLM nor torch is needed:
 the tests drive fake vLLM modules whose functions call each other through
 module globals, as upstream's do, so each patch is exercised on the same call
 path the engine takes.
@@ -15,9 +18,12 @@ path the engine takes.
 from __future__ import annotations
 
 import contextlib
+import importlib.util
+import inspect
 import math
 import os
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -28,10 +34,21 @@ sys.path.insert(0, str(COMMON_SRC))
 
 from flexinfer_vllm_common import (  # noqa: E402
     embed_host,
+    prefill_sched,
     rocm,
     segmented,
     segmented_fp8,
+    segmented_fp8_lut,
 )
+
+SCRIPTS = Path(__file__).parents[2] / "scripts"
+
+
+def _load_script(filename: str, name: str):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / filename)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class Config:
@@ -610,9 +627,7 @@ class SegmentedRuntimeTablesTest(unittest.TestCase):
         }
         stdout = []
         with mock.patch("builtins.print", side_effect=lambda *a, **k: stdout.append(a)):
-            warmup.rocm_segmented_attn_autotune_warmup(
-                _worker([88, 82], layers=layers)
-            )
+            warmup.rocm_segmented_attn_autotune_warmup(_worker([88, 82], layers=layers))
         # One compile per record: the second layer has the same key and the
         # same pointer class, so it adds nothing.
         self.assertEqual(len(warmup.compiled), 3)
@@ -649,9 +664,7 @@ class SegmentedRuntimeTablesTest(unittest.TestCase):
             warmup.rocm_segmented_attn_autotune_warmup(
                 _worker([88, 82], layers={"model.layers.3.self_attn.attn": unbound})
             )
-        self.assertEqual(
-            warmup.compiled_kv, [("kc", "vc", "kv_scale", "kv_scale")] * 3
-        )
+        self.assertEqual(warmup.compiled_kv, [("kc", "vc", "kv_scale", "kv_scale")] * 3)
         self.assertIn("synthetic KV cache", stdout[0][0])
 
     def test_quantized_live_cache_is_viewed_as_the_kernel_dtype(self) -> None:
@@ -1120,6 +1133,790 @@ class SegmentedFp8Test(unittest.TestCase):
         del ops.run_segmented_attention
         with self.assertRaises(RuntimeError):
             segmented_fp8.install_segmented_fp8(backend, ops, platform)
+
+
+class _Device(str):
+    """A device name that also answers ``.index`` like torch.device."""
+
+    @property
+    def index(self):
+        return int(self.rsplit(":", 1)[1]) if ":" in self else None
+
+
+class _Kernel:
+    """A Triton JITFunction's compiled-kernel cache, per device index."""
+
+    def __init__(self, name) -> None:
+        self.name = name
+        self.device_caches = {0: ({},)}
+
+
+class _LutTorch:
+    def __init__(self) -> None:
+        self.capturing = False
+        self.synchronized = []
+        self.cuda = types.SimpleNamespace(
+            is_current_stream_capturing=lambda: self.capturing
+        )
+        self.accelerator = types.SimpleNamespace(
+            current_device_index=lambda: 0,
+            synchronize=self.synchronized.append,
+        )
+
+    @staticmethod
+    def device(device):
+        return _Device(device)
+
+    @staticmethod
+    def empty(size, device=None):
+        # torch normalizes "cuda" to the current device on the tensor.
+        return types.SimpleNamespace(device=_Device("cuda:0"))
+
+
+def _cache(itemsize):
+    return types.SimpleNamespace(element_size=lambda: itemsize)
+
+
+def _fake_lut_modules(directory, arch="gfx11", source=None):
+    """Fake platform, ops and warmup modules for the table-kernel install.
+
+    ``ops`` sits on a real file, as the install reads vLLM's source from
+    ``ops.__file__``. Its functions reach the launcher through the module
+    attribute, the way upstream's reach it through their module globals.
+    """
+    platform = types.ModuleType("fake_platforms_rocm")
+    platform.on_gfx11 = lambda: arch == "gfx11"
+
+    ops = types.ModuleType("fake_ops_segmented_attention")
+    path = Path(directory) / "segmented_attention.py"
+    path.write_text(LUT_FIXTURE if source is None else source, encoding="utf-8")
+    ops.__file__ = str(path)
+    ops.launched = []
+    ops._segmented_attention_stage = _Kernel("stock stage")
+    ops._segmented_attention_reduce = _Kernel("stock reduce")
+
+    def _launch_segmented_attention(q, out, kc, vc, *, compile_only):
+        ops.launched.append(("stock", compile_only))
+
+    def run_segmented_attention(q, out, kc, vc):
+        ops._launch_segmented_attention(q, out, kc, vc, compile_only=False)
+
+    def compile_segmented_attention(q, out, kc, vc):
+        ops._launch_segmented_attention(q, out, kc, vc, compile_only=True)
+
+    ops._launch_segmented_attention = _launch_segmented_attention
+    ops.run_segmented_attention = run_segmented_attention
+    ops.compile_segmented_attention = compile_segmented_attention
+
+    warmup = types.ModuleType("fake_segmented_warmup")
+    warmup.torch = _LutTorch()
+    warmup.events = []
+
+    def _identity(device, dtype, kv_dtype, heads):
+        return {"schema": 5, "kv_dtype": str(kv_dtype), "heads": heads}
+
+    @contextlib.contextmanager
+    def _temporary_tuning_kernels(device):
+        cache = ops._segmented_attention_stage.device_caches[0][0]
+        existing = set(cache)
+        warmup.events.append("upstream enter")
+        try:
+            yield
+        finally:
+            for key in cache.keys() - existing:
+                del cache[key]
+            warmup.events.append("upstream exit")
+
+    def rocm_segmented_attn_autotune_warmup(worker):
+        warmup.events.append("autotune")
+
+    warmup._identity = _identity
+    warmup._temporary_tuning_kernels = _temporary_tuning_kernels
+    warmup.rocm_segmented_attn_autotune_warmup = rocm_segmented_attn_autotune_warmup
+    return platform, ops, warmup
+
+
+def _fake_variant(ops):
+    """What importing the rewritten file yields, minus Triton."""
+
+    def load(rewritten):
+        variant = types.ModuleType("fake_variant")
+        variant.__file__ = "/tmp/fake/flexinfer_segmented_attention_fp8_lut.py"
+        variant.rewritten = rewritten
+        variant.tables = []
+        variant._fx_lut_cache = {}
+        variant._segmented_attention_stage = _Kernel("table stage")
+        variant._segmented_attention_reduce = _Kernel("table reduce")
+
+        def _fx_lut(device):
+            if device not in variant._fx_lut_cache:
+                variant.tables.append(device)
+                variant._fx_lut_cache[device] = f"table@{device}"
+            return variant._fx_lut_cache[device]
+
+        def _launch_segmented_attention(q, out, kc, vc, *, compile_only):
+            ops.launched.append(("table", compile_only))
+
+        variant._fx_lut = _fx_lut
+        variant._launch_segmented_attention = _launch_segmented_attention
+        load.variant = variant
+        return variant
+
+    return load
+
+
+class SegmentedFp8LutTest(unittest.TestCase):
+    def setUp(self) -> None:
+        segmented_fp8_lut._state = segmented_fp8_lut._State()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        known = mock.patch.dict(
+            segmented_fp8_lut.KNOWN_SOURCES,
+            {segmented_fp8_lut.source_sha256(LUT_FIXTURE): "test fixture"},
+        )
+        known.start()
+        self.addCleanup(known.stop)
+
+    def _installed(self, arch="gfx11"):
+        platform, ops, warmup = _fake_lut_modules(self.tmp.name, arch)
+        load = _fake_variant(ops)
+        with contextlib.redirect_stdout(None):
+            active = segmented_fp8_lut.install_segmented_fp8_lut(
+                ops, warmup, platform, load_variant=load
+            )
+        return active, ops, warmup, getattr(load, "variant", None)
+
+    def test_flag_is_strict(self) -> None:
+        env = segmented_fp8_lut.SEGMENTED_FP8_LUT_ENV
+        self.assertFalse(segmented_fp8_lut.segmented_fp8_lut_enabled({}))
+        self.assertTrue(segmented_fp8_lut.segmented_fp8_lut_enabled({env: "1"}))
+        with self.assertRaises(RuntimeError):
+            segmented_fp8_lut.segmented_fp8_lut_enabled({env: "lut"})
+        self.assertFalse(segmented_fp8_lut.install_segmented_fp8_lut_if_enabled({}))
+
+    def test_the_table_is_stock_vllm_s_conversion_for_every_code(self) -> None:
+        table = segmented_fp8_lut.lut_table()
+        self.assertEqual(len(table), 256)
+        self.assertEqual(table[0x00], 0x0000)
+        self.assertEqual(table[0x80], 0x8000)
+        self.assertEqual(table[0x38], 0x3C00)  # 1.0
+        self.assertEqual(table[0x7E], 0x5F00)  # 448.0, the largest value
+        self.assertEqual((table[0x7F], table[0xFF]), (0x7E00, 0xFE00))
+        # The constants read out of Triton's own lowering (2026-11-24) are
+        # held by the variants script's stock model.
+        self.assertEqual(table, [FX_VARIANTS.stock_bits(c) for c in range(256)])
+
+    def test_the_rewrite_is_the_text_the_kill_test_ran(self) -> None:
+        self.assertEqual(
+            segmented_fp8_lut.rewrite_source(LUT_FIXTURE),
+            FX_VARIANTS.rewrite_source(LUT_FIXTURE, "lut"),
+        )
+        # Every vLLM source the plugin accepts is one the bench was run on.
+        self.assertLessEqual(set(SHIPPED_KNOWN_SOURCES), set(FX_VARIANTS.KNOWN_SOURCES))
+        for digest in SHIPPED_KNOWN_SOURCES:
+            self.assertEqual(len(digest), 64)
+
+    def test_a_changed_source_is_not_rewritten(self) -> None:
+        for missing in (
+            "k.to(q.dtype), scores",
+            "v_low.to(prob.dtype)",
+            "v.to(Q.dtype.element_ty), acc",
+            "def _segmented_attention_stage(",
+            "        q.stride(0),\n",
+        ):
+            with self.assertRaises(segmented_fp8_lut.RewriteError, msg=missing):
+                segmented_fp8_lut.rewrite_source(LUT_FIXTURE.replace(missing, "X"))
+
+    def test_an_unknown_vllm_source_fails_the_boot(self) -> None:
+        platform, ops, warmup = _fake_lut_modules(
+            self.tmp.name, source=LUT_FIXTURE + "\n# one upstream edit\n"
+        )
+        launcher = ops._launch_segmented_attention
+        with self.assertRaisesRegex(RuntimeError, "sha256 [0-9a-f]{64}"):
+            segmented_fp8_lut.install_segmented_fp8_lut(
+                ops, warmup, platform, load_variant=_fake_variant(ops)
+            )
+        self.assertIs(ops._launch_segmented_attention, launcher)
+        self.assertFalse(hasattr(ops, segmented_fp8_lut.PATCH_MARKER))
+
+    def test_fp8_caches_launch_the_table_kernel_and_fp16_the_stock_one(self) -> None:
+        active, ops, warmup, variant = self._installed()
+        self.assertTrue(active)
+        q = types.SimpleNamespace(device=_Device("cuda:0"))
+        with contextlib.redirect_stdout(None):
+            ops.run_segmented_attention(q, "out", _cache(2), _cache(2))
+            ops.run_segmented_attention(q, "out", _cache(1), _cache(1))
+            ops.compile_segmented_attention(q, "out", _cache(1), _cache(1))
+            ops.compile_segmented_attention(q, "out", _cache(2), _cache(2))
+        self.assertEqual(
+            ops.launched,
+            [("stock", False), ("table", False), ("table", True), ("stock", True)],
+        )
+        self.assertEqual(
+            segmented_fp8_lut.fp8_lut_launch_counts(),
+            {"launches": 1, "compiles": 1},
+        )
+        self.assertEqual(
+            variant.rewritten, FX_VARIANTS.rewrite_source(LUT_FIXTURE, "lut")
+        )
+
+    def test_the_reduce_kernel_stays_upstream_s(self) -> None:
+        _, ops, _, variant = self._installed()
+        self.assertIs(
+            variant._segmented_attention_reduce, ops._segmented_attention_reduce
+        )
+        self.assertIsNot(
+            variant._segmented_attention_stage, ops._segmented_attention_stage
+        )
+
+    def test_fp8_gets_a_tuning_table_of_its_own(self) -> None:
+        _, ops, warmup, _ = self._installed()
+        fp8 = types.SimpleNamespace(itemsize=1)
+        fp16 = types.SimpleNamespace(itemsize=2)
+        tagged = warmup._identity("cuda:0", "fp16", fp8, heads=24)
+        self.assertEqual(
+            tagged[segmented_fp8_lut.IDENTITY_KEY],
+            "lut:" + getattr(ops, segmented_fp8_lut.PATCH_MARKER),
+        )
+        self.assertEqual(len(getattr(ops, segmented_fp8_lut.PATCH_MARKER)), 64)
+        self.assertEqual(tagged["heads"], 24)
+        self.assertNotIn(
+            segmented_fp8_lut.IDENTITY_KEY,
+            warmup._identity("cuda:0", "fp16", kv_dtype=fp16, heads=24),
+        )
+
+    def test_the_tuner_unloads_table_kernels_it_compiled_while_tuning(self) -> None:
+        _, ops, warmup, variant = self._installed()
+        table_cache = variant._segmented_attention_stage.device_caches[0][0]
+        stock_cache = ops._segmented_attention_stage.device_caches[0][0]
+        table_cache["resident"] = "captured by a graph"
+        with self.assertRaises(ValueError):
+            with warmup._temporary_tuning_kernels("cuda"):
+                table_cache["candidate"] = "tuning only"
+                stock_cache["candidate"] = "tuning only"
+                raise ValueError("a candidate failed")
+        self.assertEqual(table_cache, {"resident": "captured by a graph"})
+        self.assertEqual(stock_cache, {})
+        self.assertEqual(warmup.events, ["upstream enter", "upstream exit"])
+        self.assertEqual(warmup.torch.synchronized, ["cuda"])
+
+    def test_the_table_exists_before_anything_can_capture(self) -> None:
+        _, ops, warmup, variant = self._installed()
+        self.assertEqual(variant.tables, [])
+        warmup.rocm_segmented_attn_autotune_warmup(types.SimpleNamespace(device="cuda"))
+        self.assertEqual(variant.tables, ["cuda:0"])
+        self.assertEqual(warmup.events, ["autotune"])
+        warmup.torch.capturing = True
+        q = types.SimpleNamespace(device=_Device("cuda:0"))
+        with contextlib.redirect_stdout(None):
+            ops.run_segmented_attention(q, "out", _cache(1), _cache(1))
+        self.assertEqual(ops.launched, [("table", False)])
+        self.assertEqual(variant.tables, ["cuda:0"])
+
+    def test_a_table_first_needed_inside_a_capture_is_refused(self) -> None:
+        _, ops, warmup, variant = self._installed()
+        q = types.SimpleNamespace(device=_Device("cuda:0"))
+        warmup.torch.capturing = True
+        with self.assertRaisesRegex(RuntimeError, "inside a graph capture"):
+            ops.run_segmented_attention(q, "out", _cache(1), _cache(1))
+        self.assertEqual(ops.launched, [])
+        # An fp16 cache needs no table and is not held up.
+        ops.run_segmented_attention(q, "out", _cache(2), _cache(2))
+        warmup.torch.capturing = False
+        with contextlib.redirect_stdout(None):
+            ops.run_segmented_attention(q, "out", _cache(1), _cache(1))
+        self.assertEqual(ops.launched, [("stock", False), ("table", False)])
+
+    def test_other_hosts_are_not_patched(self) -> None:
+        for arch in ("gfx12", "cdna"):
+            active, ops, warmup, variant = self._installed(arch)
+            self.assertFalse(active)
+            self.assertIsNone(variant)
+            self.assertFalse(hasattr(ops, segmented_fp8_lut.PATCH_MARKER))
+
+    def test_install_is_idempotent(self) -> None:
+        platform, ops, warmup = _fake_lut_modules(self.tmp.name)
+        load = _fake_variant(ops)
+        with contextlib.redirect_stdout(None):
+            segmented_fp8_lut.install_segmented_fp8_lut(
+                ops, warmup, platform, load_variant=load
+            )
+            launcher, identity = ops._launch_segmented_attention, warmup._identity
+            self.assertTrue(
+                segmented_fp8_lut.install_segmented_fp8_lut(
+                    ops, warmup, platform, load_variant=load
+                )
+            )
+        self.assertIs(ops._launch_segmented_attention, launcher)
+        self.assertIs(warmup._identity, identity)
+
+    def test_a_reshaped_vllm_fails_the_boot(self) -> None:
+        for module_index, name in (
+            (1, "_launch_segmented_attention"),
+            (2, "_identity"),
+        ):
+            modules = _fake_lut_modules(self.tmp.name)
+            delattr(modules[module_index], name)
+            platform, ops, warmup = modules
+            with self.assertRaisesRegex(RuntimeError, name):
+                segmented_fp8_lut.install_segmented_fp8_lut(
+                    ops, warmup, platform, load_variant=_fake_variant(ops)
+                )
+        platform, ops, warmup = _fake_lut_modules(self.tmp.name)
+        warmup._identity = lambda device, dtype, cache_dtype, heads: {}
+        with self.assertRaisesRegex(RuntimeError, "kv_dtype"):
+            segmented_fp8_lut.install_segmented_fp8_lut(
+                ops, warmup, platform, load_variant=_fake_variant(ops)
+            )
+        self.assertFalse(hasattr(ops, segmented_fp8_lut.PATCH_MARKER))
+
+    def test_the_rewritten_file_imports_with_the_table_wired_in(self) -> None:
+        """The real loader, with Triton and torch stubbed to bare decorators."""
+
+        class Tensor(list):
+            def view(self, dtype):
+                return ("view", dtype, list(self))
+
+        torch = types.ModuleType("torch")
+        torch.int16, torch.float16 = "int16", "float16"
+        torch.tensor = lambda values, dtype, device: Tensor(values)
+        triton_utils = types.ModuleType("vllm.triton_utils")
+        triton_utils.triton = types.SimpleNamespace(jit=lambda fn: fn)
+        triton_utils.tl = types.SimpleNamespace(constexpr=int)
+        stubs = {
+            "torch": torch,
+            "vllm": types.ModuleType("vllm"),
+            "vllm.triton_utils": triton_utils,
+        }
+        with mock.patch.dict(sys.modules, stubs):
+            variant = segmented_fp8_lut.load_variant_module(
+                segmented_fp8_lut.rewrite_source(LUT_FIXTURE)
+            )
+            self.addCleanup(os.remove, variant.__file__)
+            self.assertIs(sys.modules[segmented_fp8_lut.VARIANT_MODULE], variant)
+        self.assertNotIn(segmented_fp8_lut.VARIANT_MODULE, sys.modules)
+        parameters = list(
+            inspect.signature(variant._segmented_attention_stage).parameters
+        )
+        self.assertEqual(parameters[3:6], ["OUT", "FXLUT", "Q0"])
+        self.assertNotIn(
+            "FXLUT", inspect.signature(variant._segmented_attention_reduce).parameters
+        )
+        q = types.SimpleNamespace(device="cuda:0", stride=lambda dim: 7)
+        stage_args = variant._launch_segmented_attention(q, "out", "kc", "vc")
+        table = variant._fx_lut("cuda:0")
+        self.assertEqual(stage_args, (q, "kc", "vc", "out", table, 7))
+        self.assertIs(variant._fx_lut("cuda:0"), table)
+        kind, dtype, values = table
+        self.assertEqual((kind, dtype), ("view", "float16"))
+        self.assertEqual(
+            [bits & 0xFFFF for bits in values], segmented_fp8_lut.lut_table()
+        )
+        with open(variant.__file__, encoding="utf-8") as handle:
+            self.assertEqual(
+                handle.read(), segmented_fp8_lut.rewrite_source(LUT_FIXTURE)
+            )
+
+    def test_a_file_that_fails_to_import_leaves_no_module_behind(self) -> None:
+        with self.assertRaises(SyntaxError):
+            segmented_fp8_lut.load_variant_module("def broken(:\n")
+        self.assertNotIn(segmented_fp8_lut.VARIANT_MODULE, sys.modules)
+
+
+# A stand-in for vLLM 0.33.0's scheduler.py: the three sites the rewrite
+# touches, verbatim and at their indentation, inside a schedule() small enough
+# to run. Requests are dicts with an id and the tokens they have left.
+FAKE_SCHEDULER = '''\
+"""Stand-in scheduler."""
+
+SchedulerInterface = object
+
+
+class Scheduler(SchedulerInterface):
+    def __init__(self, threshold, budget, running=(), waiting=()):
+        self.scheduler_config = type(
+            "Config", (), {"long_prefill_token_threshold": threshold}
+        )()
+        self.max_num_scheduled_tokens = budget
+        self.running = list(running)
+        self.waiting = list(waiting)
+
+    def get_request_counts(self):
+        return len(self.running), len(self.waiting)
+
+    def schedule(self, throttle_prefills: bool = False):
+        token_budget = self.max_num_scheduled_tokens
+        scheduled = {}
+        num_running, num_waiting = self.get_request_counts()
+        num_eligible_reqs = num_running + num_waiting
+        long_prefill_token_threshold = (
+            self.scheduler_config.long_prefill_token_threshold
+            if num_eligible_reqs > 1
+            else 0
+        )
+        req_index = 0
+        while req_index < len(self.running) and token_budget > 0:
+            request = self.running[req_index]
+            num_new_tokens = request["left"]
+            if 0 < long_prefill_token_threshold < num_new_tokens:
+                num_new_tokens = long_prefill_token_threshold
+            num_new_tokens = min(num_new_tokens, token_budget)
+            scheduled[request["id"]] = num_new_tokens
+            token_budget -= num_new_tokens
+            req_index += 1
+        if not throttle_prefills:
+            while self.waiting and token_budget > 0:
+                request = self.waiting[0]
+                if request["left"] > 0:
+                    num_new_tokens = request["left"]
+                    if 0 < long_prefill_token_threshold < num_new_tokens:
+                        num_new_tokens = long_prefill_token_threshold
+                    num_new_tokens = min(num_new_tokens, token_budget)
+                    scheduled[request["id"]] = num_new_tokens
+                    token_budget -= num_new_tokens
+                self.running.append(self.waiting.pop(0))
+        return scheduled
+'''
+
+
+def _req(name, left):
+    return {"id": name, "left": left}
+
+
+def _schedule_with(source, threshold, running=(), waiting=(), budget=4096):
+    namespace = {}
+    exec(compile(source, "fake_scheduler", "exec"), namespace)
+    return namespace["Scheduler"](threshold, budget, running, waiting).schedule()
+
+
+def _fake_scheduler_modules(directory, source=FAKE_SCHEDULER, override=False):
+    """vllm.v1.core.sched.scheduler and async_scheduler, with a file on disk."""
+    path = os.path.join(directory, "scheduler.py")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(source)
+    scheduler = types.ModuleType(prefill_sched.SCHEDULER_MODULE)
+    scheduler.__file__ = path
+    exec(compile(source, path, "exec"), scheduler.__dict__)
+    async_scheduler = types.ModuleType(prefill_sched.ASYNC_SCHEDULER_MODULE)
+    body = {"schedule": lambda self, throttle_prefills=False: {}} if override else {}
+    async_scheduler.AsyncScheduler = type(
+        "AsyncScheduler", (scheduler.Scheduler,), body
+    )
+    return scheduler, async_scheduler
+
+
+class PrefillSchedTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = tempfile.mkdtemp(prefix="fx-prefill-sched-test-")
+        known = mock.patch.dict(
+            prefill_sched.KNOWN_SOURCES,
+            {prefill_sched.source_sha256(FAKE_SCHEDULER): "test stand-in"},
+        )
+        known.start()
+        self.addCleanup(known.stop)
+        self.addCleanup(sys.modules.pop, prefill_sched.VARIANT_MODULE, None)
+
+    # --- the rewrite ---------------------------------------------------------
+
+    def test_zero_values_make_the_stock_decisions(self) -> None:
+        rewritten = prefill_sched.rewrite_source(FAKE_SCHEDULER, 0, 0)
+        self.assertNotEqual(rewritten, FAKE_SCHEDULER)
+        cases = (
+            dict(threshold=416, running=[_req("long", 56000)]),
+            dict(
+                threshold=416, running=[_req("long", 56000)], waiting=[_req("s", 2080)]
+            ),
+            dict(threshold=416, running=[_req("long", 56000), _req("s", 300)]),
+            dict(threshold=0, running=[_req("long", 56000)], waiting=[_req("s", 2080)]),
+            dict(threshold=416, waiting=[_req("s", 2080)]),
+        )
+        for case in cases:
+            with self.subTest(case=case):
+                self.assertEqual(
+                    _schedule_with(
+                        rewritten,
+                        **{
+                            k: list(v) if isinstance(v, list) else v
+                            for k, v in case.items()
+                        },
+                    ),
+                    _schedule_with(
+                        FAKE_SCHEDULER,
+                        **{
+                            k: list(v) if isinstance(v, list) else v
+                            for k, v in case.items()
+                        },
+                    ),
+                )
+
+    def test_a_lone_request_is_capped_at_the_solo_cap(self) -> None:
+        lone = dict(threshold=416, running=[_req("long", 56000)])
+        self.assertEqual(_schedule_with(FAKE_SCHEDULER, **lone), {"long": 4096})
+        rewritten = prefill_sched.rewrite_source(FAKE_SCHEDULER, 832, 0)
+        lone = dict(threshold=416, running=[_req("long", 56000)])
+        self.assertEqual(_schedule_with(rewritten, **lone), {"long": 832})
+        # Admitted from the waiting queue alone: the same cap.
+        lone = dict(threshold=416, waiting=[_req("long", 56000)])
+        self.assertEqual(_schedule_with(rewritten, **lone), {"long": 832})
+        # With company the configured threshold applies, not the solo cap.
+        both = dict(
+            threshold=416, running=[_req("long", 56000)], waiting=[_req("s", 2080)]
+        )
+        self.assertEqual(_schedule_with(rewritten, **both), {"long": 416, "s": 416})
+
+    def test_the_solo_cap_does_not_need_a_configured_threshold(self) -> None:
+        rewritten = prefill_sched.rewrite_source(FAKE_SCHEDULER, 832, 0)
+        lone = dict(threshold=0, running=[_req("long", 56000)])
+        self.assertEqual(_schedule_with(rewritten, **lone), {"long": 832})
+
+    def test_a_request_with_few_tokens_left_is_not_capped(self) -> None:
+        rewritten = prefill_sched.rewrite_source(FAKE_SCHEDULER, 0, 2080)
+        # Waiting short beside a running long prompt.
+        both = dict(
+            threshold=416, running=[_req("long", 56000)], waiting=[_req("s", 2080)]
+        )
+        self.assertEqual(_schedule_with(rewritten, **both), {"long": 416, "s": 2080})
+        # One token over the exemption is capped like any other.
+        over = dict(
+            threshold=416, running=[_req("long", 56000)], waiting=[_req("s", 2081)]
+        )
+        self.assertEqual(_schedule_with(rewritten, **over), {"long": 416, "s": 416})
+        # A running request (a prompt on its last stretch) is exempt too.
+        running = dict(threshold=416, running=[_req("long", 56000), _req("s", 1664)])
+        self.assertEqual(_schedule_with(rewritten, **running), {"long": 416, "s": 1664})
+
+    def test_the_exemption_also_lifts_the_solo_cap(self) -> None:
+        capped = prefill_sched.rewrite_source(FAKE_SCHEDULER, 832, 0)
+        lone = dict(threshold=416, waiting=[_req("s", 2080)])
+        self.assertEqual(_schedule_with(capped, **lone), {"s": 832})
+        both = prefill_sched.rewrite_source(FAKE_SCHEDULER, 832, 2080)
+        lone = dict(threshold=416, waiting=[_req("s", 2080)])
+        self.assertEqual(_schedule_with(both, **lone), {"s": 2080})
+
+    def test_an_exempt_chunk_still_fits_the_step_budget(self) -> None:
+        rewritten = prefill_sched.rewrite_source(FAKE_SCHEDULER, 0, 4096)
+        both = dict(
+            threshold=416,
+            budget=2496,
+            running=[_req("long", 56000)],
+            waiting=[_req("s", 4000)],
+        )
+        self.assertEqual(_schedule_with(rewritten, **both), {"long": 416, "s": 2080})
+
+    def test_a_missing_site_fails_the_rewrite_by_name(self) -> None:
+        for what, old in (
+            ("solo threshold", "            else 0\n"),
+            (
+                "running-request cap",
+                "            if 0 < long_prefill_token_threshold < num_new_tokens:\n                num",
+            ),
+            (
+                "waiting-request cap",
+                "                    if 0 < long_prefill_token_threshold < num_new_tokens:\n",
+            ),
+            ("Scheduler class", "class Scheduler(SchedulerInterface):"),
+        ):
+            with self.subTest(what=what):
+                self.assertIn(old, FAKE_SCHEDULER)
+                broken = FAKE_SCHEDULER.replace(
+                    old,
+                    old.replace("0", "1").replace(
+                        "class Scheduler(", "class Scheduler2("
+                    ),
+                    1,
+                )
+                with self.assertRaises(prefill_sched.RewriteError) as ctx:
+                    prefill_sched.rewrite_source(broken, 832, 2080)
+                self.assertIn(what, str(ctx.exception))
+
+    def test_a_schedule_that_cannot_move_is_refused(self) -> None:
+        helper = FAKE_SCHEDULER + "\n\ndef helper():\n    return 1\n"
+        with self.assertRaises(prefill_sched.RewriteError) as ctx:
+            prefill_sched.rewrite_source(helper, 832, 2080)
+        self.assertIn("only the Scheduler class", str(ctx.exception))
+        for name, line in (
+            ("super", "        token_budget = super().budget()\n"),
+            ("Scheduler", "        token_budget = Scheduler.BUDGET\n"),
+        ):
+            with self.subTest(name=name):
+                source = FAKE_SCHEDULER.replace(
+                    "        token_budget = self.max_num_scheduled_tokens\n", line
+                )
+                with self.assertRaises(prefill_sched.RewriteError) as ctx:
+                    prefill_sched.rewrite_source(source, 832, 2080)
+                self.assertIn(repr(name), str(ctx.exception))
+
+    def test_values_must_be_non_negative_ints(self) -> None:
+        for solo, exempt in ((-1, 0), (0, -1), (True, 0), (0, 1.5), ("832", 0)):
+            with self.subTest(solo=solo, exempt=exempt):
+                with self.assertRaises(ValueError):
+                    prefill_sched.rewrite_source(FAKE_SCHEDULER, solo, exempt)
+        twice = prefill_sched.rewrite_source(FAKE_SCHEDULER, 832, 2080)
+        with self.assertRaises(prefill_sched.RewriteError):
+            prefill_sched.rewrite_source(twice, 832, 2080)
+
+    # --- the settings --------------------------------------------------------
+
+    def test_settings_default_to_off_and_are_strict(self) -> None:
+        self.assertEqual(prefill_sched.prefill_sched_settings({}), (0, 0))
+        env = {
+            prefill_sched.PREFILL_SOLO_CAP_ENV: "832",
+            prefill_sched.PREFILL_CAP_EXEMPT_ENV: "2080",
+        }
+        self.assertEqual(prefill_sched.prefill_sched_settings(env), (832, 2080))
+        for raw in ("", "on", "-1", "1.5", " 832", "8e2", "\u0663", str((1 << 20) + 1)):
+            for name in (
+                prefill_sched.PREFILL_SOLO_CAP_ENV,
+                prefill_sched.PREFILL_CAP_EXEMPT_ENV,
+            ):
+                with self.subTest(name=name, raw=raw):
+                    with self.assertRaises(RuntimeError) as ctx:
+                        prefill_sched.prefill_sched_settings({name: raw})
+                    self.assertIn(name, str(ctx.exception))
+
+    # --- the install ---------------------------------------------------------
+
+    def test_install_replaces_schedule_for_both_classes(self) -> None:
+        scheduler, async_scheduler = _fake_scheduler_modules(self.directory)
+        stock = vars(scheduler.Scheduler)["schedule"]
+        with contextlib.redirect_stdout(open(os.devnull, "w")):
+            self.assertTrue(
+                prefill_sched.install_prefill_sched(
+                    scheduler, async_scheduler, 832, 2080
+                )
+            )
+        replaced = vars(scheduler.Scheduler)["schedule"]
+        self.assertIsNot(replaced, stock)
+        self.assertIs(replaced.__wrapped__, stock)
+        self.assertIs(async_scheduler.AsyncScheduler.schedule, replaced)
+        self.assertEqual(getattr(scheduler, prefill_sched.PATCH_MARKER), (832, 2080))
+        # The engine's class, built by the stock module, takes the new decisions.
+        engine = async_scheduler.AsyncScheduler(416, 4096, [_req("long", 56000)])
+        self.assertEqual(engine.schedule(), {"long": 832})
+        engine = async_scheduler.AsyncScheduler(
+            416, 4096, [_req("long", 56000)], [_req("s", 2080)]
+        )
+        self.assertEqual(engine.schedule(), {"long": 416, "s": 2080})
+        # Every other method is still the stock class's own.
+        self.assertEqual(engine.get_request_counts(), (2, 0))
+        self.assertIs(type(engine).__mro__[1], scheduler.Scheduler)
+
+    def test_install_reports_what_it_installed(self) -> None:
+        scheduler, async_scheduler = _fake_scheduler_modules(self.directory)
+        import io
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            prefill_sched.install_prefill_sched(scheduler, async_scheduler, 832, 0)
+        line = out.getvalue()
+        self.assertIn("solo cap=832 tokens", line)
+        self.assertIn("cap-exempt<=off tokens", line)
+        self.assertIn(prefill_sched.source_sha256(FAKE_SCHEDULER)[:12], line)
+
+    def test_second_install_is_a_noop_or_an_error(self) -> None:
+        scheduler, async_scheduler = _fake_scheduler_modules(self.directory)
+        loads = []
+
+        def load(rewritten):
+            loads.append(rewritten)
+            return prefill_sched.load_variant_module(rewritten)
+
+        with contextlib.redirect_stdout(open(os.devnull, "w")):
+            prefill_sched.install_prefill_sched(
+                scheduler, async_scheduler, 832, 2080, load_variant=load
+            )
+            first = vars(scheduler.Scheduler)["schedule"]
+            self.assertTrue(
+                prefill_sched.install_prefill_sched(
+                    scheduler, async_scheduler, 832, 2080, load_variant=load
+                )
+            )
+        self.assertEqual(len(loads), 1)
+        self.assertIs(vars(scheduler.Scheduler)["schedule"], first)
+        with self.assertRaises(RuntimeError) as ctx:
+            prefill_sched.install_prefill_sched(scheduler, async_scheduler, 416, 2080)
+        self.assertIn("already installed", str(ctx.exception))
+
+    def test_unknown_source_fails_and_leaves_the_class_alone(self) -> None:
+        source = FAKE_SCHEDULER.replace("Stand-in scheduler.", "Another vLLM.")
+        scheduler, async_scheduler = _fake_scheduler_modules(self.directory, source)
+        stock = vars(scheduler.Scheduler)["schedule"]
+        with self.assertRaises(RuntimeError) as ctx:
+            prefill_sched.install_prefill_sched(scheduler, async_scheduler, 832, 2080)
+        self.assertIn(prefill_sched.source_sha256(source), str(ctx.exception))
+        self.assertIn(prefill_sched.PREFILL_SOLO_CAP_ENV, str(ctx.exception))
+        self.assertIs(vars(scheduler.Scheduler)["schedule"], stock)
+        self.assertFalse(hasattr(scheduler, prefill_sched.PATCH_MARKER))
+
+    def test_an_async_scheduler_with_its_own_schedule_is_refused(self) -> None:
+        scheduler, async_scheduler = _fake_scheduler_modules(
+            self.directory, override=True
+        )
+        stock = vars(scheduler.Scheduler)["schedule"]
+        with self.assertRaises(RuntimeError) as ctx:
+            prefill_sched.install_prefill_sched(scheduler, async_scheduler, 832, 2080)
+        self.assertIn("AsyncScheduler overrides schedule", str(ctx.exception))
+        self.assertIs(vars(scheduler.Scheduler)["schedule"], stock)
+
+    def test_a_vllm_without_the_classes_is_refused(self) -> None:
+        scheduler, async_scheduler = _fake_scheduler_modules(self.directory)
+        del async_scheduler.AsyncScheduler
+        with self.assertRaises(RuntimeError) as ctx:
+            prefill_sched.install_prefill_sched(scheduler, async_scheduler, 832, 2080)
+        self.assertIn("lacks AsyncScheduler", str(ctx.exception))
+
+    def test_if_enabled_does_nothing_when_both_are_off(self) -> None:
+        missing = {
+            prefill_sched.SCHEDULER_MODULE: None,
+            prefill_sched.ASYNC_SCHEDULER_MODULE: None,
+        }
+        with mock.patch.dict(sys.modules, missing):
+            self.assertEqual(prefill_sched.install_prefill_sched_if_enabled({}), (0, 0))
+            env = {prefill_sched.PREFILL_CAP_EXEMPT_ENV: "2080"}
+            with self.assertRaises(RuntimeError) as ctx:
+                prefill_sched.install_prefill_sched_if_enabled(env)
+        self.assertIn(prefill_sched.PREFILL_CAP_EXEMPT_ENV, str(ctx.exception))
+        self.assertIn(prefill_sched.SCHEDULER_MODULE, str(ctx.exception))
+
+    def test_if_enabled_installs_from_sys_modules(self) -> None:
+        scheduler, async_scheduler = _fake_scheduler_modules(self.directory)
+        present = {
+            prefill_sched.SCHEDULER_MODULE: scheduler,
+            prefill_sched.ASYNC_SCHEDULER_MODULE: async_scheduler,
+        }
+        env = {
+            prefill_sched.PREFILL_SOLO_CAP_ENV: "832",
+            prefill_sched.PREFILL_CAP_EXEMPT_ENV: "2080",
+        }
+        with mock.patch.dict(sys.modules, present):
+            with contextlib.redirect_stdout(open(os.devnull, "w")):
+                self.assertEqual(
+                    prefill_sched.install_prefill_sched_if_enabled(env), (832, 2080)
+                )
+        self.assertEqual(getattr(scheduler, prefill_sched.PATCH_MARKER), (832, 2080))
+
+    def test_a_file_that_fails_to_import_leaves_no_module_behind(self) -> None:
+        with self.assertRaises(SyntaxError):
+            prefill_sched.load_variant_module("def broken(:\n")
+        self.assertNotIn(prefill_sched.VARIANT_MODULE, sys.modules)
+
+    def test_the_shipped_source_hash_is_the_one_both_lanes_run(self) -> None:
+        """Read from both live serving images on 2026-11-25."""
+        self.assertEqual(
+            sorted(SHIPPED_PREFILL_KNOWN_SOURCES),
+            ["d76cc22257550972137df9c893505d0bd0f5d482374691e6eca4372772de501a"],
+        )
+
+
+SHIPPED_PREFILL_KNOWN_SOURCES = dict(prefill_sched.KNOWN_SOURCES)
+
+
+# The lines of vLLM 0.33.0's segmented_attention.py the rewrite touches, and
+# the variants module whose `lut` output passed the kill test on the XTX.
+_VARIANTS_TEST = _load_script("test_fp8_convert_variants.py", "_fx_variants_test")
+LUT_FIXTURE = _VARIANTS_TEST.FIXTURE
+FX_VARIANTS = _VARIANTS_TEST.fx
+SHIPPED_KNOWN_SOURCES = dict(segmented_fp8_lut.KNOWN_SOURCES)
 
 
 if __name__ == "__main__":

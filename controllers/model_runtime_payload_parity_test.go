@@ -97,7 +97,7 @@ func TestRuntimeLoadPayloadParityBetweenControllerAndProxy(t *testing.T) {
 	require.Equal(t, int64(7), decoded.Generation)
 	require.NotEmpty(t, decoded.SpecHash)
 	require.Equal(t, true, decoded.Config["enableLora"])
-	require.EqualValues(t, 4, decoded.Config["maxLoras"], "two adapters still get the 4-slot minimum")
+	require.EqualValues(t, 2, decoded.Config["maxLoras"], "one slot per adapter targeting this Model when config.maxLoras is unset")
 	require.EqualValues(t, 64, decoded.Config["maxLoraRank"], "the largest rank targeting this Model, not the other lane's")
 	require.Equal(t, `{"method":"qwen3_5_mtp","num_speculative_tokens":1}`, decoded.Config["speculativeConfig"])
 	require.EqualValues(t, 1500, decoded.Config["startupTimeoutSeconds"])

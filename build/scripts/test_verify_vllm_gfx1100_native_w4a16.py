@@ -26,6 +26,48 @@ def _load_verifier():
     return module
 
 
+def _load_lut():
+    """flexinfer_vllm_common.segmented_fp8_lut, from the source tree."""
+    common = str(Path(__file__).parents[1] / "vllm-plugin-common" / "src")
+    if common not in sys.path:
+        sys.path.insert(0, common)
+    from flexinfer_vllm_common import segmented_fp8_lut
+
+    return segmented_fp8_lut
+
+
+def _load_lut_fixture() -> str:
+    """The lines of vLLM 0.33.0's segmented_attention.py the rewrite touches."""
+    path = Path(__file__).parents[2] / "scripts" / "test_fp8_convert_variants.py"
+    spec = importlib.util.spec_from_file_location("_fx_variants_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.FIXTURE
+
+
+LUT_FIXTURE = _load_lut_fixture()
+
+
+def _load_prefill_sched():
+    """flexinfer_vllm_common.prefill_sched and its stand-in scheduler source."""
+    _load_lut()
+    from flexinfer_vllm_common import prefill_sched
+
+    path = Path(__file__).with_name("test_vllm_plugin_common.py")
+    spec = importlib.util.spec_from_file_location("_fx_plugin_common_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return prefill_sched, module.FAKE_SCHEDULER
+
+
+ASYNC_SCHEDULER_SOURCE = (
+    "from .scheduler import Scheduler\n\n\n"
+    "class AsyncScheduler(Scheduler):\n"
+    "    def _update_after_schedule(self, scheduler_output):\n"
+    "        return None\n"
+)
+
+
 class NativeW4A16VerifierTests(unittest.TestCase):
     def test_accepts_v023_rdna3_kernel_contract(self) -> None:
         verifier = _load_verifier()
@@ -253,6 +295,123 @@ class NativeW4A16VerifierTests(unittest.TestCase):
             self._fp8_tree(Path(tmp), impl_param="cache_dtype")
             with self.assertRaisesRegex(RuntimeError, "kv_cache_dtype"):
                 verifier.verify_segmented_fp8_contract(Path(tmp))
+
+    def _lut_tree(self, root: Path, lut, *, ops=None, identity_param="kv_dtype"):
+        files = {
+            "v1/attention/ops/segmented_attention.py": (
+                LUT_FIXTURE
+                + "\n\ndef run_segmented_attention(q):\n    pass\n"
+                + "\n\ndef compile_segmented_attention(q):\n    pass\n"
+                if ops is None
+                else ops
+            ),
+            "model_executor/warmup/rocm_segmented_attn_autotune_warmup.py": (
+                f"def _identity(device, dtype, {identity_param}):\n    pass\n"
+                "def _temporary_tuning_kernels(device):\n    pass\n"
+                "def rocm_segmented_attn_autotune_warmup(worker):\n    pass\n"
+            ),
+        }
+        for relative, text in files.items():
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        return lut.source_sha256(files["v1/attention/ops/segmented_attention.py"])
+
+    def test_segmented_fp8_lut_contract_reports_an_installable_image(self) -> None:
+        verifier = _load_verifier()
+        lut = _load_lut()
+        with tempfile.TemporaryDirectory() as tmp:
+            digest = self._lut_tree(Path(tmp), lut)
+            with mock.patch.dict(lut.KNOWN_SOURCES, {digest: "test fixture"}):
+                status = verifier.verify_segmented_fp8_lut_contract(Path(tmp), lut)
+        self.assertRegex(status, r"^segmented fp8 table kernel installable \(")
+
+    def test_segmented_fp8_lut_contract_reports_an_unknown_vllm(self) -> None:
+        verifier = _load_verifier()
+        lut = _load_lut()
+        with tempfile.TemporaryDirectory() as tmp:
+            digest = self._lut_tree(Path(tmp), lut)
+            status = verifier.verify_segmented_fp8_lut_contract(Path(tmp), lut)
+        self.assertIn("NOT installable", status)
+        self.assertIn(digest, status)
+
+    def test_segmented_fp8_lut_contract_fails_a_known_source_it_cannot_patch(
+        self,
+    ) -> None:
+        verifier = _load_verifier()
+        lut = _load_lut()
+        with tempfile.TemporaryDirectory() as tmp:
+            digest = self._lut_tree(Path(tmp), lut, identity_param="cache_dtype")
+            with mock.patch.dict(lut.KNOWN_SOURCES, {digest: "test fixture"}):
+                with self.assertRaisesRegex(RuntimeError, "kv_dtype"):
+                    verifier.verify_segmented_fp8_lut_contract(Path(tmp), lut)
+        with tempfile.TemporaryDirectory() as tmp:
+            digest = self._lut_tree(Path(tmp), lut, ops="def unrelated():\n    pass\n")
+            with mock.patch.dict(lut.KNOWN_SOURCES, {digest: "test fixture"}):
+                with self.assertRaises(lut.RewriteError):
+                    verifier.verify_segmented_fp8_lut_contract(Path(tmp), lut)
+
+    def _sched_tree(self, root: Path, source: str, async_source=ASYNC_SCHEDULER_SOURCE):
+        directory = root / "v1" / "core" / "sched"
+        directory.mkdir(parents=True)
+        (directory / "scheduler.py").write_text(source, encoding="utf-8")
+        if async_source is not None:
+            (directory / "async_scheduler.py").write_text(
+                async_source, encoding="utf-8"
+            )
+
+    def test_prefill_sched_contract_reports_an_installable_image(self) -> None:
+        verifier = _load_verifier()
+        sched, source = _load_prefill_sched()
+        digest = sched.source_sha256(source)
+        with tempfile.TemporaryDirectory() as tmp:
+            self._sched_tree(Path(tmp), source)
+            with mock.patch.dict(sched.KNOWN_SOURCES, {digest: "test fixture"}):
+                status = verifier.verify_prefill_sched_contract(Path(tmp), sched)
+        self.assertRegex(status, r"^prefill scheduling patch installable \(")
+        self.assertIn("solo cap 832, exempt 2080", status)
+
+    def test_prefill_sched_contract_reports_an_unknown_vllm(self) -> None:
+        verifier = _load_verifier()
+        sched, source = _load_prefill_sched()
+        with tempfile.TemporaryDirectory() as tmp:
+            self._sched_tree(Path(tmp), source)
+            status = verifier.verify_prefill_sched_contract(Path(tmp), sched)
+        self.assertIn("NOT installable", status)
+        self.assertIn(sched.source_sha256(source), status)
+
+    def test_prefill_sched_contract_fails_a_known_source_it_cannot_patch(
+        self,
+    ) -> None:
+        verifier = _load_verifier()
+        sched, source = _load_prefill_sched()
+        digest = sched.source_sha256(source)
+        overriding = ASYNC_SCHEDULER_SOURCE + (
+            "\n    def schedule(self, throttle_prefills=False):\n        return {}\n"
+        )
+        with mock.patch.dict(sched.KNOWN_SOURCES, {digest: "test fixture"}):
+            with tempfile.TemporaryDirectory() as tmp:
+                self._sched_tree(Path(tmp), source, overriding)
+                with self.assertRaisesRegex(RuntimeError, "AsyncScheduler overrides"):
+                    verifier.verify_prefill_sched_contract(Path(tmp), sched)
+            with tempfile.TemporaryDirectory() as tmp:
+                self._sched_tree(Path(tmp), source, None)
+                with self.assertRaisesRegex(
+                    RuntimeError, "async_scheduler.py is missing"
+                ):
+                    verifier.verify_prefill_sched_contract(Path(tmp), sched)
+            with tempfile.TemporaryDirectory() as tmp:
+                self._sched_tree(Path(tmp), source, "AsyncScheduler = object\n")
+                with self.assertRaisesRegex(RuntimeError, "AsyncScheduler class"):
+                    verifier.verify_prefill_sched_contract(Path(tmp), sched)
+        broken = source.replace("            else 0\n", "            else None\n")
+        with mock.patch.dict(
+            sched.KNOWN_SOURCES, {sched.source_sha256(broken): "test fixture"}
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                self._sched_tree(Path(tmp), broken)
+                with self.assertRaises(sched.RewriteError):
+                    verifier.verify_prefill_sched_contract(Path(tmp), sched)
 
     def test_rejects_missing_qwen35_text_plugin_entry_point(self) -> None:
         verifier = _load_verifier()

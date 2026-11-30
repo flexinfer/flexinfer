@@ -716,6 +716,97 @@ func TestGetModelPodAddresses_MultipleSubsets(t *testing.T) {
 	assert.Contains(t, addrs, "10.0.1.1:8000")
 }
 
+// reconcileAdapterAgainst runs one Reconcile of a LoRAAdapter whose Ready
+// Model has one endpoint per entry of statuses, each answered by a test
+// server with that HTTP status (in order), and returns the adapter after it.
+func reconcileAdapterAgainst(t *testing.T, statuses ...int) *aiv1alpha2.LoRAAdapter {
+	t.Helper()
+	s := newLoRATestScheme(t)
+
+	call := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		status := statuses[call%len(statuses)]
+		call++
+		w.WriteHeader(status)
+		switch status {
+		case http.StatusOK:
+			_, _ = w.Write([]byte(`{"id": "lora-ok"}`))
+		case http.StatusNotFound:
+			// What vLLM answers on /v1/load_lora_adapter without --enable-lora.
+			_, _ = w.Write([]byte(`{"detail":"Not Found"}`))
+		default:
+			_, _ = w.Write([]byte(`{"error": "GPU OOM"}`))
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	model := &aiv1alpha2.Model{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-model", Namespace: "default"},
+		Spec:       aiv1alpha2.ModelSpec{Backend: "vllm", Source: "HF://test/model"},
+		Status:     aiv1alpha2.ModelStatus{Phase: aiv1alpha2.ModelPhaseReady},
+	}
+	serverAddr := server.Listener.Addr().String()
+	serverIP := serverAddr[:len(serverAddr)-findPortOffset(serverAddr)]
+	addresses := make([]corev1.EndpointAddress, len(statuses))
+	for i := range addresses {
+		addresses[i] = corev1.EndpointAddress{IP: serverIP}
+	}
+	endpoints := &corev1.Endpoints{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-model", Namespace: "default"},
+		Subsets: []corev1.EndpointSubset{{
+			Addresses: addresses,
+			Ports:     []corev1.EndpointPort{{Port: findPort(serverAddr)}},
+		}},
+	}
+	adapter := &aiv1alpha2.LoRAAdapter{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "test-lora", Namespace: "default",
+			Finalizers: []string{aiv1alpha2.LoRAAdapterFinalizer},
+		},
+		Spec: aiv1alpha2.LoRAAdapterSpec{
+			ModelRef: "test-model", AdapterName: "my-adapter",
+			Source: aiv1alpha2.LoRAAdapterSource{Type: aiv1alpha2.LoRASourceLocalPath, URI: "/models/lora/adapter"},
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(s).
+		WithObjects(model, adapter, endpoints).
+		WithStatusSubresource(adapter, model).Build()
+	r := &LoRAAdapterReconciler{Client: cl, Scheme: s, Recorder: &FakeEventRecorder{}, HTTPClient: server.Client()}
+
+	result, err := r.Reconcile(context.Background(), ctrl.Request{
+		NamespacedName: types.NamespacedName{Name: "test-lora", Namespace: "default"},
+	})
+	require.NoError(t, err)
+	assert.NotZero(t, result.RequeueAfter, "every outcome retries")
+
+	updated := &aiv1alpha2.LoRAAdapter{}
+	require.NoError(t, cl.Get(context.Background(), types.NamespacedName{Name: "test-lora", Namespace: "default"}, updated))
+	return updated
+}
+
+// The replica Ready before the LoRA relaunch answers 404: wait, do not fail.
+func TestLoRAReconcile_ReplicaWithoutLoRAIsPending(t *testing.T) {
+	updated := reconcileAdapterAgainst(t, http.StatusNotFound)
+	assert.Equal(t, aiv1alpha2.LoRAAdapterPhasePending, updated.Status.Phase)
+	assert.Equal(t, int32(0), updated.Status.LoadedReplicas)
+	assert.Contains(t, updated.Status.Message, "waiting for LoRA-enabled replicas: 1/1")
+}
+
+// Mid-rollout: the new replica loads, the old one still has no endpoint.
+func TestLoRAReconcile_RolloutLoadsOnTheLoRAReplica(t *testing.T) {
+	updated := reconcileAdapterAgainst(t, http.StatusNotFound, http.StatusOK)
+	assert.Equal(t, aiv1alpha2.LoRAAdapterPhaseLoaded, updated.Status.Phase)
+	assert.Equal(t, int32(1), updated.Status.LoadedReplicas)
+	assert.Contains(t, updated.Status.Message, "partially loaded on 1/2")
+}
+
+// A real load error still fails, even beside a replica without LoRA.
+func TestLoRAReconcile_LoadErrorStillFails(t *testing.T) {
+	updated := reconcileAdapterAgainst(t, http.StatusNotFound, http.StatusInternalServerError)
+	assert.Equal(t, aiv1alpha2.LoRAAdapterPhaseFailed, updated.Status.Phase)
+	assert.Contains(t, updated.Status.Message, "load adapter returned 500")
+}
+
 // helpers for parsing httptest server address
 func findPortOffset(addr string) int {
 	for i := len(addr) - 1; i >= 0; i-- {
