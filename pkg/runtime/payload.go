@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	aiv1alpha2 "github.com/flexinfer/flexinfer/api/v1alpha2"
@@ -121,6 +122,13 @@ type BuildLoadOptions struct {
 // on both the dedicated Deployment and runtime-managed load paths, so LoRA is
 // enabled identically regardless of how the model is served. Returns config
 // unchanged when count <= 0.
+//
+// maxLoras (vLLM --max-loras, the adapters one batch can mix) is the Model's
+// own config.maxLoras when set to a positive integer, else the adapter count.
+// Each slot reserves the adapter's weights in VRAM ahead of the KV pool
+// (0.53 GiB per rank-32 slot on Qwen3.8-27B), so slots no adapter fills are
+// not free. A lane that wants headroom, so a new adapter does not change the
+// launch and restart the pod, sets config.maxLoras explicitly.
 func ApplyLoRAConfig(config map[string]any, count, maxRank int) map[string]any {
 	if count <= 0 {
 		return config
@@ -128,9 +136,9 @@ func ApplyLoRAConfig(config map[string]any, count, maxRank int) map[string]any {
 	if config == nil {
 		config = make(map[string]any, 3)
 	}
-	maxLoras := count
-	if maxLoras < 4 {
-		maxLoras = 4 // minimum headroom for hot-swapping additional adapters
+	maxLoras, ok := positiveConfigInt(config["maxLoras"])
+	if !ok {
+		maxLoras = count
 	}
 	config["enableLora"] = true
 	config["maxLoras"] = maxLoras
@@ -138,6 +146,41 @@ func ApplyLoRAConfig(config map[string]any, count, maxRank int) map[string]any {
 		config["maxLoraRank"] = maxRank
 	}
 	return config
+}
+
+// positiveConfigInt reads a Model config value that should be a positive
+// integer. CRD config arrives as JSON, so numbers decode as float64 and some
+// manifests quote them; anything else, or a value below 1, reports false.
+func positiveConfigInt(v any) (int, bool) {
+	var n int
+	switch val := v.(type) {
+	case int:
+		n = val
+	case int32:
+		n = int(val)
+	case int64:
+		n = int(val)
+	case float64:
+		if val != float64(int(val)) {
+			return 0, false
+		}
+		n = int(val)
+	case json.Number:
+		i, err := val.Int64()
+		if err != nil {
+			return 0, false
+		}
+		n = int(i)
+	case string:
+		i, err := strconv.Atoi(strings.TrimSpace(val))
+		if err != nil {
+			return 0, false
+		}
+		n = i
+	default:
+		return 0, false
+	}
+	return n, n >= 1
 }
 
 // DirectRuntimeLoadEligibility reports whether a Model can be loaded via the
