@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -157,9 +158,15 @@ func (r *LoRAAdapterReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 
 	// Load adapter on all replicas
 	loaded := int32(0)
+	notEnabled := int32(0)
 	var lastErr error
 	for _, addr := range podAddresses {
 		if err := r.loadAdapterOnPod(ctx, addr, adapter, ls); err != nil {
+			if stderrors.Is(err, errLoRANotEnabled) {
+				log.Info("replica has no LoRA load endpoint yet; waiting for the LoRA relaunch", "pod", addr, "adapter", adapter.Spec.AdapterName)
+				notEnabled++
+				continue
+			}
 			log.Error(err, "failed to load LoRA adapter on pod", "pod", addr, "adapter", adapter.Spec.AdapterName)
 			lastErr = err
 		} else {
@@ -176,6 +183,11 @@ func (r *LoRAAdapterReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	} else if loaded > 0 {
 		adapter.Status.Phase = aiv1alpha2.LoRAAdapterPhaseLoaded
 		adapter.Status.Message = fmt.Sprintf("partially loaded on %d/%d replicas", loaded, adapter.Status.TotalReplicas)
+	} else if lastErr == nil && notEnabled > 0 {
+		// Every replica predates the LoRA launch flags: the Deployment is
+		// rolling (or about to). Not a failure; the requeue below retries.
+		adapter.Status.Phase = aiv1alpha2.LoRAAdapterPhasePending
+		adapter.Status.Message = fmt.Sprintf("waiting for LoRA-enabled replicas: %d/%d have no load endpoint yet", notEnabled, adapter.Status.TotalReplicas)
 	} else {
 		adapter.Status.Phase = aiv1alpha2.LoRAAdapterPhaseFailed
 		msg := "failed to load on any replica"
@@ -250,8 +262,20 @@ func (r *LoRAAdapterReconciler) loadAdapterOnPod(ctx context.Context, podAddr st
 	if isLoRAAdapterAlreadyLoaded(resp.StatusCode, respBody, adapter.Spec.AdapterName) {
 		return nil
 	}
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("%w: %s returned 404", errLoRANotEnabled, url)
+	}
 	return fmt.Errorf("load adapter returned %d: %s", resp.StatusCode, string(respBody))
 }
+
+// errLoRANotEnabled marks a replica whose server has no LoRA load endpoint:
+// vLLM registers /v1/load_lora_adapter only when started with --enable-lora
+// and VLLM_ALLOW_RUNTIME_LORA_UPDATING. Creating the first adapter for a
+// running Model makes the Model controller re-render the launch with those
+// flags, but the replica that was Ready before that rollout stays in the
+// Service endpoints until its replacement is Ready, so the first load attempt
+// lands on it. That replica is not a failure, only not yet relaunched.
+var errLoRANotEnabled = stderrors.New("LoRA not enabled on this replica yet")
 
 func isLoRAAdapterAlreadyLoaded(statusCode int, body []byte, adapterName string) bool {
 	if statusCode != http.StatusBadRequest {
