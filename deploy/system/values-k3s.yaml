@@ -34,6 +34,17 @@ controller:
   image:
     repository: registry.harbor.lan/flexinfer/flexinfer-controller
     # Keep controller/runtime drain contracts on the same tested revision.
+    # 2026-11-30: master bd463851 (tag 20261130-201609, master pipeline 41843)
+    # = 236d3c22 below plus the LoRA fixes of !1480 (f9b809ce): --max-loras is
+    # the Model's own config.maxLoras, else one slot per adapter (was a floor
+    # of 4 that overwrote config.maxLoras), and a 404 from a replica that
+    # predates the LoRA relaunch leaves the LoRAAdapter Pending, not Failed.
+    # Render check (snapshot 2026-11-30, live controller env, LoRAAdapters
+    # included): all 28 Models render identically except
+    # qwen35-9b-ablit-rp and qwen35-9b-ablit-rp-5930k (--max-loras 4 -> 1),
+    # both at 0 replicas, so no pod restarts at the roll. Rollback = the
+    # 236d3c22 build: tag 20261124-024937,
+    # sha256:63e418fc369b8454f9453738d2aa224621290da45dd68a64039c749f56f14c07.
     # 2026-11-24 (WINDOW-GATED): master 236d3c22 (tag 20261124-024937) =
     # 6500e342 below plus four controller-side commits and a dependency bump.
     # !1426 (4633d882): a lane whose GPU is degraded has its Deployment scaled
@@ -196,8 +207,8 @@ controller:
     # no Model declares vllmVersion. Rollback = the 51e6bd81 build: tag
     # 20261105-153904,
     # sha256:6a3ad9e603110df8207a59f815d4e809e4b4a3357138302fd2faa39cfc5ccdcd.
-    digest: "sha256:63e418fc369b8454f9453738d2aa224621290da45dd68a64039c749f56f14c07"
-    tag: "20261124-024937"
+    digest: "sha256:25d7744691f85c4f68e1dd10fa05337ce31dc9c4c97f21529d3941c2927c6102"
+    tag: "20261130-201609"
   resources:
     limits:
       cpu: 1000m
