@@ -124,9 +124,10 @@ func rewriteMultipart(body io.Reader, size int64, boundary string, keep func(nam
 	for _, field := range extra {
 		room += len(boundary) + len(field[0]) + len(field[1]) + 128
 	}
-	var out bytes.Buffer
-	out.Grow(room)
-	writer := multipart.NewWriter(&out)
+	// Allocated here, not with Buffer.Grow: Grow appends a made slice, which a
+	// race-instrumented build allocates twice.
+	out := bytes.NewBuffer(make([]byte, 0, room))
+	writer := multipart.NewWriter(out)
 	if err := writer.SetBoundary(boundary); err != nil {
 		return nil, err
 	}

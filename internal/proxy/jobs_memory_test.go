@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -115,6 +116,24 @@ func (f *jobFixture) limitInputs(limit int64) {
 	f.p.jobs.inputs = semaphore.NewWeighted(limit)
 }
 
+// runClaimedJob runs one runner pass, which claims the queued job id, and
+// waits for its goroutine without touching the API. waitJob passes every
+// 20 ms, and each pass allocates in the fake client: on a slow run (the race
+// detector, a loaded runner) that dwarfed the upload and the allocation bound
+// measured the wait instead of the job.
+func (f *jobFixture) runClaimedJob(t *testing.T, id string) *aiv1alpha2.InferenceJob {
+	t.Helper()
+	f.p.jobs.pass(context.Background())
+	deadline := time.Now().Add(60 * time.Second)
+	for f.p.jobs.runningCount() > 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("job %s still running", id)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	return getJob(t, f, id)
+}
+
 func (f *jobFixture) receivedBytes(name string) int64 {
 	if n, ok := f.received.Load(name); ok {
 		return n.(*atomic.Int64).Load()
@@ -141,6 +160,8 @@ func spoolEntries(t *testing.T, f *jobFixture) []string {
 // FLEXINFER_TEST_UPLOAD_BYTES=57600044, this is the window's job.
 func TestDiarizeJobHoldsItsUploadOnceAtATime(t *testing.T) {
 	size := memoryTestUploadBytes(t)
+	previous := debug.SetMemoryLimit(-1)
+	t.Cleanup(func() { debug.SetMemoryLimit(previous) })
 	if limit, ok := memlimit.Apply(); ok {
 		t.Logf("soft memory limit %d bytes", limit)
 	}
@@ -154,7 +175,7 @@ func TestDiarizeJobHoldsItsUploadOnceAtATime(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		var obj jobObject
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &obj))
-		return f.waitJob(t, obj.ID)
+		return f.runClaimedJob(t, obj.ID)
 	}
 	// A first small job pays for what the test's API client sets up once.
 	require.Equal(t, aiv1alpha2.InferenceJobCompleted, run(1<<10).Status.Phase)

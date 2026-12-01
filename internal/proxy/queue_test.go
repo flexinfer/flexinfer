@@ -19,6 +19,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -177,8 +178,18 @@ func TestQueuedRequestKeepsDemandUntilItsLifetimeEnds(t *testing.T) {
 				}))
 				defer server.Close()
 				p.directLoadTargets.Store(model.Name, server.URL)
-				updated.Status.Phase = aiv1alpha2.ModelPhaseReady
-				require.NoError(t, p.client.Status().Update(context.Background(), updated))
+				// The queued request keeps stamping status.lastActiveTime, so a
+				// write of the copy read above can lose to a stamp ("object was
+				// modified": three red race_test runs on master, 2026-11-30 and
+				// 12-01). Write on a fresh read.
+				require.NoError(t, retry.RetryOnConflict(retry.DefaultRetry, func() error {
+					fresh := &aiv1alpha2.Model{}
+					if err := p.client.Get(context.Background(), client.ObjectKeyFromObject(model), fresh); err != nil {
+						return err
+					}
+					fresh.Status.Phase = aiv1alpha2.ModelPhaseReady
+					return p.client.Status().Update(context.Background(), fresh)
+				}))
 			}
 			select {
 			case err := <-finished:
