@@ -1672,6 +1672,7 @@
       "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx906-serving-2026-10-23",
       "validation_rows": [
+        "gfx906-tts-stream-2026-12-01",
         "gfx906-serving-2026-10-23"
       ],
       "date": "2026-10-23",
@@ -1873,6 +1874,22 @@
       "evidence": "",
       "date": null,
       "source": "deploy/models/embeddings.yaml"
+    },
+    {
+      "id": "gfx906-tts-stream-2026-12-01",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "llamacpp",
+      "gpu_class": "gfx906",
+      "nodes": [
+        "radeonvii"
+      ],
+      "decision": "pending",
+      "title": "KT-TTS-STREAM, feature E2a (streamed speech out) of the December round (design §6.3, brief §8; owner approved wave 1 on 2026-12-01). Written 2026-12-01, before any speech request went through the…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#gfx906-tts-stream-2026-12-01",
+      "date": "2026-12-01",
+      "source": ".loom/60-validation-matrix.md"
     },
     {
       "id": "gfx1100-xtx-fp8-upcast-gfx11-only-revalidation-2026-11-29",

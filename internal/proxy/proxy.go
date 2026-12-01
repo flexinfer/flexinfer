@@ -450,6 +450,9 @@ type Proxy struct {
 	// a1111Dispatch serves the translated image request; nil means
 	// handleRequest. Tests replace it.
 	a1111Dispatch http.HandlerFunc
+	// speechDispatch serves a speech pipeline's lane forwards (speech.go);
+	// nil means handleRequest. Tests replace it.
+	speechDispatch http.HandlerFunc
 
 	// codebaseAnswerUpstream is the base URL of the codebase-answer read-path
 	// sibling service; empty disables the /v1/rag route (returns 503).
@@ -750,7 +753,7 @@ func (p *Proxy) newServeMux() *http.ServeMux {
 	mux.HandleFunc("DELETE /v1/videos/{id}", p.handleDeleteVideo)
 	mux.HandleFunc("/debug/config", p.handleDebugConfig)
 	mux.HandleFunc("/diarize", p.handleDiarize)
-	mux.HandleFunc("/v1/audio/speech", p.handleSpeech)
+	mux.HandleFunc("/v1/audio/speech", p.handleAudioSpeech)
 	mux.HandleFunc("/v1/rag", p.handleCodebaseAnswer)
 	mux.HandleFunc("GET /sdapi/v1/samplers", p.handleA1111Samplers)
 	mux.HandleFunc("GET /sdapi/v1/schedulers", p.handleA1111Schedulers)
