@@ -1555,6 +1555,7 @@
       "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx906-serving-2026-10-23",
       "validation_rows": [
+        "gfx906-embed-window-2026-12-01",
         "gfx906-serving-2026-10-23"
       ],
       "date": "2026-10-23",
@@ -1575,6 +1576,7 @@
       "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx906-serving-2026-10-23",
       "validation_rows": [
+        "gfx906-embed-window-2026-12-01",
         "gfx906-serving-2026-10-23"
       ],
       "date": "2026-10-23",
@@ -1632,6 +1634,7 @@
       "evidence": ".loom/60-validation-matrix.md#gfx906-retrieval-swap-safety-2026-10-31",
       "validation_rows": [
         "gfx906-retrieval-swap-safety-2026-10-31",
+        "gfx906-embed-window-2026-12-01",
         "gfx906-llamacpp-flash-attn-ab-2026-10-24",
         "gfx906-serving-2026-10-23"
       ],
@@ -1905,6 +1908,22 @@
       "title": "KT-ASR-PARITY, feature E2b (one ASR path), design .loom/local/flexinfer/10-research-gfx1100-gfx906-december-round-2026-12-01.md §6.3 (workspace-local): does whisper.cpp v1.9.6 on the Radeon VII…",
       "evidenced": false,
       "evidence": ".loom/60-validation-matrix.md#gfx906-asr-parity-2026-12-xx@2026-12-01",
+      "date": "2026-12-01",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
+      "id": "gfx906-embed-window-2026-12-01",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "llamacpp",
+      "gpu_class": "gfx906",
+      "nodes": [
+        "radeonvii"
+      ],
+      "decision": "pending",
+      "title": "KT-EMBED-WINDOW, brief E3 (\"Retrieval input contract\") of the December round design (.loom/local/flexinfer/10-research-gfx1100-gfx906-december-round-2026-12-01.md §6.4, §8; owner approved wave 1 on…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#gfx906-embed-window-2026-12-01",
       "date": "2026-12-01",
       "source": ".loom/60-validation-matrix.md"
     },

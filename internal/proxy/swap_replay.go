@@ -199,13 +199,16 @@ func swapSignal(m *aiv1alpha2.Model, body []byte, now time.Time) string {
 }
 
 // swapCaptureWriter holds back a 502/503/504 so the proxy can decide to
-// replay it; any other status is forwarded to the client as it arrives.
+// replay it; any other status is forwarded to the client as it arrives. A
+// non-nil hold replaces that rule (input_window.go holds back the engine's
+// over-window refusal with the same writer).
 type swapCaptureWriter struct {
 	w       http.ResponseWriter
 	header  http.Header
 	status  int
 	capture bool
 	buf     bytes.Buffer
+	hold    func(status int) bool
 }
 
 func newSwapCaptureWriter(w http.ResponseWriter) *swapCaptureWriter {
@@ -224,7 +227,11 @@ func (c *swapCaptureWriter) WriteHeader(code int) {
 		return
 	}
 	c.status = code
-	if swapReplayStatus(code) {
+	hold := swapReplayStatus
+	if c.hold != nil {
+		hold = c.hold
+	}
+	if hold(code) {
 		c.capture = true
 		return
 	}
