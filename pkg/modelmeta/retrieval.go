@@ -74,6 +74,8 @@ func ResolveRetrievalLimits(spec *aiv1alpha2.ModelSpec) RetrievalLimits {
 		return RetrievalLimits{}
 	}
 
+	// llama.cpp pads a slot's share up to a multiple of 256, so a context that
+	// is not one makes this a lower bound; no lane is deployed that way.
 	slotCtx := spec.ConfigInt("contextSize", 0)
 	parallel := spec.ConfigInt("parallel", 0)
 	if parallel > 1 && slotCtx > 0 {

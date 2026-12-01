@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,6 +26,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	aiv1alpha2 "github.com/flexinfer/flexinfer/api/v1alpha2"
+	"github.com/flexinfer/flexinfer/pkg/modelmeta"
 	"github.com/flexinfer/flexinfer/pkg/validation"
 )
 
@@ -656,4 +659,123 @@ func TestModelDescriptorCarriesTheInputWindow(t *testing.T) {
 	assert.EqualValues(t, 1023, got.Metadata["max_input_tokens"], "one below the context window")
 	assert.EqualValues(t, 1024, got.Metadata["context_window"])
 	assert.NotContains(t, got.FlexInfer, "truncate", "no truncation over a shared context")
+}
+
+// TestInputWindowAgainstALiveLane runs the proxy's input-window code against a
+// real llama-server lane. It is skipped unless the three variables below are
+// set, so it never runs in CI:
+//
+//	E3_LIVE_NAME    the lane's Model name
+//	E3_LIVE_URL     its Service, reached from this machine (an ssh -L tunnel)
+//	E3_LIVE_CONFIG  its spec.config as JSON
+//
+// It sends a handful of synthetic inputs, the longest a little over the
+// lane's window. Do not point it at a lane whose slots share one context.
+func TestInputWindowAgainstALiveLane(t *testing.T) {
+	name, url, config := os.Getenv("E3_LIVE_NAME"), os.Getenv("E3_LIVE_URL"), os.Getenv("E3_LIVE_CONFIG")
+	if name == "" || url == "" || config == "" {
+		t.Skip("E3_LIVE_NAME, E3_LIVE_URL and E3_LIVE_CONFIG are not set")
+	}
+	p, _ := newWindowFixture(t, name, "llamacpp", config)
+	p.directLoadTargets.Store(name, url)
+	m := p.peekModel(context.Background(), name)
+	require.NotNil(t, m)
+	limits := modelmeta.ResolveRetrievalLimits(&m.Spec)
+	require.Positive(t, limits.MaxInputTokens)
+	require.False(t, limits.SharedContext, "a shared-context lane is not probed near its limit")
+	limit := limits.MaxInputTokens
+
+	count := func(text string) int {
+		raw, _ := json.Marshal(text)
+		toks, err := p.laneTokenize(context.Background(), url, raw, true, 0)
+		require.NoError(t, err)
+		return toks.n
+	}
+	const sentence = "The harbour pilot catalogued seven copper kettles beside the mill pond before the rain arrived. "
+	textOver := func(target int) string {
+		text := sentence
+		for count(text) <= target {
+			text += sentence
+		}
+		return strings.TrimSpace(text)
+	}
+	clientCut := func(text string) string {
+		words := strings.Fields(text)
+		lo, hi := 1, len(words)
+		for lo < hi {
+			mid := (lo + hi + 1) / 2
+			if count(strings.Join(words[:mid], " ")) <= limit {
+				lo = mid
+			} else {
+				hi = mid - 1
+			}
+		}
+		return strings.Join(words[:lo], " ")
+	}
+	vectors := func(rec *httptest.ResponseRecorder) [][]float64 {
+		var body struct {
+			Data []struct {
+				Index     int       `json:"index"`
+				Embedding []float64 `json:"embedding"`
+			} `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body), rec.Body.String()[:min(rec.Body.Len(), 300)])
+		out := make([][]float64, len(body.Data))
+		for _, d := range body.Data {
+			out[d.Index] = d.Embedding
+		}
+		return out
+	}
+	cosine := func(a, b []float64) float64 {
+		var dot, na, nb float64
+		for i := range a {
+			dot, na, nb = dot+a[i]*b[i], na+a[i]*a[i], nb+b[i]*b[i]
+		}
+		return dot / math.Sqrt(na*nb)
+	}
+
+	over, longer := textOver(limit), textOver(limit+limit/4)
+	short := []string{"A short note about the tide tables.", "The ferry captain counted three bolts of sailcloth."}
+	batch := []string{short[0], over, short[1], longer}
+
+	// One over-window input: the engine's refusal, typed.
+	rec := servePost(t, p, name, "/v1/embeddings", map[string]any{"model": name, "input": over})
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	body := decodeWindowError(t, rec)
+	assert.Equal(t, validation.CodeInputTooLong, body.Error.Code)
+	assert.Equal(t, "input[0]", *body.Error.Param)
+	assert.Equal(t, limit, body.Error.FlexInfer.InputWindow.MaxInputTokens, "the engine's limit is the descriptor's")
+	assert.Equal(t, count(over), *body.Error.FlexInfer.InputWindow.Tokens)
+
+	// A mixed batch: both over-window items, with the lane's own counts.
+	rec = servePost(t, p, name, "/v1/embeddings", map[string]any{"model": name, "input": batch})
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	body = decodeWindowError(t, rec)
+	assert.Equal(t, "input[1]", *body.Error.Param)
+	assert.Equal(t, []validation.InputWindowItem{{Index: 1, Tokens: count(over)}, {Index: 3, Tokens: count(longer)}},
+		body.Error.FlexInfer.InputWindow.Over)
+	t.Logf("%s refusal: %s", name, body.Error.Message)
+
+	// The same batch with truncate, against client-side truncation.
+	rec = servePost(t, p, name, "/v1/embeddings", map[string]any{"model": name, "truncate": true, "input": batch})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String()[:min(rec.Body.Len(), 400)])
+	assert.Equal(t, "2", rec.Header().Get(headerTruncatedInputs))
+	cut := vectors(rec)
+	require.Len(t, cut, 4)
+	rec = servePost(t, p, name, "/v1/embeddings", map[string]any{"model": name, "input": []string{clientCut(over), clientCut(longer)}})
+	require.Equal(t, http.StatusOK, rec.Code)
+	client := vectors(rec)
+	rec = servePost(t, p, name, "/v1/embeddings", map[string]any{"model": name, "input": short})
+	require.Equal(t, http.StatusOK, rec.Code)
+	alone := vectors(rec)
+	for k, i := range []int{1, 3} {
+		c := cosine(cut[i], client[k])
+		t.Logf("%s input[%d]: cosine %.6f against client-side truncation", name, i, c)
+		assert.GreaterOrEqual(t, c, 0.98)
+	}
+	for k, i := range []int{0, 2} {
+		c := cosine(cut[i], alone[k])
+		t.Logf("%s input[%d]: cosine %.6f against the same input without the long ones", name, i, c)
+		assert.GreaterOrEqual(t, c, 0.9999)
+	}
 }
