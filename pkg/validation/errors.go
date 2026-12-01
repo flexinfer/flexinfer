@@ -45,6 +45,12 @@ const (
 	CodeMissingRequiredField = "missing_required_field"
 	CodeInvalidFieldValue    = "invalid_field_value"
 	CodeValidationError      = "validation_error"
+	// CodeUnsupportedParameter: the target cannot honour a request field at
+	// all (OpenAI's code for it). The proxy and the whispercpp runtime ingress
+	// answer it for a transcription field whisper-server does not read
+	// (`hotwords`) or this lane lacks the model for (`vad_filter`), instead of
+	// forwarding a field the server would silently ignore.
+	CodeUnsupportedParameter = "unsupported_parameter"
 )
 
 // Codes of the flexinfer state envelope (docs/specs/proxy-api.md, "Error
@@ -298,6 +304,7 @@ var (
 	classBadRequest         = errorClass{http.StatusBadRequest, ErrorTypeInvalidRequest, CodeInvalidRequestError}
 	classMissingField       = errorClass{http.StatusBadRequest, ErrorTypeInvalidRequest, CodeMissingRequiredField}
 	classInvalidFieldValue  = errorClass{http.StatusBadRequest, ErrorTypeInvalidRequest, CodeInvalidFieldValue}
+	classUnsupportedParam   = errorClass{http.StatusBadRequest, ErrorTypeInvalidRequest, CodeUnsupportedParameter}
 	classNotFound           = errorClass{http.StatusNotFound, ErrorTypeNotFound, CodeModelNotFound}
 	classMethodNotAllowed   = errorClass{http.StatusMethodNotAllowed, ErrorTypeInvalidRequest, CodeMethodNotAllowed}
 	classInternal           = errorClass{http.StatusInternalServerError, ErrorTypeServer, CodeServerError}
@@ -327,6 +334,12 @@ func WriteMissingField(w http.ResponseWriter, fieldName string) {
 // WriteInvalidFieldValue writes a 400 Bad Request error for an invalid field value.
 func WriteInvalidFieldValue(w http.ResponseWriter, fieldName, reason string) {
 	classInvalidFieldValue.writeParam(w, "Invalid value for field '"+fieldName+"': "+reason, fieldName)
+}
+
+// WriteUnsupportedParameter writes a 400 Bad Request error for a field the
+// target cannot honour.
+func WriteUnsupportedParameter(w http.ResponseWriter, fieldName, reason string) {
+	classUnsupportedParam.writeParam(w, "Unsupported field '"+fieldName+"': "+reason, fieldName)
 }
 
 // WriteNotFound writes a 404 Not Found error.

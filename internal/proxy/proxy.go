@@ -907,6 +907,15 @@ func (p *Proxy) handleRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		// 3-pre-b. Transcription field contract: a whispercpp lane refuses a
+		// field its server would silently ignore (hotwords, vad_filter without
+		// a VAD model) before the request can queue, cold-start or touch
+		// demand. See transcription_fields.go.
+		if p.refuseTranscriptionRequest(w, r, m) {
+			requestsTotal.WithLabelValues(modelName, "field_refused").Inc()
+			return
+		}
+
 		// 3a. Context-bounded admission (CC-6a-2): refuse over-budget
 		// requests at the proxy edge instead of forwarding and waiting
 		// 30s for the runtime to reject. Opt-in per Model via the

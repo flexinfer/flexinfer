@@ -2,6 +2,8 @@ package backend
 
 import (
 	"fmt"
+	"path"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -51,6 +53,12 @@ func (b *WhisperCppBackend) Command() []string {
 //   - threads: CPU threads for mel and sampling, default 4
 //   - flashAttention: false passes --no-flash-attn (whisper.cpp defaults on)
 //   - beamSize / bestOf: decoder search, server defaults when unset
+//   - vadModel: Silero VAD weights (--vad-model), an absolute path in the
+//     runtime image (WhisperCppBundledVADModel) or a file in the staged cache.
+//     Requests may then send vad=true (whispercpp_fields.go); without it the
+//     proxy refuses them.
+//   - vad: true runs VAD on every request that does not send vad=false
+//     (--vad); needs vadModel
 func (b *WhisperCppBackend) Args(spec *ModelSpec) []string {
 	port := spec.ConfigInt("port", int(b.Port()))
 	args := []string{
@@ -82,7 +90,33 @@ func (b *WhisperCppBackend) Args(spec *ModelSpec) []string {
 	if bestOf := spec.ConfigInt("bestOf", 0); bestOf > 0 {
 		args = append(args, "--best-of", fmt.Sprintf("%d", bestOf))
 	}
+	if vadModel := whisperCppVADModelPath(spec); vadModel != "" {
+		args = append(args, "--vad-model", vadModel)
+		if spec.ConfigBool("vad", false) {
+			args = append(args, "--vad")
+		}
+	}
 	return args
+}
+
+// whisperCppVADModelPath resolves config.vadModel: an absolute path is taken
+// as is, a file name is looked up beside the model weights.
+func whisperCppVADModelPath(spec *ModelSpec) string {
+	vadModel := strings.TrimSpace(spec.ConfigString(ConfigWhisperCppVADModel, ""))
+	if vadModel == "" || strings.Contains(vadModel, "..") {
+		return ""
+	}
+	if path.IsAbs(vadModel) {
+		return vadModel
+	}
+	dir := spec.ModelPath
+	if path.Base(dir) == path.Base(strings.TrimSpace(spec.ConfigString("modelFile", ""))) {
+		dir = path.Dir(dir)
+	}
+	if dir == "" {
+		return ""
+	}
+	return path.Join(dir, vadModel)
 }
 
 // SupportsGPUVendor includes CPU: whisper-server runs there with --no-gpu.

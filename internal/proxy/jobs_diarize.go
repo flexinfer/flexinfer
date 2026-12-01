@@ -203,7 +203,12 @@ func (p *Proxy) maybeDiarizeJob(w http.ResponseWriter, r *http.Request) bool {
 	if !p.checkJobTarget(w, r, model, pathAudioTranscriptions) {
 		return true
 	}
-	name, lane, reason := p.diarizationLane(r.Context(), p.jobLaneModel(r.Context(), model), firstField(fields, formDiarizationModel))
+	asr := p.jobLaneModel(r.Context(), model)
+	// Refused here, not when the job's transcription step meets the lane.
+	if p.refuseTranscriptionFields(w, asr, diarizeASRFields(fields)) {
+		return true
+	}
+	name, lane, reason := p.diarizationLane(r.Context(), asr, firstField(fields, formDiarizationModel))
 	if reason != "" {
 		p.writeDiarizationNotCertified(w, model, lane, reason)
 		return true
@@ -432,19 +437,7 @@ func (d *diarizeRun) attempt(ctx context.Context, j *aiv1alpha2.InferenceJob, pr
 
 	if d.transcript == nil {
 		a, err := d.forwardStep(ctx, j, progress, jobForward{path: j.Spec.Path, firstByte: jobProgressLaneReady, step: "asr"},
-			func(field string) bool {
-				switch field {
-				case "background", formDiarize, formDiarizationModel, "response_format", "stream",
-					formTimestampGranularity, "timestamp_granularities":
-					return false
-				}
-				for _, f := range diarizeSpeakerFields {
-					if field == f {
-						return false
-					}
-				}
-				return true
-			}, [][2]string{{"response_format", "verbose_json"}, {formTimestampGranularity, "word"}, {formTimestampGranularity, "segment"}})
+			diarizeASRField, [][2]string{{"response_format", "verbose_json"}, {formTimestampGranularity, "word"}, {formTimestampGranularity, "segment"}})
 		if err != nil || a.status/100 != 2 {
 			return a, err
 		}

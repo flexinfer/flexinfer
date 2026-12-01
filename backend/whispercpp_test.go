@@ -44,7 +44,33 @@ func TestWhisperCppBackendArgs(t *testing.T) {
 				"--model":          "/models/flexinfer-system/whisper-large-v3-turbo-radeonvii/ggml-large-v3-turbo-q8_0.bin",
 			},
 			present: []string{"--no-language-probabilities"},
-			absent:  []string{"--no-gpu", "--no-flash-attn", "--beam-size", "--best-of"},
+			absent:  []string{"--no-gpu", "--no-flash-attn", "--beam-size", "--best-of", "--vad-model", "--vad"},
+		},
+		{
+			name: "bundled VAD model, opt-in per request",
+			spec: ModelSpec{
+				GPUVendor: GPUVendorAMD, ModelPath: "/models/ns/asr/ggml.bin",
+				Config: map[string]interface{}{"modelFile": "ggml.bin", "vadModel": WhisperCppBundledVADModel},
+			},
+			want:   map[string]string{"--vad-model": WhisperCppBundledVADModel},
+			absent: []string{"--vad"},
+		},
+		{
+			name: "staged VAD model, on by default",
+			spec: ModelSpec{
+				GPUVendor: GPUVendorAMD, ModelPath: "/models/ns/asr/ggml.bin",
+				Config: map[string]interface{}{"modelFile": "ggml.bin", "vadModel": "ggml-silero-v6.2.0.bin", "vad": true},
+			},
+			want:    map[string]string{"--vad-model": "/models/ns/asr/ggml-silero-v6.2.0.bin"},
+			present: []string{"--vad"},
+		},
+		{
+			name: "vad without a model is not passed",
+			spec: ModelSpec{
+				GPUVendor: GPUVendorAMD, ModelPath: "/models/ns/asr",
+				Config: map[string]interface{}{"vad": true, "vadModel": "../etc/passwd"},
+			},
+			absent: []string{"--vad", "--vad-model"},
 		},
 		{
 			name: "cache directory plus modelFile",
