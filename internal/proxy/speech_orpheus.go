@@ -238,6 +238,12 @@ const (
 	// speechSegmentMax is the longest segment; a longer sentence is cut at a
 	// clause or word boundary.
 	speechSegmentMax = 320
+	// speechSegmentMin is the length below which a segment takes the next
+	// sentence even past the target (never past the maximum). The lane starts
+	// each segment with a prompt and two frames of look-ahead, about 0.4 s
+	// without audio, which the audio of the segment before has to cover; a
+	// three-word opener does not.
+	speechSegmentMin = 60
 )
 
 // speechSegments splits text into utterances at sentence ends, joining short
@@ -253,7 +259,11 @@ func speechSegments(text string) []string {
 	}
 	for _, sentence := range splitSentences(text) {
 		for _, piece := range cutLong(sentence, speechSegmentMax) {
-			if cur.Len() > 0 && cur.Len()+1+len(piece) > speechSegmentTarget {
+			limit := speechSegmentTarget
+			if cur.Len() < speechSegmentMin {
+				limit = speechSegmentMax
+			}
+			if cur.Len() > 0 && cur.Len()+1+len(piece) > limit {
 				flush()
 			}
 			if cur.Len() > 0 {
