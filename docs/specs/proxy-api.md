@@ -72,6 +72,7 @@ parked Model answers 404 `model_parked` with the error envelope.
 | `max_input_tokens`, `max_batch`, `truncate` | embedding and rerank lanes on llama.cpp: the most tokens one input may hold, the most inputs one request may carry (`spec.config.maxBatch`, default 2048), and whether `"truncate": true` is accepted. Derived from the lane's `contextSize`, `ubatchSize`, `batchSize`, `parallel` and `pooling`; `metadata.max_input_tokens` carries the same number. Omitted for other lanes. See "Retrieval input window" |
 | `structured_output` | `true` when the lane's structured-output envelope is certified and rendered (Model condition `StructuredOutput=True`, see "Structured outputs and tool calls"); omitted otherwise |
 | `diarization` | lanes that serve `/v1/audio/transcriptions`, and pyannote lanes: `{"available", "model", "code", "reason"}`, all keys present. `available` is whether `diarize=true` is accepted now, `model` the diarization lane, and `code`/`reason` what a diarize request would get otherwise (`diarization_not_certified`). Omitted for other lanes. See "Diarized transcriptions" |
+| `speech` | speech lanes (annotation `flexinfer.ai/speech-pipeline`): `{"pipeline", "voices", "default_voice", "response_formats", "sample_rate", "decode_model", "streaming", "max_input_chars"}`. `voices` are the names `POST /v1/audio/speech` accepts for this lane and `decode_model` the lane that turns its tokens into audio. Omitted for other lanes. See "Streamed speech" |
 | `limits.image` / `.video` / `.audio` | diffusers lanes: the bounds `build/server-diffusers.py` enforces for the lane's `pipelineMode`, with the defaults its `spec.config` sets (`numInferenceSteps`, `videoSize`, `videoFrames`, `videoFps`) |
 
 The diffusers bounds are fixed per pipeline mode in the server, not per Model, so they are derived
@@ -267,6 +268,74 @@ returned them, for clients that align themselves or score against an RTTM. Words
 lane's top-level `words` (the whispercpp runtime ingress adds them); without them they are merged
 from whisper-server's per-segment tokens (`pkg/transcript`). Runner-recorded errors add
 `transcript_unusable` to those of "Jobs (async)".
+
+### Streamed speech
+
+`POST /v1/audio/speech` with the OpenAI Speech body. When `model` names a speech lane (a Model, an
+alias or a service label), the proxy runs the lane's token stream and the audio decode as one
+pipeline and writes audio as it is decoded. Any other `model` goes to the Kokoro sibling as before
+(`FLEXINFER_KOKORO_UPSTREAM`; 503 when unset).
+
+A speech lane is an Orpheus-3B Model with these annotations; its descriptor lists the same values
+under `flexinfer.speech` (`GET /v1/models/{name}`):
+
+| Annotation | |
+|---|---|
+| `flexinfer.ai/speech-pipeline` | `orpheus-snac`, the only pipeline: Orpheus speech tokens from `/v1/completions`, decoded by SNAC 24 kHz |
+| `flexinfer.ai/speech-voices` | comma-separated voice names; the first is the default |
+| `flexinfer.ai/speech-decode-model` | the `snac` lane that serves `/v1/audio/decode` |
+| `flexinfer.ai/speech-parallel-segments` | optional, 1–4 (default 1): how many sentences of one request the lane generates at once |
+
+| Field | |
+|---|---|
+| `model` | the speech lane, an alias of it, or a service label whose Ready member is one |
+| `input` | 1–4096 characters. It is spoken a sentence or two at a time (segments of about 220 characters, 320 at most); the audio is continuous |
+| `voice` | one of the lane's voices, as a name or `{"id": "<name>"}`; the lane's default when absent. OpenAI's names (`alloy`, …) are not mapped |
+| `response_format` | `wav` (default) or `pcm`: 24 kHz mono signed 16-bit little-endian. `wav` carries a header whose two length fields are `0xFFFFFFFF`, because the length is not known when the stream starts. `mp3`, `opus`, `aac` and `flac` are refused: the proxy has no encoder for them |
+| `stream_format` | absent or `audio`. `sse` is refused |
+| `speed` | absent or `1.0` |
+| `instructions` | ignored |
+
+The response is chunked `audio/wav` or `audio/pcm;rate=24000;channels=1`, with
+`X-FlexInfer-Speech-Model` (the lane that generated), `X-FlexInfer-Speech-Decode-Model`,
+`X-FlexInfer-Speech-Sample-Rate`, and `X-FlexInfer-Activation` when the lane was cold. First audio
+needs the first three frames (256 ms of audio) plus two frames of look-ahead from the lane and one
+decode. After the body come trailers with the proxy's own account of the stream:
+
+| Trailer | |
+|---|---|
+| `X-FlexInfer-Speech-Audio-Seconds` | audio written |
+| `X-FlexInfer-Speech-Realtime-Factor` | audio seconds per second of request time, from arrival to the last byte |
+| `X-FlexInfer-Speech-First-Audio-Ms` | arrival to the first audio byte |
+| `X-FlexInfer-Speech-Min-Lead-Ms` | the least audio a listener playing from the first byte had in hand when more was written; negative means the stream fell behind |
+| `X-FlexInfer-Speech-Underruns` | writes that came after that listener had run out of audio |
+| `X-FlexInfer-Speech-Decode-Ms` | time spent in decode calls |
+
+Both halves are ordinary forwards through this proxy as the caller (their `Authorization`,
+`X-FlexInfer-QoS` and `Prefer` go along; request IDs are `<id>-tts<n>` and `<id>-snac<n>`), so each
+lane's cold start, first-byte budget, breaker and QoS seat apply as for any caller. Errors:
+
+| Status | `error.code` | When |
+|---|---|---|
+| 400 | `voice_not_found` | `voice` is not one of the lane's; the message lists them. `param` is `voice` |
+| 400 | `unsupported_response_format` | `response_format` other than `wav` or `pcm` |
+| 400 | `invalid_field_value` / `missing_required_field` | `input` empty or over 4096 characters, `speed` other than 1.0, `stream_format: sse`, a `voice` that is neither a string nor `{"id"}` |
+| as answered | as answered | before any audio is written, what either lane (or this proxy about that lane) answers is passed through unchanged: status, envelope, `Retry-After`, `X-FlexInfer-Activation`. A cold token lane and a parked decode lane both look exactly as they do to a direct caller |
+| 502 | `speech_no_audio` | the lane answered 200 without one audio frame |
+| 502 | `speech_bad_lane_response` / `no_response` | a lane's answer could not be used (an error event in the token stream, a decode that is not 24 kHz mono 16-bit WAV of the expected length), or it gave none |
+| 503 | `speech_lane_misconfigured` | the lane has no `speech-decode-model` or no `speech-voices` |
+
+A failure after audio has started cannot change the status: the connection is aborted, so the body
+ends without its terminating chunk and never looks complete. A caller that disconnects cancels the
+generation. Metrics: `flexinfer_proxy_speech_requests_total{model,outcome}`,
+`flexinfer_proxy_speech_first_audio_seconds`, `flexinfer_proxy_speech_realtime_factor`,
+`flexinfer_proxy_speech_audio_seconds_total`, `flexinfer_proxy_speech_underruns_total`.
+
+Chunks are decoded with three frames of context before and two after, which are cut off again; a
+chunk decoded alone clicks at its edges. A chunk is whatever is ready while the stream is less
+than 0.5 s ahead of a listener, and grows to at most 12 frames (1 s) once it is further ahead.
+`cmd/voice-loop -speak` is the conformance client: it times a stream against a listener who plays
+it as it arrives. Code: `internal/proxy/speech*.go`.
 
 ### `/sdapi/v1/*` (AUTOMATIC1111 image alias)
 
