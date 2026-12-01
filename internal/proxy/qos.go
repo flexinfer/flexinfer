@@ -25,8 +25,9 @@ import (
 //
 //  1. the X-FlexInfer-QoS request header;
 //  2. the caller-identity map in ConfigMap flexinfer-proxy-qos: the sha256 of
-//     the bearer key, then the caller name (X-FlexInfer-Caller, else the
-//     User-Agent product token);
+//     the bearer key, then the caller name: X-FlexInfer-Caller when set,
+//     otherwise the source workload ("<namespace>/<workload>",
+//     caller_workload.go) and then the User-Agent product token;
 //  3. a LiteLLM alias suffix on the requested model (workhorse-background);
 //  4. interactive.
 //
@@ -89,6 +90,10 @@ const (
 	qosSourceCaller  qosSource = "caller"
 	qosSourceAlias   qosSource = "alias"
 	qosSourceDefault qosSource = "default"
+
+	// qosSourceWorkload: the map named the source workload (no
+	// X-FlexInfer-Caller header; caller_workload.go).
+	qosSourceWorkload qosSource = "workload"
 )
 
 // qosAliasSuffixes are the model-name suffixes a LiteLLM alias may carry to
@@ -119,6 +124,11 @@ type qosDecision struct {
 	source qosSource
 	caller string
 	lane   string
+	// workload is the source workload ("<namespace>/<workload>") when the
+	// request carried no X-FlexInfer-Caller and the peer resolved to a pod;
+	// workloadLookup is the lookup result (caller_workload.go).
+	workload       string
+	workloadLookup string
 }
 
 type qosDecisionKey struct{}
@@ -268,6 +278,11 @@ func qosCallerName(r *http.Request) string {
 	if v := strings.TrimSpace(r.Header.Get(headerCaller)); v != "" {
 		return strings.ToLower(v)
 	}
+	return userAgentToken(r)
+}
+
+// userAgentToken is the User-Agent's first product token, lower-cased.
+func userAgentToken(r *http.Request) string {
 	ua := strings.TrimSpace(r.Header.Get("User-Agent"))
 	if i := strings.IndexAny(ua, "/ "); i >= 0 {
 		ua = ua[:i]
@@ -293,13 +308,35 @@ func bearerKeyHash(r *http.Request) string {
 // resolveQoS resolves the request's class and strips the QoS headers so they
 // never reach a model server. aliasClass is the class a QoS alias suffix on
 // the requested model selected ("" when none).
+//
+// The caller name is X-FlexInfer-Caller when the request sets it. Without it
+// the proxy names the source workload from its pod cache, and the map is tried
+// with that name first and the User-Agent product token second; the decision
+// records the name that matched, else the workload, else the token.
 func (p *Proxy) resolveQoS(r *http.Request, aliasClass qosClass) *qosDecision {
 	raw := r.Header.Get(headerQoS)
-	caller := qosCallerName(r)
+	header := strings.ToLower(strings.TrimSpace(r.Header.Get(headerCaller)))
 	r.Header.Del(headerQoS)
 	r.Header.Del(headerCaller)
 
-	d := &qosDecision{caller: caller}
+	d := &qosDecision{}
+	var names []string
+	if header != "" {
+		names = []string{header}
+		d.workloadLookup = callerLookupHeader
+	} else {
+		d.workload, d.workloadLookup = p.callerWorkload(r)
+		if d.workload != "" {
+			names = append(names, d.workload)
+		}
+		if ua := userAgentToken(r); ua != "" {
+			names = append(names, ua)
+		}
+	}
+	if len(names) > 0 {
+		d.caller = names[0]
+	}
+	callerWorkloadLookupsTotal.WithLabelValues(d.workloadLookup).Inc()
 	if raw != "" {
 		if class, ok := parseQoSClass(raw); ok {
 			d.class, d.source = class, qosSourceHeader
@@ -314,9 +351,14 @@ func (p *Proxy) resolveQoS(r *http.Request, aliasClass qosClass) *qosDecision {
 				return d
 			}
 		}
-		if class, ok := policy.callers[caller]; ok && caller != "" {
-			d.class, d.source = class, qosSourceCaller
-			return d
+		for _, name := range names {
+			if class, ok := policy.callers[name]; ok {
+				d.class, d.caller, d.source = class, name, qosSourceCaller
+				if name == d.workload {
+					d.source = qosSourceWorkload
+				}
+				return d
+			}
 		}
 	}
 	if aliasClass != "" {

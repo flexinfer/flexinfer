@@ -496,6 +496,15 @@ rules:
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["get", "list"]
+  {{- if (.Values.proxy.callerWorkload | default dict).enabled }}
+  # Caller names from the source workload (internal/proxy/caller_workload.go):
+  # an informer cache of pods in every namespace, indexed by pod IP. The
+  # proxy checks list and watch with a SelfSubjectAccessReview at start and
+  # names callers by header and User-Agent only when either is missing.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list", "watch"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

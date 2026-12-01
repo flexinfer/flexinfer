@@ -750,8 +750,11 @@ Every inference request resolves to one QoS class (`internal/proxy/qos.go`). Fir
    value is ignored).
 2. The caller-identity map in ConfigMap `flexinfer-proxy-qos` (chart values `proxy.qos`): first
    the sha256 of the bearer key (`apiKeys`, stored as `sha256:<hex>`), then the caller name
-   (`callers`). The caller name is the `X-FlexInfer-Caller` header, else the User-Agent's first
-   product token (`loom-mills/1.4` → `loom-mills`), lower-cased.
+   (`callers`). The caller name is the `X-FlexInfer-Caller` header when the request sets it.
+   Without the header the map is tried with the source workload first (see "Caller names from the
+   source workload" below) and the User-Agent's first product token second (`loom-mills/1.4` →
+   `loom-mills`), all lower-cased. An `X-FlexInfer-Caller` that the map does not name resolves to
+   the default; it never falls back to the workload.
 3. A LiteLLM alias suffix on the requested model: `workhorse-background` routes to `workhorse` as
    `background`, `<name>-batch` as `batch`. The suffix is honoured only when the full name is not
    itself a Model, service label, alias or LoRA adapter.
@@ -769,10 +772,93 @@ whether a request may create cold-start demand: a `background` request still act
 lane.
 
 The class labels the `request start` and `request usage` log lines (`qos_class`, `qos_source`,
-`caller`) and three metrics: `flexinfer_proxy_qos_decisions_total{class,lane,outcome}`,
+`caller`; `request start` also carries `caller_workload`) and three metrics: `flexinfer_proxy_qos_decisions_total{class,lane,outcome}`,
 `flexinfer_proxy_qos_ttft_seconds{class,lane}` (streaming completions, time to the first upstream
 byte) and `flexinfer_proxy_qos_request_duration_seconds{class,lane}`. A lane that does not enforce
 classes serves every request as before and counts it as `outcome="unenforced"`.
+
+`qos_source` is `header`, `api_key`, `caller` (the map named the header or the User-Agent token),
+`workload` (the map named the source workload), `alias` or `default`.
+
+### Caller names from the source workload
+
+No consumer sends `X-FlexInfer-Caller`, so the proxy names a request without it after the pod that
+opened the connection (`internal/proxy/caller_workload.go`). The name is
+`<namespace>/<workload>`, lower-cased, where the workload is the pod's controller with its
+generated suffix removed:
+
+| Pod controller | Workload | Example |
+|---|---|---|
+| ReplicaSet of a Deployment | the ReplicaSet without its `pod-template-hash` suffix | `ai/litellm`, `loom-mills/loom-mills-operator`, `daemon/daemon-worker` |
+| Job of a CronJob | the Job without its `-<8 or more digits>` schedule suffix | `news-analyzer/news-analyzer-summarizer-batch` |
+| Job started by hand, StatefulSet, DaemonSet, other | the controller's name | `loom-hub/qdrant` |
+| none | the pod's name | |
+
+The pod is found by the connection's peer IP in an informer cache of pods in every namespace,
+indexed by IP. The request path never calls the API server for it. Pods that are `Succeeded` or
+`Failed` are left out of the index, because the network hands their IP to new pods; when two
+running pods share an IP for a moment, the newer one is taken.
+
+| Source | Caller name | `flexinfer_proxy_caller_workload_lookups_total{result}` |
+|---|---|---|
+| `X-FlexInfer-Caller` set | the header; no lookup | `header` |
+| a running pod | `<namespace>/<workload>`, then the User-Agent token | `resolved` |
+| a host-network address (a node IP, shared by every host-network pod on it) | the User-Agent token | `host_network` |
+| any other address (another host, a pod not yet in the cache, loopback) | the User-Agent token | `unknown` |
+| no index (permission missing, `FLEXINFER_PROXY_CALLER_WORKLOAD=false`) | the User-Agent token | `disabled` |
+
+A request that reaches the proxy through LiteLLM or an ingress controller is named after that hop
+(`ai/litellm`), so it keeps the default class unless the map names that hop. That is intended:
+LiteLLM fronts the chat UIs.
+
+The cache needs `list` and `watch` on `pods` in every namespace: chart value
+`proxy.callerWorkload.enabled: true` adds the rule to ClusterRole `<fullname>-proxy`. At start the
+proxy checks both verbs with a SelfSubjectAccessReview (as it does for its Model cache) and, when
+either is denied or the informer does not sync, runs without the index: callers are named by header
+and User-Agent exactly as before.
+
+### Class routing across cards
+
+A Model annotated `flexinfer.ai/background-to: <lane>` (`internal/proxy/class_route.go`) sends its
+`background` and `batch` chat and text completions to `<lane>`, usually the same weights on another
+card, when all of these hold:
+
+- the target is `Ready` (the proxy never cold-starts it: a parked or preempted target is skipped);
+- its lane breaker is closed;
+- it serves the request's path (`flexinfer.ai/serve-paths`);
+- its context window is at least the source's (`maxModelLen` and its aliases), so any prompt the
+  source would take fits; the proxy does not count tokens;
+- it has a seat: this proxy's in-flight requests on the target are below its
+  `spec.config.maxNumSeqs`, less its interactive reserve when the target enforces classes itself.
+  The check and the forward are not atomic; two requests that arrive together can both take the
+  last seat, and the second waits in the target engine's queue.
+
+Otherwise the request stays on the source behind the source's own seat gate, as before.
+Interactive requests, the proxy-internal background workload, LoRA adapters and other paths are
+never class-routed. The target is served once; its own `background-to` is not followed.
+
+The target is served like the context-overflow and unavailable reroutes: its first-byte budget
+(`flexinfer.ai/lane-first-byte-budget`) is loaded, the body carries the target's served name, and
+its own seat gate and QoS metrics count the request under the target lane. If the target answers
+5xx or 429 before the first body byte (a drain's 503, the 502 of a pod a render preempted, the
+breaker's 504), the answer is held back and the source serves the same request at once; the client
+sees only the source's answer. A 4xx other than 429, and anything after the first byte, passes
+through.
+
+`X-FlexInfer-Class-Route` reports what happened:
+
+| Value | Meaning |
+|---|---|
+| `<source>-><target>` | served on the target |
+| `<source>-><target>;fallback=<status>` | the target failed before the first byte with `<status>`; the source served it |
+| `<source>;stayed=<reason>` | the target was skipped; the source served it |
+
+Every forwarded response carries `X-FlexInfer-Served-By: <lane>`, and the `request usage` line's
+`resolved_model` names the same lane. The counter
+`flexinfer_proxy_class_route_total{class,source,target,outcome,reason}` has `outcome` `rerouted`
+(`reason="none"`), `stayed` (`reason` one of `target_not_ready`, `target_missing`,
+`target_breaker_open`, `target_no_seat`, `target_window`, `target_path`) or `fallback` (`reason` the
+target's status, or `client_gone` when the caller left first).
 
 ### Enforcement
 

@@ -83,6 +83,22 @@ metadata:
     flexinfer.ai/unavailable-reroute-to: gte-qwen2-1p5b-cpu-5930k
 ```
 
+### `flexinfer.ai/background-to`
+
+Names the lane that serves this Model's `background` and `batch` chat and text completions when it
+can (E1, `internal/proxy/class_route.go`, `docs/specs/proxy-api.md` "Class routing across cards"):
+the target must be Ready with a closed breaker, serve the path, have a context window at least the
+Model's, and have a seat. A target that fails before its first byte hands the request back to this
+Model. The target is never cold-started and its own `background-to` is never followed. Absent,
+empty or naming the Model itself: no effect.
+
+```yaml
+metadata:
+  name: qwen38-27b-autoround-workhorse
+  annotations:
+    flexinfer.ai/background-to: qwen38-27b-xtx-warm-canary
+```
+
 ### `flexinfer.ai/qos` and `flexinfer.ai/qos-interactive-reserve`
 
 Caller QoS enforcement on a lane (`internal/proxy/qos_gate.go`, `docs/specs/proxy-api.md` "Caller

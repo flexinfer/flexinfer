@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/stretchr/testify/assert"
 )
 
 func TestLaneBreakerSilentUpstreamAndRecovery(t *testing.T) {
@@ -415,5 +416,57 @@ func TestLaneFirstByteBudgetExpiryReleasesPodConnection(t *testing.T) {
 	}
 	if got := p.getPodConnections(target); got != 0 {
 		t.Fatalf("leaked pod connections after budget expiry: %d", got)
+	}
+}
+
+// failingWriter is a client connection that has gone away.
+type failingWriter struct{ *httptest.ResponseRecorder }
+
+func (f failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+// A client that closes its connection the moment it has read a stream's
+// final "data: [DONE]" cancels the request context while the handler is
+// returning. The answer was delivered whole, so it is a success; before E1
+// these counted as timeout (1,076 of the workhorse's 1,078 "cancelled"
+// requests of 2026-11-24..12-01, all from one streaming client).
+func TestResponseOutcomeCountsADeliveredAnswerAsSuccess(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status  int
+		body    string
+		broken  bool
+		aborted bool
+		cancel  bool
+		want    string
+	}{
+		"delivered, client closed after":   {status: 200, body: "data: [DONE]\n\n", cancel: true, want: "success"},
+		"delivered, still connected":       {status: 200, body: "{}", want: "success"},
+		"nothing written, client gone":     {cancel: true, want: "timeout"},
+		"headers only, client gone":        {status: 200, cancel: true, want: "timeout"},
+		"stream aborted, client gone":      {status: 200, body: "data: x\n\n", aborted: true, cancel: true, want: "timeout"},
+		"stream aborted, client connected": {status: 200, body: "data: x\n\n", aborted: true, want: "upstream_error"},
+		"write failed, client gone":        {status: 200, body: "data: x\n\n", broken: true, cancel: true, want: "timeout"},
+		"5xx, client gone":                 {status: 502, body: "{}", cancel: true, want: "timeout"},
+		"5xx":                              {status: 502, body: "{}", want: "upstream_error"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			r := httptest.NewRequest("POST", "/v1/chat/completions", nil).WithContext(ctx)
+			var rw http.ResponseWriter = httptest.NewRecorder()
+			if tc.broken {
+				rw = failingWriter{httptest.NewRecorder()}
+			}
+			w := &outcomeWriter{ResponseWriter: rw}
+			if tc.status != 0 {
+				w.WriteHeader(tc.status)
+			}
+			if tc.body != "" {
+				_, _ = io.WriteString(w, tc.body)
+			}
+			if tc.cancel {
+				cancel()
+			}
+			assert.Equal(t, tc.want, responseOutcomeAfter(w, r, tc.aborted))
+		})
 	}
 }
