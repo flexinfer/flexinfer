@@ -519,7 +519,30 @@ proxy:
     # 0e890760 digest
     # sha256:717f77ba5b93917d755d8e1aa3148602d3c43f6e0116ab2f155b83f8695190af
     # and remove jobs.maxInputBytes.
-    digest: "sha256:20a797738218d96b1dbbe530f3179a7705dd148068ec763290d6f900153637f5"
+    # 2026-12-01 (second roll, [WINDOW-GATED]): master 8662efd3 (tag
+    # 20261201-071930, master pipeline 41959, every job green, race_test
+    # included), proxy only. The 04d41663 build above plus the two changes in
+    # the proxy's tree since:
+    #   !1495 (E3, retrieval input window): on llama.cpp embedding and rerank
+    #   lanes GET /v1/models/{id} carries max_input_tokens, max_batch and
+    #   truncate; llama-server's over-window refusal (HTTP 500 on bge-large,
+    #   598 upstream errors in 7 days) becomes a typed 400 input_too_long
+    #   naming the item; "truncate": true cuts and resends; a batch over
+    #   max_batch (2048) answers 400 batch_too_large. New refusals at this
+    #   roll: more than 2048 inputs in one request, and "truncate": true on a
+    #   lane that cannot truncate (rerank, gte until it has a context per
+    #   slot, every non-llama.cpp lane). Off switch without a repin:
+    #   FLEXINFER_PROXY_INPUT_WINDOW=false in the proxy's env.
+    #   !1493 (E2b, whisper.cpp request fields): a transcription field
+    #   whisper-server would ignore answers a typed 400 (unsupported_parameter
+    #   or invalid_field_value) before the request queues.
+    # Proven before the roll: host tests with -race, KT-EMBED-WINDOW phase 1
+    # at the lane Services, and the proxy's input-window code against the live
+    # bge-large and qwen3-embedding engines (row gfx906-embed-window-2026-12-01).
+    # After the roll: scripts/kt-embed-window.py --target proxy from
+    # cblevins-radeonvii. Rollback = the 04d41663 digest
+    # sha256:20a797738218d96b1dbbe530f3179a7705dd148068ec763290d6f900153637f5.
+    digest: "sha256:ee68b1af127712edd85bfbc640321c8b4d716cbb9e1da603a7a27a89c87d49cf"
     pullPolicy: Always
   service:
     type: ClusterIP
