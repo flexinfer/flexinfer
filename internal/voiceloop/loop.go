@@ -37,9 +37,19 @@ func Run(ctx context.Context, c *Client, cfg Config, audio []byte, audioName, te
 	}
 	res.Reply = reply
 
-	speech, ct, err := c.Speak(ctx, reply, cfg.Voice, cfg.TTSModel, cfg.Format)
-	if err != nil {
-		return nil, fmt.Errorf("tts: %w", err)
+	var speech []byte
+	var ct string
+	if cfg.Stream {
+		stream, err := c.SpeakStream(ctx, reply, cfg.Voice, cfg.TTSModel, cfg.Format)
+		if err != nil {
+			return nil, fmt.Errorf("tts: %w", err)
+		}
+		res.Speech, speech, ct = stream, stream.Audio, stream.ContentType
+	} else {
+		speech, ct, err = c.Speak(ctx, reply, cfg.Voice, cfg.TTSModel, cfg.Format)
+		if err != nil {
+			return nil, fmt.Errorf("tts: %w", err)
+		}
 	}
 	res.Audio = speech
 	res.ContentType = ct
