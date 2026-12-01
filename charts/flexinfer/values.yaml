@@ -335,8 +335,10 @@ proxy:
   # pod roll. A lane enforces classes only when it opts in
   # (docs/specs/proxy-api.md, "Caller QoS classes").
   qos:
-    # Caller name → class. The caller name is the X-FlexInfer-Caller header,
-    # else the User-Agent's first product token, lower-cased.
+    # Caller name → class. The caller name is the X-FlexInfer-Caller header;
+    # without it, the source workload "<namespace>/<workload>" (needs
+    # callerWorkload.enabled below) and then the User-Agent's first product
+    # token, lower-cased. Example: loom-mills/loom-mills-operator: background.
     callers: {}
     # "sha256:<hex sha256 of the bearer key>" → class. Hashes only: a
     # ConfigMap is not a Secret.
@@ -345,6 +347,16 @@ proxy:
     # waits for a seat before a 503 queue_full, and how many may wait per lane.
     queueWait: "60s"   # FLEXINFER_PROXY_QOS_QUEUE_WAIT
     queueDepth: 32     # FLEXINFER_PROXY_QOS_QUEUE_DEPTH
+  # Caller names from the source workload (E1). When a request carries no
+  # X-FlexInfer-Caller, the proxy names it after the pod that opened the
+  # connection ("<namespace>/<workload>", docs/specs/proxy-api.md "Caller
+  # QoS classes"), from an informer cache of pods in every namespace. This
+  # grants the proxy list/watch on pods cluster-wide (ClusterRole
+  # <fullname>-proxy). Off: no grant, and the proxy names callers by header
+  # and User-Agent only, as before. FLEXINFER_PROXY_CALLER_WORKLOAD=false
+  # turns the lookup off in a proxy that has the grant.
+  callerWorkload:
+    enabled: false
   # Rate limiting configuration
   # Protects K8s API server from excessive per-request API calls
   rateLimit:

@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -44,10 +45,7 @@ func (p *Proxy) trackAndServeWithDemand(w http.ResponseWriter, r *http.Request, 
 	observed := &outcomeWriter{ResponseWriter: w}
 	defer func() {
 		aborted := recover()
-		status := responseOutcome(observed, r)
-		if aborted != nil && status == "success" {
-			status = "upstream_error"
-		}
+		status := responseOutcomeAfter(observed, r, aborted != nil)
 		requestsTotal.WithLabelValues(modelName, status).Inc()
 		requestDuration.WithLabelValues(modelName).Observe(time.Since(start).Seconds())
 		observeQoSServed(qos, qosOutcome, time.Since(start))
@@ -301,6 +299,9 @@ type outcomeWriter struct {
 	http.ResponseWriter
 	status int
 	bytes  int
+	// writeFailed records that a write or flush to the client failed: the
+	// client did not get the whole answer.
+	writeFailed bool
 }
 
 func (w *outcomeWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -316,19 +317,46 @@ func (w *outcomeWriter) Write(b []byte) (int, error) {
 	}
 	n, err := w.ResponseWriter.Write(b)
 	w.bytes += n
+	if err != nil {
+		w.writeFailed = true
+	}
 	return n, err
 }
 func (w *outcomeWriter) Flush() {
 	if w.status == 0 {
 		w.WriteHeader(http.StatusOK)
 	}
-	_ = http.NewResponseController(w.ResponseWriter).Flush()
+	if err := http.NewResponseController(w.ResponseWriter).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		w.writeFailed = true
+	}
 }
+
+// delivered reports that the handler wrote a 2xx answer with a body and
+// every write and flush reached the client.
+func (w *outcomeWriter) delivered() bool {
+	return w.status >= 200 && w.status < 300 && w.bytes > 0 && !w.writeFailed
+}
+
 func responseOutcome(w *outcomeWriter, r *http.Request) string {
-	if r.Context().Err() != nil {
+	return responseOutcomeAfter(w, r, false)
+}
+
+// responseOutcomeAfter is the requests_total status of a finished request.
+// aborted is true when the handler panicked (ReverseProxy aborts a stream it
+// could not finish copying with http.ErrAbortHandler).
+//
+// A request whose context ended counts as timeout, unless the handler
+// returned normally after delivering a whole 2xx answer: a client that closes
+// its connection the moment it has read a stream's final "data: [DONE]"
+// (Go's net/http does this when the body is closed before EOF) cancels the
+// context while the handler is returning. Before E1 those complete answers
+// counted as timeout; on the workhorse they were 1,076 of the 1,078
+// "cancelled" requests of 2026-11-24..12-01, all from one streaming client.
+func responseOutcomeAfter(w *outcomeWriter, r *http.Request, aborted bool) string {
+	if r.Context().Err() != nil && (aborted || !w.delivered()) {
 		return "timeout"
 	}
-	if w.status >= 500 {
+	if aborted || w.status >= 500 {
 		return "upstream_error"
 	}
 	return "success"

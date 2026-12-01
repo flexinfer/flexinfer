@@ -23,6 +23,10 @@ type callerIdentity struct {
 	remoteAddr   string
 	forwardedFor string
 	userAgent    string
+	// caller is the QoS caller name and workload the source workload
+	// (caller_workload.go), both "" for requests that bypassed handleRequest.
+	caller   string
+	workload string
 }
 
 // callerIdentityFrom extracts the attribution fields from a request. The
@@ -31,12 +35,16 @@ type callerIdentity struct {
 // handleRequest (e.g. direct unit-test calls).
 func callerIdentityFrom(r *http.Request) callerIdentity {
 	id, _ := r.Context().Value(requestIDKey{}).(string)
-	return callerIdentity{
+	c := callerIdentity{
 		requestID:    id,
 		remoteAddr:   r.RemoteAddr,
 		forwardedFor: r.Header.Get("X-Forwarded-For"),
 		userAgent:    r.Header.Get("User-Agent"),
 	}
+	if d := qosDecisionFrom(r.Context()); d != nil {
+		c.caller, c.workload = d.caller, d.workload
+	}
+	return c
 }
 
 // logAttrs returns the identity fields as slog key/value pairs, ready to
@@ -47,5 +55,7 @@ func (c callerIdentity) logAttrs() []any {
 		"remote_addr", c.remoteAddr,
 		"x_forwarded_for", c.forwardedFor,
 		"user_agent", c.userAgent,
+		"caller", c.caller,
+		"caller_workload", c.workload,
 	}
 }

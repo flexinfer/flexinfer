@@ -54,6 +54,8 @@ func TestCallerIdentityLogAttrs(t *testing.T) {
 		remoteAddr:   "1.2.3.4:5",
 		forwardedFor: "6.7.8.9",
 		userAgent:    "ua",
+		caller:       "loom-mills/loom-mills-operator",
+		workload:     "loom-mills/loom-mills-operator",
 	}
 	attrs := c.logAttrs()
 	want := []any{
@@ -61,6 +63,8 @@ func TestCallerIdentityLogAttrs(t *testing.T) {
 		"remote_addr", "1.2.3.4:5",
 		"x_forwarded_for", "6.7.8.9",
 		"user_agent", "ua",
+		"caller", "loom-mills/loom-mills-operator",
+		"caller_workload", "loom-mills/loom-mills-operator",
 	}
 	if len(attrs) != len(want) {
 		t.Fatalf("logAttrs len = %d, want %d", len(attrs), len(want))

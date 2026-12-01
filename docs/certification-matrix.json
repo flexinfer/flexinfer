@@ -1372,6 +1372,7 @@
       "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx1100-5930k-workhorse-prefill-sched-2026-11-25",
       "validation_rows": [
+        "gfx1100-class-routing-2026-12-01",
         "gfx1100-5930k-workhorse-structured-outputs-2026-12-01",
         "gfx1100-5930k-workhorse-prefill-sched-2026-11-25",
         "gfx1100-5930k-workhorse-prefill-cap-416-2026-11-24",
@@ -1401,6 +1402,7 @@
       "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx1100-xtx-128k-lane-fp8-lut-2026-11-25",
       "validation_rows": [
+        "gfx1100-class-routing-2026-12-01",
         "gfx1100-xtx-128k-lane-fp8-lut-2026-11-25",
         "gfx1100-xtx-128k-dot2-2026-11-23",
         "gfx1100-xtx-inpod-swap-2026-11-01",
@@ -1879,6 +1881,23 @@
       "evidence": "",
       "date": null,
       "source": "deploy/models/embeddings.yaml"
+    },
+    {
+      "id": "gfx1100-class-routing-2026-12-01",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "vllm",
+      "gpu_class": "gfx1100",
+      "nodes": [
+        "5930k",
+        "7900xtx"
+      ],
+      "decision": "pending",
+      "title": "KT-CLASS, feature E1 (caller classes that arrive, and the XTX as the background card) of the December round (design .loom/local/flexinfer/10-research-gfx1100-gfx906-december-round-2026-12-01.md…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#gfx1100-class-routing-2026-12-01",
+      "date": "2026-12-01",
+      "source": ".loom/60-validation-matrix.md"
     },
     {
       "id": "gfx906-tts-stream-2026-12-01",

@@ -313,6 +313,10 @@ func (p *Proxy) serveProxy(w http.ResponseWriter, r *http.Request, modelName str
 		isLoRA = true
 	}
 
+	// Which lane served the request, after any alias, LoRA, overflow or class
+	// reroute (a replay through serveProxy overwrites it).
+	w.Header().Set(headerServedBy, resolvedModel)
+
 	// Caller attribution: one INFO line per completion request at the moment
 	// it enters forwarding, naming the client (remote address, forwarded-for
 	// chain, user agent, request ID). This is what lets an operator tie a
