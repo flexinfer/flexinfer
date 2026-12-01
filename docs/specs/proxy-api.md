@@ -191,12 +191,32 @@ drops the field, and lanes then idle out as before.
 `FLEXINFER_JOBS_S3_{ENDPOINT,BUCKET,REGION,ACCESS_KEY,SECRET_KEY}`) or on a mounted PVC
 (`FLEXINFER_JOBS_STORE=pvc`, `FLEXINFER_JOBS_PVC_{PATH,CLAIM}`). A JSON request over 256 KiB, and
 any multipart upload, is stored the same way as input `body` and replayed verbatim. A stored input
-over `FLEXINFER_JOBS_MAX_INPUT_BYTES` (default 64 MiB) is refused at submission with 413
-`job_input_too_large`: the proxy's handler reads a request body whole, so a running job holds its
-input in the proxy's memory once (a diarize job once per step, from a copy spooled to
-`FLEXINFER_JOBS_SPOOL_DIR`), and the runner keeps the inputs of all running forwards within that
-same figure by making forwards that do not fit together take turns. An upload that is not a job is
-not limited by it. An output over
+over `FLEXINFER_JOBS_MAX_INPUT_BYTES` (default 256 MiB) is refused at submission with 413
+`job_input_too_large`; a JSON input is held to `FLEXINFER_JOBS_MAX_BUFFERED_INPUT_BYTES` (default
+64 MiB) instead, because the routing path reads JSON whole to rewrite it. An upload that is not a
+job is not limited by either.
+
+**Large inputs.** A job upload over `FLEXINFER_JOBS_SPOOL_THRESHOLD_BYTES` (default 16 MiB) that is
+not JSON (a multipart form, or another body sent with `Prefer: respond-async`) is never held in the
+proxy's memory. At submission it is written to `FLEXINFER_JOBS_SPOOL_DIR` as it arrives, its form
+fields are read from the file, and the store takes it from there. A request over the threshold that
+turns out not to be a job is read back into memory once, as before, and reaches its lane byte for
+byte. When the job runs, the runner copies the stored input (for a diarize step, the step's form)
+to a spool file and forwards it with `X-Model-ID` set, so no stage of the routing path reads it
+whole. Such a forward is sent once: the handler does not retry it after a dial failure or hold it
+for a swap replay, and the job's own retries (Retry-After, `FLEXINFER_JOBS_MAX_WAIT`) take their
+place. It is never class-routed (that applies to JSON completions). Spooled inputs keep within half
+of `FLEXINFER_JOBS_SPOOL_BYTES` (default 4 GiB, the spool volume's size); a forward waits for room,
+and a submission that finds none is read into memory as before
+(`flexinfer_jobs_spool_full_total`), or, when it needs a second copy to drop its `background`
+field, answered 503 `job_spool_full` with `Retry-After: 30`. Every spool file is removed when its
+request or attempt ends, and a starting proxy removes the files a killed one left.
+`flexinfer_jobs_spool_reserved_bytes` is the spool in use for inputs. Inputs at or under the
+threshold, and all JSON inputs, are held in memory once while their forward runs, and the runner
+keeps those within `FLEXINFER_JOBS_MAX_BUFFERED_INPUT_BYTES` by making forwards that do not fit
+together take turns.
+
+An output over
 `FLEXINFER_JOBS_MAX_OUTPUT_BYTES` (default 1 GiB), or a failed store, ends the job `incomplete`.
 Each job carries the `flexinfer.ai/job-storage` finalizer: when the job is deleted (TTL or by
 hand) the proxy deletes its stored objects first.

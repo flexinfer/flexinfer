@@ -113,11 +113,14 @@ The proxy handles incoming inference requests, manages serverless scaling, and r
 | `FLEXINFER_JOBS_STORE` | - | `s3` (MinIO) or `pvc` |
 | `FLEXINFER_JOBS_S3_ENDPOINT` / `_BUCKET` / `_REGION` / `_ACCESS_KEY` / `_SECRET_KEY` | - / - / `us-east-1` / - / - | MinIO store (path-style, SigV4) |
 | `FLEXINFER_JOBS_PVC_PATH` / `_CLAIM` | - / `jobs` | PVC store: mount path, and the claim name used in object URIs |
-| `FLEXINFER_JOBS_SPOOL_DIR` | OS temp dir | Where a running job's response is spooled before it is stored |
+| `FLEXINFER_JOBS_SPOOL_DIR` | OS temp dir | Where a running job's response is spooled before it is stored, and where large inputs are spooled (below). A starting proxy removes the `flexinfer-job-*` files a previous run left there |
+| `FLEXINFER_JOBS_SPOOL_THRESHOLD_BYTES` | `16Mi` | A job upload over this size that is not JSON is spooled to disk as it arrives, stored from the file, and streamed to its lane from a spool file with `X-Model-ID` set: it is never held in memory. A streamed forward is sent once; the job runner retries the job instead. Helm: `proxy.jobs.spoolThresholdBytes` |
+| `FLEXINFER_JOBS_SPOOL_BYTES` | `4Gi` | Size of the spool volume, the job-spool emptyDir's `sizeLimit` (Helm: `proxy.jobs.spoolBytes`; set it to `proxy.jobs.spoolSizeLimit`). Spooled inputs keep within half of it; `FLEXINFER_JOBS_MAX_INPUT_BYTES` must be at most a quarter of it, or startup fails |
 | `FLEXINFER_JOBS_PER_MODEL` | `2` | Running jobs per lane (diffusers lanes, and diffusers lanes sharing a GPU, run 1) |
 | `FLEXINFER_JOBS_MAX_RUNNING` | `8` | Running jobs per proxy replica |
 | `FLEXINFER_JOBS_MAX_OUTPUT_BYTES` | `1Gi` | Largest stored output; a larger one ends the job `incomplete` |
-| `FLEXINFER_JOBS_MAX_INPUT_BYTES` | `64Mi` | Largest stored job input (a multipart upload, or a JSON request over 256 KiB); a larger one is refused with 413 `job_input_too_large`. Also the runner's budget for the inputs it holds in memory at once, so size it against the proxy's memory limit |
+| `FLEXINFER_JOBS_MAX_INPUT_BYTES` | `256Mi` | Largest stored job input (a multipart upload, or a JSON request over 256 KiB); a larger one is refused with 413 `job_input_too_large`. Inputs over the spool threshold live on disk, so size it against `FLEXINFER_JOBS_SPOOL_BYTES`, not memory |
+| `FLEXINFER_JOBS_MAX_BUFFERED_INPUT_BYTES` | `64Mi` | Largest stored JSON input (the routing path reads JSON whole), and the runner's budget for the inputs it holds in memory at once (inputs at or under the spool threshold, and JSON). Size it against the proxy's memory limit. Helm: `proxy.jobs.maxBufferedInputBytes` |
 | `FLEXINFER_JOBS_MAX_WAIT` | `6h` | How long a job may wait for its lane before it fails |
 | `FLEXINFER_JOBS_POLL_INTERVAL` | `5s` | How often the runner lists jobs (it is also woken on submit and cancel) |
 | `POD_NAME` | hostname | Runner identity recorded in `status.runner` |

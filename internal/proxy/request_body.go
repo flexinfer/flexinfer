@@ -2,8 +2,10 @@ package proxy
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
+	"os"
 )
 
 // A request body is read into memory once. Job detection (jobs.go,
@@ -12,7 +14,8 @@ import (
 // own copy, so one synchronous transcription upload was held up to six times
 // and a 57.6 MB diarize job took a 256Mi proxy past its limit on 2026-12-01.
 // The first stage now reads the body into a bufferedBody and the later ones
-// take the same bytes.
+// take the same bytes. A job's input over the spool threshold is never held:
+// its forward sends a spooledBody from disk (jobs_spool.go).
 
 // maxPresizedBodyBytes is the largest declared Content-Length a read
 // allocates up front. A larger or undeclared body grows as it arrives.
@@ -64,13 +67,47 @@ func readBody(body io.Reader, size int64) ([]byte, error) {
 	return append(buf, rest...), err
 }
 
+// spooledBody is a job's stored request sent from a file in the jobs spool
+// directory (jobs_spool.go), for inputs over the spool threshold. No stage of
+// the routing path reads it whole: bufferRequestBody refuses it, a field check
+// reads its form through fields (ReadAt, which leaves the send position
+// alone), and the forward sends it once. It is never replayed inside the
+// handler; the job runner retries the job instead. Close leaves the file to
+// the runner, which removes it after the forward.
+type spooledBody struct {
+	file *os.File
+	size int64
+}
+
+func (b *spooledBody) Read(p []byte) (int, error) { return b.file.Read(p) }
+
+func (*spooledBody) Close() error { return nil }
+
+// section reads the whole body from its start without moving the position
+// the forward sends from.
+func (b *spooledBody) section() *io.SectionReader { return io.NewSectionReader(b.file, 0, b.size) }
+
+// streamedBody returns r's body when it is a job's spooled input.
+func streamedBody(r *http.Request) (*spooledBody, bool) {
+	b, ok := r.Body.(*spooledBody)
+	return b, ok
+}
+
+// errBodyStreamed is what bufferRequestBody returns for a spooled body: the
+// stage takes its no-body branch instead of reading the input whole.
+var errBodyStreamed = errors.New("request body is a job input streamed from the spool; it is not buffered")
+
 // bufferRequestBody returns r's whole body and leaves r.Body at its start for
 // the next reader. A body an earlier stage buffered is returned as is. The
 // bytes are shared with every later stage: callers must not modify them. On a
-// read error r.Body is left consumed, as after a failed io.ReadAll.
+// read error r.Body is left consumed, as after a failed io.ReadAll. A job's
+// spooled input is not read: it returns errBodyStreamed.
 func bufferRequestBody(r *http.Request) ([]byte, error) {
 	if data, ok := buffered(r); ok {
 		return data, nil
+	}
+	if _, ok := streamedBody(r); ok {
+		return nil, errBodyStreamed
 	}
 	original := r.Body
 	data, err := readBody(original, r.ContentLength)
@@ -91,6 +128,9 @@ func bufferRequestBody(r *http.Request) ([]byte, error) {
 func bufferRequestBodyUpTo(r *http.Request, limit int64) (data []byte, over bool, err error) {
 	if data, ok := buffered(r); ok {
 		return data, int64(len(data)) > limit, nil
+	}
+	if _, ok := streamedBody(r); ok {
+		return nil, false, errBodyStreamed
 	}
 	if r.ContentLength > limit {
 		return nil, true, nil
