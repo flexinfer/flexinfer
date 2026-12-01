@@ -571,13 +571,17 @@ proxy:
     perModel: 2               # running jobs per lane; diffusers lanes run 1
     maxRunning: 8             # running jobs per proxy replica
     maxOutputBytes: 1Gi
-    # Largest stored job input, and the runner's budget for the inputs it
-    # holds in memory at once (the chart default, stated here because the
-    # 256Mi limit below is sized against it). The 30-minute KT-DIAR meeting
-    # is 57.6 MB.
-    maxInputBytes: 64Mi
+    # Largest stored job input. From the E6 proxy on (!1509), an input over
+    # 16 MiB that is not JSON stays on disk from submission to forward, so
+    # this follows the spool (at most a quarter of spoolBytes), not memory.
+    # 256Mi holds KT-JOBS-LARGE's 240 MiB recording. Merge only once the
+    # proxy digest above is at the E6 merge commit or later: an older proxy
+    # holds the input in memory (a 240 MiB diarize job needs ~455 MiB there).
+    # JSON inputs stay capped at maxBufferedInputBytes (proxy default 64Mi).
+    maxInputBytes: 256Mi
     maxWait: 6h               # how long a job may wait for its lane
-    spoolSizeLimit: 4Gi       # emptyDir holding a response until it is stored
+    spoolSizeLimit: 4Gi       # emptyDir holding responses and large inputs
+    spoolBytes: 4Gi           # the spool size as the proxy budgets it (= spoolSizeLimit)
   # 2026-10-24: CPU limit 200m -> 2000m, request 50m -> 100m. Go 1.26 sizes
   # GOMAXPROCS from the cgroup quota with a floor of 2, so under a 200m limit
   # two Ps burned the 20 ms per-100 ms quota in bursts and then stalled for
