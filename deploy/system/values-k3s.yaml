@@ -221,8 +221,26 @@ controller:
     # no Model declares vllmVersion. Rollback = the 51e6bd81 build: tag
     # 20261105-153904,
     # sha256:6a3ad9e603110df8207a59f815d4e809e4b4a3357138302fd2faa39cfc5ccdcd.
-    digest: "sha256:852244a2fa982fc1a1dd9ffa990b49578136ff3d1ef0784a469c921ac8f7fcbf"
-    tag: "20261201-045721"
+    # 2026-12-01 (second roll, [WINDOW-GATED]): master 6a79c155 (tag
+    # 20261201-074124, master pipeline 41970; the digest was first pushed for
+    # ba4eb2f7, pipeline 41967, and the controller's tree is the same in
+    # both). The 04d41663 build above plus one controller-side change, !1497
+    # (e225d62c): the `snac` backend accepts gpu.vendor cpu, so a Model can
+    # run the SNAC decoder as its own CPU Deployment (image and command from
+    # the Model). Before it the reconcile marks such a Model Failed with
+    # `backend "snac" does not support vendor "cpu"`; the lane
+    # snac-decode-cpu-radeonvii of KT-TTS-STREAM (row
+    # gfx906-tts-stream-2026-12-01) needs it. !1493's whisper.cpp field table
+    # is also in the build and changes no rendered object. Render check
+    # (snapshot 2026-12-01 08:05Z, live controller env, LoRAAdapters
+    # included): all 29 Models and 3 GPUProfiles render identically on
+    # 04d41663 and ba4eb2f7 (116 files each), so no pod restarts at the roll;
+    # with the speech lanes of the KT added, the Orpheus pod is unchanged and
+    # the decode lane renders as written. Rollback = the 04d41663 build: tag
+    # 20261201-045721,
+    # sha256:852244a2fa982fc1a1dd9ffa990b49578136ff3d1ef0784a469c921ac8f7fcbf.
+    digest: "sha256:fa3fbbe2bbfce2498158c30e3378403b3ffa864a891baaa423f3bc9068efbead"
+    tag: "20261201-074124"
   resources:
     limits:
       cpu: 1000m
@@ -542,7 +560,26 @@ proxy:
     # After the roll: scripts/kt-embed-window.py --target proxy from
     # cblevins-radeonvii. Rollback = the 04d41663 digest
     # sha256:20a797738218d96b1dbbe530f3179a7705dd148068ec763290d6f900153637f5.
-    digest: "sha256:ee68b1af127712edd85bfbc640321c8b4d716cbb9e1da603a7a27a89c87d49cf"
+    # 2026-12-01 (in place of the 8662efd3 pin, [WINDOW-GATED]): master
+    # 6a79c155 (tag 20261201-074124, master pipeline 41970, race_test
+    # included), proxy only. The 8662efd3 build described above plus the two
+    # changes in the proxy's tree since, both E2a (streamed speech):
+    #   !1497: POST /v1/audio/speech whose model names a speech lane (a Model
+    #   annotated flexinfer.ai/speech-pipeline) runs the lane's Orpheus token
+    #   stream and the SNAC decode as one pipeline and streams wav or pcm as
+    #   it is decoded. Any other model still goes to the Kokoro sibling.
+    #   !1500: the first chunk is three frames; a short opener joins the next
+    #   sentence.
+    # Nothing changes for any caller at this roll: no Model carries the
+    # annotations until the lane MR of KT-TTS-STREAM (row
+    # gfx906-tts-stream-2026-12-01) is applied. Proven before the roll: host
+    # tests with -race, and a replay of a live lane's recorded tokens through
+    # the pipeline against the real decoder (first audio 0.62 s, no underrun,
+    # audio transcribed word for word). Not proven: the live path. Rollback =
+    # the 8662efd3 digest
+    # sha256:ee68b1af127712edd85bfbc640321c8b4d716cbb9e1da603a7a27a89c87d49cf,
+    # or the 04d41663 digest above to undo both rolls.
+    digest: "sha256:d1888bd08ba3f22487c61bd8e35c2c41658ad9206d7381cbd42a5e3297c55c9f"
     pullPolicy: Always
   service:
     type: ClusterIP
