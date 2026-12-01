@@ -2520,7 +2520,7 @@
       "nodes": [
         "7900xtx"
       ],
-      "decision": "pending",
+      "decision": "skip",
       "title": "the gfx1100 workhorse promotion (qwen38-27b-autoround-workhorse, cblevins-5930k, priority 900) that cashes in the 2026-11-05 canaries: S3 (row xtx-vllm-v033-parity-2026-11-05, 0.33 at parity), KT-SO…",
       "evidenced": false,
       "evidence": ".loom/60-validation-matrix.md#xtx-workhorse-v033-promotion-2026-11-05",
