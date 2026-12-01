@@ -9,9 +9,11 @@ type Config struct {
 	// ASRModel is the `model` for /v1/audio/transcriptions: a Whisper Model
 	// CR name or the `asr` service label.
 	ASRModel string
-	// TTSModel is the `model` for /v1/audio/speech (Kokoro: "kokoro").
+	// TTSModel is the `model` for /v1/audio/speech: a speech lane or its
+	// service label (streamed Orpheus), or the Kokoro sibling's "kokoro".
 	TTSModel string
-	// Voice is the Kokoro voice id (e.g. "af_heart").
+	// Voice is a voice the TTS model lists (a lane's are in its descriptor,
+	// GET /v1/models/{name}; Kokoro: e.g. "af_heart").
 	Voice string
 	// Format is the TTS response audio format ("wav", "mp3", ...).
 	Format string
@@ -19,6 +21,9 @@ type Config struct {
 	System string
 	// MaxTokens caps the chat reply length.
 	MaxTokens int
+	// Stream, when true, reads the TTS response as a stream and records what
+	// a listener playing it as it arrives would have heard (Result.Speech).
+	Stream bool
 	// Verify, when true, transcribes the TTS output back through ASR so the
 	// round-trip transcript can be compared to Reply (intelligibility check).
 	Verify bool
@@ -36,6 +41,8 @@ type Result struct {
 	Audio []byte
 	// ContentType is the TTS response Content-Type (e.g. "audio/wav").
 	ContentType string
+	// Speech is the timing of the TTS stream (Stream only).
+	Speech *SpeechStream
 	// Verification is the round-trip ASR transcript of Audio (Verify only).
 	Verification string
 }

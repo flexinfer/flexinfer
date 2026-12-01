@@ -44,6 +44,9 @@ type ModelDescriptor struct {
 	// serves transcriptions (or a pyannote lane is certified), with the code
 	// a diarize request gets when not. Omitted for other lanes.
 	Diarization *DiarizationDescriptor `json:"diarization,omitempty"`
+	// Speech lists a speech lane's voices, formats and decode lane
+	// (speech.go). Omitted for other lanes.
+	Speech *SpeechDescriptor `json:"speech,omitempty"`
 }
 
 // OpenAIModelsResponse is the response format for /v1/models.
@@ -171,6 +174,7 @@ func (p *Proxy) modelDescriptor(m *aiv1alpha2.Model, now time.Time) *ModelDescri
 		Capabilities:    modelmeta.ResolveCapabilities(m),
 		// The informer cache answers the diarization lane's lookup.
 		Diarization: p.diarizationDescriptor(context.Background(), m),
+		Speech:      speechDescriptor(m),
 	}
 }
 
@@ -268,12 +272,19 @@ func (p *Proxy) modelToOpenAI(m *aiv1alpha2.Model) OpenAIModel {
 
 	modelmeta.ApplyTokenLimitMetadata(metadata, modelmeta.ResolveTokenLimits(&m.Spec))
 
+	descriptor := p.modelDescriptor(m, time.Now())
+	if descriptor.MaxInputTokens > 0 {
+		// A retrieval lane's per-input limit is the engine's, which can sit
+		// below its context window (one ubatch for an encoder).
+		metadata["max_input_tokens"] = descriptor.MaxInputTokens
+	}
+
 	return OpenAIModel{
 		ID:        m.Name,
 		Object:    "model",
 		Created:   m.CreationTimestamp.Unix(),
 		OwnedBy:   "flexinfer",
 		Metadata:  metadata,
-		FlexInfer: p.modelDescriptor(m, time.Now()),
+		FlexInfer: descriptor,
 	}
 }

@@ -380,6 +380,18 @@ func (p *Proxy) serveProxy(w http.ResponseWriter, r *http.Request, modelName str
 		forwardBody = p.applyQoSPriority(ctx, resolvedModel, r.URL.Path, forwardBody)
 	}
 
+	// A retrieval lane with a known input window bounds the batch and answers
+	// the engine's over-window refusal: typed, or by truncating on request.
+	// See input_window.go.
+	if !isLoRA {
+		var finishWindow func()
+		var handled bool
+		if w, finishWindow, handled = p.inputWindow(w, r, resolvedModel, port, forwardBody); handled {
+			return
+		}
+		defer finishWindow()
+	}
+
 	// An idempotent request (embeddings, rerank, non-streaming transcription)
 	// holds back a drain or gateway failure so a request caught in a lane swap
 	// can be replayed once on the lane, or its equivalent, after the swap. See

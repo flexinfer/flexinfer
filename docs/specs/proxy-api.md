@@ -66,11 +66,13 @@ parked Model answers 404 `model_parked` with the error envelope.
 |---|---|
 | `phase`, `loading_substage`, `eta_seconds`, `reroute_to` | as in the error envelope; `eta_seconds` is 0 for a Ready lane and the whole cold-start p50 for an idle one |
 | `ready` | `status.phase == Ready` |
-| `serve_paths` | `flexinfer.ai/serve-paths` (`serve_paths_declared: true`; the proxy rejects other paths), else the backend's default paths (diffusers by `pipelineMode`, whispercpp transcriptions, LLM backends chat and completions) |
+| `serve_paths` | `flexinfer.ai/serve-paths` (`serve_paths_declared: true`; the proxy rejects other paths), else the backend's default paths (diffusers by `pipelineMode`, whispercpp transcriptions, a llama.cpp lane with `embedding: true` or `reranking: true` its retrieval path, other LLM backends chat and completions) |
 | `modalities` | from `serve_paths` (`text`, `image`, `video`, `audio`, `embedding`, `score`); an `image2video` lane also takes `image` |
 | `max_model_len` | the context window from `spec.config` (`maxModelLen`, `maxTotalSeqLength`, `contextWindowSize`, `contextSize`); omitted for media lanes |
+| `max_input_tokens`, `max_batch`, `truncate` | embedding and rerank lanes on llama.cpp: the most tokens one input may hold, the most inputs one request may carry (`spec.config.maxBatch`, default 2048), and whether `"truncate": true` is accepted. Derived from the lane's `contextSize`, `ubatchSize`, `batchSize`, `parallel` and `pooling`; `metadata.max_input_tokens` carries the same number. Omitted for other lanes. See "Retrieval input window" |
 | `structured_output` | `true` when the lane's structured-output envelope is certified and rendered (Model condition `StructuredOutput=True`, see "Structured outputs and tool calls"); omitted otherwise |
 | `diarization` | lanes that serve `/v1/audio/transcriptions`, and pyannote lanes: `{"available", "model", "code", "reason"}`, all keys present. `available` is whether `diarize=true` is accepted now, `model` the diarization lane, and `code`/`reason` what a diarize request would get otherwise (`diarization_not_certified`). Omitted for other lanes. See "Diarized transcriptions" |
+| `speech` | speech lanes (annotation `flexinfer.ai/speech-pipeline`): `{"pipeline", "voices", "default_voice", "response_formats", "sample_rate", "decode_model", "streaming", "max_input_chars"}`. `voices` are the names `POST /v1/audio/speech` accepts for this lane and `decode_model` the lane that turns its tokens into audio. Omitted for other lanes. See "Streamed speech" |
 | `limits.image` / `.video` / `.audio` | diffusers lanes: the bounds `build/server-diffusers.py` enforces for the lane's `pipelineMode`, with the defaults its `spec.config` sets (`numInferenceSteps`, `videoSize`, `videoFrames`, `videoFps`) |
 
 The diffusers bounds are fixed per pipeline mode in the server, not per Model, so they are derived
@@ -267,6 +269,74 @@ lane's top-level `words` (the whispercpp runtime ingress adds them); without the
 from whisper-server's per-segment tokens (`pkg/transcript`). Runner-recorded errors add
 `transcript_unusable` to those of "Jobs (async)".
 
+### Streamed speech
+
+`POST /v1/audio/speech` with the OpenAI Speech body. When `model` names a speech lane (a Model, an
+alias or a service label), the proxy runs the lane's token stream and the audio decode as one
+pipeline and writes audio as it is decoded. Any other `model` goes to the Kokoro sibling as before
+(`FLEXINFER_KOKORO_UPSTREAM`; 503 when unset).
+
+A speech lane is an Orpheus-3B Model with these annotations; its descriptor lists the same values
+under `flexinfer.speech` (`GET /v1/models/{name}`):
+
+| Annotation | |
+|---|---|
+| `flexinfer.ai/speech-pipeline` | `orpheus-snac`, the only pipeline: Orpheus speech tokens from `/v1/completions`, decoded by SNAC 24 kHz |
+| `flexinfer.ai/speech-voices` | comma-separated voice names; the first is the default |
+| `flexinfer.ai/speech-decode-model` | the `snac` lane that serves `/v1/audio/decode` |
+| `flexinfer.ai/speech-parallel-segments` | optional, 1–4 (default 1): how many sentences of one request the lane generates at once |
+
+| Field | |
+|---|---|
+| `model` | the speech lane, an alias of it, or a service label whose Ready member is one |
+| `input` | 1–4096 characters. It is spoken a sentence or two at a time (segments of about 220 characters, 320 at most); the audio is continuous |
+| `voice` | one of the lane's voices, as a name or `{"id": "<name>"}`; the lane's default when absent. OpenAI's names (`alloy`, …) are not mapped |
+| `response_format` | `wav` (default) or `pcm`: 24 kHz mono signed 16-bit little-endian. `wav` carries a header whose two length fields are `0xFFFFFFFF`, because the length is not known when the stream starts. `mp3`, `opus`, `aac` and `flac` are refused: the proxy has no encoder for them |
+| `stream_format` | absent or `audio`. `sse` is refused |
+| `speed` | absent or `1.0` |
+| `instructions` | ignored |
+
+The response is chunked `audio/wav` or `audio/pcm;rate=24000;channels=1`, with
+`X-FlexInfer-Speech-Model` (the lane that generated), `X-FlexInfer-Speech-Decode-Model`,
+`X-FlexInfer-Speech-Sample-Rate`, and `X-FlexInfer-Activation` when the lane was cold. First audio
+needs the first three frames (256 ms of audio) plus two frames of look-ahead from the lane and one
+decode. After the body come trailers with the proxy's own account of the stream:
+
+| Trailer | |
+|---|---|
+| `X-FlexInfer-Speech-Audio-Seconds` | audio written |
+| `X-FlexInfer-Speech-Realtime-Factor` | audio seconds per second of request time, from arrival to the last byte |
+| `X-FlexInfer-Speech-First-Audio-Ms` | arrival to the first audio byte |
+| `X-FlexInfer-Speech-Min-Lead-Ms` | the least audio a listener playing from the first byte had in hand when more was written; negative means the stream fell behind |
+| `X-FlexInfer-Speech-Underruns` | writes that came after that listener had run out of audio |
+| `X-FlexInfer-Speech-Decode-Ms` | time spent in decode calls |
+
+Both halves are ordinary forwards through this proxy as the caller (their `Authorization`,
+`X-FlexInfer-QoS` and `Prefer` go along; request IDs are `<id>-tts<n>` and `<id>-snac<n>`), so each
+lane's cold start, first-byte budget, breaker and QoS seat apply as for any caller. Errors:
+
+| Status | `error.code` | When |
+|---|---|---|
+| 400 | `voice_not_found` | `voice` is not one of the lane's; the message lists them. `param` is `voice` |
+| 400 | `unsupported_response_format` | `response_format` other than `wav` or `pcm` |
+| 400 | `invalid_field_value` / `missing_required_field` | `input` empty or over 4096 characters, `speed` other than 1.0, `stream_format: sse`, a `voice` that is neither a string nor `{"id"}` |
+| as answered | as answered | before any audio is written, what either lane (or this proxy about that lane) answers is passed through unchanged: status, envelope, `Retry-After`, `X-FlexInfer-Activation`. A cold token lane and a parked decode lane both look exactly as they do to a direct caller |
+| 502 | `speech_no_audio` | the lane answered 200 without one audio frame |
+| 502 | `speech_bad_lane_response` / `no_response` | a lane's answer could not be used (an error event in the token stream, a decode that is not 24 kHz mono 16-bit WAV of the expected length), or it gave none |
+| 503 | `speech_lane_misconfigured` | the lane has no `speech-decode-model` or no `speech-voices` |
+
+A failure after audio has started cannot change the status: the connection is aborted, so the body
+ends without its terminating chunk and never looks complete. A caller that disconnects cancels the
+generation. Metrics: `flexinfer_proxy_speech_requests_total{model,outcome}`,
+`flexinfer_proxy_speech_first_audio_seconds`, `flexinfer_proxy_speech_realtime_factor`,
+`flexinfer_proxy_speech_audio_seconds_total`, `flexinfer_proxy_speech_underruns_total`.
+
+Chunks are decoded with three frames of context before and two after, which are cut off again; a
+chunk decoded alone clicks at its edges. A chunk is whatever is ready while the stream is less
+than 0.5 s ahead of a listener, and grows to at most 12 frames (1 s) once it is further ahead.
+`cmd/voice-loop -speak` is the conformance client: it times a stream against a listener who plays
+it as it arrives. Code: `internal/proxy/speech*.go`.
+
 ### `/sdapi/v1/*` (AUTOMATIC1111 image alias)
 
 Roleplay front ends (Talemate, SillyTavern) create images through
@@ -387,7 +457,8 @@ inside `error`:
 
 All six keys are always present; a value the proxy does not know is `null`. Errors that are not
 about a lane (401, 400 missing model, 404 unknown model, 429) keep the plain OpenAI shape. A 413
-from admission also keeps its top-level `admission` block.
+from admission also keeps its top-level `admission` block. The three retrieval codes add an
+`input_window` object to the block (see "Retrieval input window").
 
 | Code | Status | Meaning | `Retry-After` |
 |---|---|---|---|
@@ -400,6 +471,9 @@ from admission also keeps its top-level `admission` block.
 | `admission_rejected` | 413 | Refused by the admission filter (was `context_window_exceeded`) | none |
 | `queue_full` | 503 | The lane's cold-start queue (`PROXY_MAX_QUEUE_SIZE`) is full, or (QoS, enforcing lanes) no seat freed for a `background`/`batch` request within the queue bound; then `queue_position` is set | as `model_cold_starting`; QoS: recent request duration × requests ahead per background seat |
 | `stalled_load` | 503 | The weight load stopped making progress | 30 s |
+| `input_too_long` | 400 | One input of an embeddings or rerank request holds more tokens than the lane accepts. `param` names the item (`input[3]`, `documents[3]`) | none |
+| `batch_too_large` | 400 | More inputs (or documents) than the lane's `max_batch`; refused before the lane sees the request | none |
+| `truncate_unsupported` | 400 | `"truncate": true` on a rerank request, or on a lane whose descriptor has no `"truncate": true` | none |
 | `diarization_not_certified` | 501 | `diarize=true` on a transcription whose ASR lane has no certified diarization lane (see "Diarized transcriptions"); the block describes the diarization lane, the ASR lane's descriptor has the same reason | none |
 | `unsupported_parameter`, `invalid_field_value` | 400 | A multipart transcription for a `whispercpp` lane carries a field whisper-server would ignore (`hotwords`, an unknown field, `vad_filter` on a lane without a VAD model) or a value it would misread or answer 500 for. `param` names the field. Checked before the request queues, cold-starts or becomes a job (`docs/operations/whispercpp-asr.md`, "Request fields") | none |
 
@@ -572,6 +646,91 @@ A multi-model runtime drains a lane before it unloads or reloads it: the lane's 
 | Off switch | `FLEXINFER_PROXY_SWAP_REPLAY=false` on the proxy. |
 
 This sits after the dial-class retry in `routing_retry.go`, which re-dials a refused or reset connection once through the Service before any status exists.
+
+## Retrieval input window
+
+An embedding or rerank lane accepts a bounded number of tokens per input. llama-server refuses an
+input over that bound, and for an encoder (`bge-large`, `bge-reranker`) it refuses with HTTP 500
+`input (N tokens) is too large to process`, failing the whole batch without naming the item. On a
+llama.cpp lane with `embedding: true` or `reranking: true` the proxy turns that into a contract a
+caller can read and act on.
+
+**Limits.** `GET /v1/models/{name}` carries them in the `flexinfer` block:
+
+```json
+{"id": "bge-large-radeonvii", "metadata": {"max_input_tokens": 512, "context_window": 512, "...": "..."},
+ "flexinfer": {"serve_paths": ["/v1/embeddings"], "modalities": {"input": ["text"], "output": ["embedding"]},
+   "max_model_len": 512, "max_input_tokens": 512, "max_batch": 2048, "truncate": true, "...": "..."}}
+```
+
+| Lane type | `max_input_tokens` | Engine's answer over it |
+|---|---|---|
+| Embedding, pooling not `last` (an encoder, or mean/CLS pooling) | min(`ubatchSize`, slot context): the input must fit one ubatch | HTTP 500 `server_error` over the ubatch |
+| Embedding, `pooling: last` | slot context − 1: the input is split across ubatches, and N tokens need N < context | HTTP 400 `exceed_context_size_error` |
+| Rerank | min(`ubatchSize`, slot context − 1) for the query, one document and the rerank template together. A lower bound: an encoder reranker takes one token more | HTTP 500 (encoder) or 400 (causal) |
+
+The slot context is `contextSize`, divided by `parallel` when the Model sets it; `ubatchSize`
+defaults to 512 and is capped by a smaller `batchSize`. Special tokens count. The live lanes:
+`bge-large-radeonvii` 512, `gte-qwen2-1p5b-radeonvii` 1023, `qwen3-embedding-4b-radeonvii` 4095.
+
+**Shared context.** A `pooling: last` lane with no `parallel` runs llama-server's four default
+slots over one KV pool of `contextSize` tokens. The limit holds for an input alone, but inputs in
+flight together must fit the pool together: past it the server fails every request it is
+processing with HTTP 500 `Context size has been exceeded.`, which the proxy passes on as the lane
+error it is. `gte-qwen2-1p5b-radeonvii` is deployed this way. Such a lane's descriptor carries no
+`truncate`, because inputs cut to exactly the limit are the ones that cannot be held together.
+Giving the lane a context per slot (`parallel: 4` with four times the `contextSize`) removes the
+shared pool and turns `truncate` on.
+
+**Over-window input.** The engine decides what is too long: the request is forwarded as it is, so
+a request that fits costs no extra call and the proxy never refuses an input the lane would have
+embedded. When the engine refuses, the proxy holds the answer back, counts the candidate items
+with the lane's own `/tokenize` and answers 400:
+
+```json
+{"error": {"type": "invalid_request_error", "code": "input_too_long", "param": "input[12]",
+  "message": "input[12] is 542 tokens; 'bge-large-radeonvii' accepts at most 512 tokens per input. Shorten it, or send \"truncate\": true.",
+  "flexinfer": {"phase": "Ready", "loading_substage": null, "eta_seconds": 0, "retry_after_seconds": null,
+    "reroute_to": null, "queue_position": null,
+    "input_window": {"max_input_tokens": 512, "max_batch": 2048, "truncate": true,
+      "index": 12, "tokens": 542, "over": [{"index": 12, "tokens": 542}, {"index": 40, "tokens": 517}]}}}}
+```
+
+`index` and `tokens` describe the first over-window item, `over` lists all of them (64 at most), so
+a caller can fix a batch in one pass. Both are `null` when the lane's tokenizer did not answer and
+the request held more than one input; the code and the limit are still there. A lone string (or a
+bare token array) is the input itself, so its `param` is `input`, not `input[0]`. For rerank the
+indices are into `documents`, and `tokens` is an estimate of the engine's count for the query, that
+document and the template together, derived from the one total the engine reports.
+`max_input_tokens` in the error is the engine's own figure.
+
+**`truncate`.** `"truncate": true` (or `"END"`) on `POST /v1/embeddings` makes the proxy answer the
+engine's refusal itself: it cuts every over-window input to the limit the engine named and sends
+the request once more. A cut input is the head of the input as the lane's tokenizer splits it,
+closed by the special tokens that tokenizer ends every input with (a BERT `[SEP]`, a last-token
+pooler's EOS), and it is forwarded as a token array; the other inputs go as the caller wrote them.
+The answer carries `X-FlexInfer-Truncated-Inputs: <count>`, `0` when everything fit, in which
+case the request cost nothing extra. Only inputs longer than the limit in bytes are sent to the
+tokenizer. Any other value of `truncate` is not read and is forwarded as before. When the
+tokenizer does not answer, the caller gets the `input_too_long` refusal. Rerank requests, and
+lanes whose descriptor has no `"truncate": true` (a shared-context lane, and every engine but
+llama.cpp today), answer 400 `truncate_unsupported`: an engine's own truncation field, such as
+vLLM's `truncate_prompt_tokens`, is forwarded untouched.
+
+**`max_batch`.** A request with more inputs than `max_batch` answers 400 `batch_too_large` with
+`input_window.batch_size`, before the lane sees it.
+
+| | |
+|---|---|
+| Paths | `POST /v1/embeddings` (`input`), `/v1/rerank` and `/rerank` (`documents`), JSON bodies. |
+| Lanes | llama.cpp Models with `embedding: true` or `reranking: true` and a derivable limit. Every other lane is forwarded as before, except that `"truncate": true` is refused. |
+| Held back | The lane's 400 and 500 (bodies up to 64 KiB). Anything that is not llama-server's over-window refusal reaches the caller unchanged. |
+| Metric | `flexinfer_proxy_input_window_total{lane,outcome}`, outcome `input_too_long`, `truncated`, `truncate_unsupported` or `batch_too_large`. An `input_too_long` answer counts as `success` in `flexinfer_proxy_requests_total`: it is the caller's error, not the lane's. |
+| Log | `event=input_window` with the lane, outcome, index, tokens and the caller's identity. The `request_usage` line of the same `request_id` keeps the engine's own status (500 or 400). |
+| Off switch | `FLEXINFER_PROXY_INPUT_WINDOW=false` on the proxy. |
+
+Evidence: validation row `gfx906-embed-window-2026-12-01` (KT-EMBED-WINDOW); replay
+`scripts/kt-embed-window.py`. Code: `internal/proxy/input_window.go`, `pkg/modelmeta/retrieval.go`.
 
 ## Scale-to-zero contract
 

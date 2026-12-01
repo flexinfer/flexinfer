@@ -50,6 +50,17 @@ func (b *SNACBackend) Env(spec *ModelSpec) []corev1.EnvVar {
 	return env
 }
 
+// SupportsGPUVendor includes CPU. The decoder is 13M parameters:
+// server-snac.py falls back to CPU when no device is visible, and with two or
+// more threads it decodes several times faster than real time (matrix row
+// gfx906-tts-stream-2026-12-01), so a speech pipeline's decode lane can run
+// without a GPU slot or compute queues. A CPU Model names its image and the
+// server command itself (spec.image, spec.config.command) and sets its thread
+// count with spec.config.env OMP_NUM_THREADS.
+func (b *SNACBackend) SupportsGPUVendor(vendor GPUVendor) bool {
+	return vendor == GPUVendorCPU || vendor == GPUVendorAMD || vendor == GPUVendorNVIDIA
+}
+
 func (b *SNACBackend) ReadinessProbe() *corev1.Probe {
 	return HTTPReadinessProbe("/health", PortSNAC, 0, 5, 3)
 }
