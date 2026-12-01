@@ -250,6 +250,18 @@ spec:
             - name: FLEXINFER_JOBS_MAX_INPUT_BYTES
               value: {{ . | quote }}
             {{- end }}
+            {{- with $jobs.maxBufferedInputBytes }}
+            - name: FLEXINFER_JOBS_MAX_BUFFERED_INPUT_BYTES
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $jobs.spoolThresholdBytes }}
+            - name: FLEXINFER_JOBS_SPOOL_THRESHOLD_BYTES
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $jobs.spoolBytes }}
+            - name: FLEXINFER_JOBS_SPOOL_BYTES
+              value: {{ . | quote }}
+            {{- end }}
             {{- with $jobs.maxWait }}
             - name: FLEXINFER_JOBS_MAX_WAIT
               value: {{ . | quote }}

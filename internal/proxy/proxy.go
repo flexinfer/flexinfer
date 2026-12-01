@@ -170,6 +170,10 @@ type Config struct {
 	QoSConfigPath string
 	// Jobs enables the async job API and runner (jobs.go).
 	Jobs JobsConfig
+	// CallerIndex names a request's caller from its source pod when it sends
+	// no X-FlexInfer-Caller (caller_workload.go). Nil keeps the User-Agent
+	// product token as the only fallback name.
+	CallerIndex *PodCallerIndex
 	// QoSQueueWait bounds how long a background or batch request waits for
 	// a seat on a lane that enforces classes before a 503 queue_full;
 	// QoSQueueDepth caps the waiters per lane (qos_gate.go).
@@ -401,6 +405,9 @@ type Proxy struct {
 	// struct-literal test proxies, which resolve every request by header,
 	// alias suffix or the interactive default.
 	qos *qosResolver
+	// callerIndex names callers from their source pod (caller_workload.go).
+	// Nil in tests and when the proxy may not watch pods.
+	callerIndex *PodCallerIndex
 
 	// Per-lane QoS seat gates and their queue bounds (qos_gate.go). Zero
 	// bounds fall back to the defaults.
@@ -539,6 +546,7 @@ func New(cfg Config) *Proxy {
 			DefaultMaxTokens:    cfg.AdmissionDefaultMaxTokens,
 		},
 		qos:                     newQoSResolver(cfg.QoSConfigPath),
+		callerIndex:             cfg.CallerIndex,
 		qosQueueWait:            cfg.QoSQueueWait,
 		qosQueueDepth:           cfg.QoSQueueDepth,
 		directRuntimeEnabled:    cfg.DirectRuntimeEnabled,
@@ -946,6 +954,13 @@ func (p *Proxy) handleRequest(w http.ResponseWriter, r *http.Request) {
 
 		// If model is ready, serve directly.
 		if m.Status.Phase == aiv1alpha2.ModelPhaseReady {
+			// Class routing (E1): a background or batch request goes to the
+			// lane's flexinfer.ai/background-to lane when that lane can take
+			// it, and comes back here if the target fails before its first
+			// byte. Never for a LoRA adapter. See class_route.go.
+			if !background && lookupName == modelName && p.routeByClass(w, r, m, bodyBytes, start) {
+				return
+			}
 			if p.rejectLane(w, r, lookupName, modelName, m.Annotations) {
 				return
 			}

@@ -457,6 +457,31 @@ var (
 		[]string{"class", "lane", "outcome"},
 	)
 
+	// callerWorkloadLookupsTotal counts how each request's caller was named
+	// (caller_workload.go): header (X-FlexInfer-Caller set), resolved (the
+	// peer is a running pod), host_network, unknown, or disabled (no pod
+	// index: permission missing, off switch, or not synced).
+	callerWorkloadLookupsTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "flexinfer_proxy_caller_workload_lookups_total",
+			Help: "Caller naming by result: header, resolved, host_network, unknown or disabled.",
+		},
+		[]string{"result"},
+	)
+
+	// classRouteTotal counts background and batch requests for a lane with a
+	// flexinfer.ai/background-to lane (class_route.go). outcome is rerouted
+	// (served on the target), stayed (served on the source; reason says why
+	// the target was skipped) or fallback (the target failed before the
+	// first byte and the source served it; reason is the target's status).
+	classRouteTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "flexinfer_proxy_class_route_total",
+			Help: "Background/batch class routing by class, source lane, target lane, outcome and reason.",
+		},
+		[]string{"class", "source", "target", "outcome", "reason"},
+	)
+
 	// qosTTFT is time from the proxy receiving a streaming completion to the
 	// first upstream body byte. vLLM writes nothing before the first token,
 	// so this is TTFT as the caller sees it, queueing included.
@@ -549,5 +574,6 @@ func RegisterMetrics() {
 		prometheus.MustRegister(leastLoadedReservationsTotal)
 		prometheus.MustRegister(leastLoadedReservationsExpiredTotal)
 		prometheus.MustRegister(qosDecisionsTotal, qosTTFT, qosRequestDuration)
+		prometheus.MustRegister(callerWorkloadLookupsTotal, classRouteTotal)
 	})
 }
