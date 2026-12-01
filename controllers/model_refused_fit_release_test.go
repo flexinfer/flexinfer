@@ -109,6 +109,15 @@ func (f *refusedFitRuntime) serve(t *testing.T, modelName string) *httptest.Serv
 func reconcileRefusedFitPark(t *testing.T, estimateMB int64, unloadStatus int) ([]string, ctrl.Result, client.Client, *aiv1alpha2.Model) {
 	t.Helper()
 	gte := refusedFitGTE(t, estimateMB)
+	mutating, result, cl := reconcileRuntimeLane(t, gte, unloadStatus)
+	return mutating, result, cl, getModelFromClient(t, cl, gte.Namespace, gte.Name)
+}
+
+// reconcileRuntimeLane runs one full Reconcile of gte as reconcileRefusedFitPark
+// describes and returns the runtime's mutating requests, the result and the
+// client.
+func reconcileRuntimeLane(t *testing.T, gte *aiv1alpha2.Model, unloadStatus int) ([]string, ctrl.Result, client.Client) {
+	t.Helper()
 	bge := refusedFitGroupMember(t, "bge-radeonvii.yaml")
 	reranker := refusedFitGroupMember(t, "bge-reranker-radeonvii.yaml")
 
@@ -172,7 +181,7 @@ func reconcileRefusedFitPark(t *testing.T, estimateMB int64, unloadStatus int) (
 	}
 	fakeRuntime.mu.Lock()
 	defer fakeRuntime.mu.Unlock()
-	return fakeRuntime.mutating, result, cl, getModelFromClient(t, cl, gte.Namespace, gte.Name)
+	return fakeRuntime.mutating, result, cl
 }
 
 func refusedFitEndpointSubsets(t *testing.T, cl client.Client, gte *aiv1alpha2.Model) []corev1.EndpointSubset {
