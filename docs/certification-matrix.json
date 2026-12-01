@@ -54,12 +54,13 @@
       "modality": "asr",
       "level": "supported",
       "lanes": 4,
-      "evidenced_lanes": 1,
+      "evidenced_lanes": 2,
       "gpu_classes": [
         "gfx906"
       ],
       "latest_evidence_date": "2026-11-02",
       "evidence": [
+        "pyannote-diarization-radeonvii",
         "whisper-large-v3-turbo-radeonvii"
       ]
     },
@@ -499,8 +500,8 @@
       "capability": "speaker-diarization",
       "image": "registry.harbor.lan/flexinfer/runtime@sha256:13e8d6aa73e581dbc1ddfa970ef48c54a6dcc437da709c28157dc6b67a9ffa3f",
       "evidenced": true,
-      "evidence": ".loom/60-validation-matrix.md#gfx906-diarize-job-2026-11-xx (provisional: KT-DIAR window, verdict pending)",
-      "date": "2026-11-06",
+      "evidence": ".loom/60-validation-matrix.md#gfx906-diarize-job-2026-11-xx (KT-DIAR pass 2026-12-01, job job-dbf3a77dacceca5a18d38c28)",
+      "date": "2026-12-01",
       "source": "deploy/gpuprofiles/gfx906.yaml"
     },
     {
@@ -1750,7 +1751,7 @@
     {
       "id": "pyannote-diarization-radeonvii",
       "kind": "lane",
-      "support_level": "unverified",
+      "support_level": "experimental",
       "backend": "pyannote",
       "gpu_class": "gfx906",
       "nodes": [
@@ -1758,8 +1759,8 @@
       ],
       "model": "pyannote-diarization-radeonvii",
       "modality": "asr",
-      "decision": "pending",
-      "evidenced": false,
+      "decision": "pass",
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx906-diarize-job-2026-11-xx@2026-11-01",
       "validation_rows": [
         "gfx906-diarize-job-2026-11-xx@2026-11-01"
@@ -2824,9 +2825,9 @@
       "nodes": [
         "radeonvii"
       ],
-      "decision": "pending",
+      "decision": "pass",
       "title": "KT-DIAR, feature D5-a (meeting pipeline), plan .loom/32-iteration-plan-d5a-diarize-job-2026-11-01.md, design .loom/10-research-gfx1100-gfx906-next-differentiators-2026-10-31.md §6.5: does a…",
-      "evidenced": false,
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx906-diarize-job-2026-11-xx@2026-11-01",
       "date": "2026-11-01",
       "source": ".loom/60-validation-matrix.md"

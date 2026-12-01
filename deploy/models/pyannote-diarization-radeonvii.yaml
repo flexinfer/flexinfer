@@ -3,13 +3,13 @@
 # D5-a of .loom/10-research-gfx1100-gfx906-next-differentiators-2026-10-31.md
 # §6.5: the lane `diarize=true` on /v1/audio/transcriptions calls after
 # whisper.cpp, inside a D2 job. It replaces the hand-written privileged
-# Deployment deploy/system/pyannote-diarization once KT-DIAR passes.
+# Deployment deploy/system/pyannote-diarization once its callers have moved
+# (KT-DIAR passed 2026-12-01, row gfx906-diarize-job-2026-11-xx).
 #
-# Applied by Flux (deploy/models) from the KT-DIAR window MR on, together
-# with the flexinfer.ai/diarization-model annotation on the whisper.cpp lane
-# and the provisional certificate on deploy/gpuprofiles/gfx906.yaml; the
-# window plan is .loom/32-iteration-plan-d5a-diarize-job-2026-11-01.md. The
-# controller serves it only when all three hold:
+# Applied by Flux (deploy/models) since !1487, together with the
+# flexinfer.ai/diarization-model annotation on the whisper.cpp lane and the
+# certificate on deploy/gpuprofiles/gfx906.yaml. The controller serves it
+# only when all three hold:
 #   1. the gfx906 runtime runs the pyannote layer
 #      (build/Dockerfile.runtime-gfx906-pyannote) and mounts the HF token
 #      Secret at /var/run/flexinfer/secrets/flexinfer-hf-token;
@@ -19,7 +19,8 @@
 #      speaker-diarization triple bound to that digest.
 # Otherwise the controller refuses this Model (Phase Failed, Schedulable and
 # BackendCertificate False, reason BackendNotCertified) and nothing loads.
-# A KT-DIAR FAIL reverts that MR; Flux prunes this Model.
+# Rollback: revert !1487; Flux prunes this Model and the controller unloads
+# it from the runtime pod.
 #
 # Request contract (build/server-pyannote.py): POST /v1/audio/diarizations,
 # multipart `file` plus optional `num_speakers`, `min_speakers`,
