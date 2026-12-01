@@ -589,10 +589,17 @@ proxy:
   # a reservation, on the 4-core k3s-cp-1 (16% CPU requested). The request
   # covers the 7-day p99 of 1-minute usage (94m, already capped by the old
   # limit). Memory is unchanged: 7-day max working set 38 MiB.
+  # 2026-12-01: memory limit 256Mi -> 512Mi (owner decision Q4 of the
+  # December round). The proxy holds a job's input in memory once while its
+  # lane reads it. With the 64Mi job-input limit below, the 57.6 MB KT-DIAR
+  # meeting took the pod's working set to 203 MiB on the diarize path and
+  # 228 MiB as a plain background job: the Go heap rides up to the soft
+  # limit (90 % of this figure, set at start) and is held there, which left
+  # 28 MiB under the old limit. Idle is 15-25 MiB, so the request stays.
   resources:
     limits:
       cpu: 2000m
-      memory: 256Mi
+      memory: 512Mi
     requests:
       cpu: 100m
       memory: 128Mi
