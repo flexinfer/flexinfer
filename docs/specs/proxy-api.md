@@ -220,6 +220,12 @@ with or without `background`; the answer is the job object, and the job's conten
 transcript. A transcription without those fields is untouched by any of this: it is forwarded to
 the ASR lane with the bytes the client sent (`TestTranscriptionWithoutDiarizeIsUnchanged`).
 
+A `whispercpp` ASR lane takes a fixed set of fields. The proxy refuses any other field, and a value
+the lane would misread, with a 400 (`unsupported_parameter` or `invalid_field_value`) on the
+synchronous path and at a diarize submission; an accepted upload is still forwarded byte for byte,
+and the lane's runtime ingress renames `vad_filter` to the `vad` whisper-server reads. The field
+table is in `docs/operations/whispercpp-asr.md`, "Request fields".
+
 The ASR lane names its diarization lane with the annotation `flexinfer.ai/diarization-model` (a
 `pyannote` Model serving `/v1/audio/diarizations`); a request may name another with the field
 `diarization_model`. Extra fields: `num_speakers`, or `min_speakers` and `max_speakers` (1–64),
@@ -395,6 +401,7 @@ from admission also keeps its top-level `admission` block.
 | `queue_full` | 503 | The lane's cold-start queue (`PROXY_MAX_QUEUE_SIZE`) is full, or (QoS, enforcing lanes) no seat freed for a `background`/`batch` request within the queue bound; then `queue_position` is set | as `model_cold_starting`; QoS: recent request duration × requests ahead per background seat |
 | `stalled_load` | 503 | The weight load stopped making progress | 30 s |
 | `diarization_not_certified` | 501 | `diarize=true` on a transcription whose ASR lane has no certified diarization lane (see "Diarized transcriptions"); the block describes the diarization lane, the ASR lane's descriptor has the same reason | none |
+| `unsupported_parameter`, `invalid_field_value` | 400 | A multipart transcription for a `whispercpp` lane carries a field whisper-server would ignore (`hotwords`, an unknown field, `vad_filter` on a lane without a VAD model) or a value it would misread or answer 500 for. `param` names the field. Checked before the request queues, cold-starts or becomes a job (`docs/operations/whispercpp-asr.md`, "Request fields") | none |
 
 Fields:
 

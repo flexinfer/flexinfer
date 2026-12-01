@@ -1,0 +1,136 @@
+# whisper.cpp layer for the gfx906 runtime: brief E2b ("one ASR path") of the
+# December round (.loom/local design of 2026-12-01, §6.3).
+#
+# NOT built by CI. Like build/Dockerfile.runtime-gfx906-pyannote and
+# build/Dockerfile.runtime-gfx906-llamacpp, this goes on top of a gfx906
+# runtime digest, so the Radeon VII pulls one small layer and every other
+# binary and Python package stays byte-identical to that base. CI's
+# build/Dockerfile.runtime-gfx906 stays on the whisper.cpp version in
+# build/runtime.yaml until KT-ASR-PARITY passes on this layer
+# (.loom/60-validation-matrix.md, row gfx906-asr-parity-2026-12-xx); bump the
+# three places together then (runtime.yaml, the Dockerfile ARG and
+# publish_runtime_rocm_gfx906 in .gitlab-ci.yml).
+#
+# What it changes:
+#   - /opt/whispercpp/bin/whisper-server is replaced with a build at
+#     WHISPERCPP_VERSION (v1.9.6: flash attention no longer attends to padded
+#     K/V in the encoder and cross-attention, #4127; ROCm/HIP keeps one BLAS
+#     workspace instead of one rocBLAS allocation per call, llama/31838; the
+#     server answers "unknown" instead of crashing when VAD removes all the
+#     audio, #4158; VAD state is cleared when VAD is off, #4122).
+#   - /opt/whispercpp/models/ggml-silero-v6.2.0.bin is added: the Silero VAD
+#     weights whisper-server loads for a request with vad=true (885,098 bytes,
+#     MIT, pinned by Hugging Face revision and SHA-256). A lane opts in with
+#     config.vadModel (backend.WhisperCppBundledVADModel); VAD runs on the CPU.
+#   - /opt/whispercpp/BUILD records "<tag> <commit>"; whisper-server has no
+#     --version.
+#
+# What it keeps: flexinfer-runtime, runtime-entrypoint.sh, llama.cpp, ollama,
+# the HIP memory-info shim (LD_PRELOAD), the pyannote venv and every Python
+# package of the base. The base must already carry the pyannote and llama.cpp
+# layers and a flexinfer-runtime built from a master that has the whispercpp
+# field contract (backend/whispercpp_fields.go); the gates below fail the
+# build otherwise, because a layer on an old base ships the old runtime binary
+# byte for byte (KT-DIAR window 1, 2026-11-06).
+#
+# The whispercpp-builder stage is a copy of stage 2b of
+# build/Dockerfile.runtime-gfx906 on the same ROCm 6.2 builder, plus trailing
+# steps that record the build and fetch the VAD model.
+#
+# Build and push (from the repository root, on the cluster BuildKit; the push
+# uses your local `docker login registry.harbor.lan`):
+#   cluster-buildkit build -f build/Dockerfile.runtime-gfx906-whispercpp \
+#     --build-arg RUNTIME_IMAGE=registry.harbor.lan/flexinfer/runtime@sha256:<gfx906 digest with pyannote + llama.cpp layers> \
+#     -t registry.harbor.lan/flexinfer/runtime:rocm-gfx906-<base12>-whispercpp-v1.9.6 --push .
+# then tag the pushed digest pinned-<12> (read it with
+# `docker buildx imagetools inspect <ref>`).
+
+# ── Global ARGs (before first FROM) ──────────────────────────────────
+ARG RUNTIME_IMAGE
+ARG WHISPERCPP_VERSION=v1.9.6
+ARG AMDGPU_TARGETS=gfx906
+ARG LLAMACPP_BUILD_IMAGE=rocm/dev-ubuntu-22.04:6.2
+ARG WHISPER_VAD_MODEL=ggml-silero-v6.2.0.bin
+ARG WHISPER_VAD_REVISION=9ffd54a1e1ee413ddf265af9913beaf518d1639b
+ARG WHISPER_VAD_SHA256=2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987
+
+# ── Stage 1: Build whisper.cpp whisper-server (HIP build for gfx906) ─
+# Copy of build/Dockerfile.runtime-gfx906 stage 2b; keep in step.
+FROM ${LLAMACPP_BUILD_IMAGE} AS whispercpp-builder
+
+ARG WHISPERCPP_VERSION
+ARG AMDGPU_TARGETS
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git cmake ninja-build build-essential curl \
+    hipblas-dev rocblas-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/src
+RUN git clone --depth 1 --branch ${WHISPERCPP_VERSION} https://github.com/ggml-org/whisper.cpp.git
+
+WORKDIR /opt/src/whisper.cpp
+COPY build/patch-hipmemgetinfo.sh /tmp/
+RUN chmod +x /tmp/patch-hipmemgetinfo.sh && /tmp/patch-hipmemgetinfo.sh
+
+RUN cmake -B build -G Ninja \
+    -DGGML_HIP=ON -DGGML_NATIVE=OFF \
+    -DAMDGPU_TARGETS=${AMDGPU_TARGETS} \
+    -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DWHISPER_BUILD_TESTS=OFF \
+    -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build build --config Release -j$(nproc) --target whisper-server
+
+# Not in Dockerfile.runtime-gfx906 (kept last so the steps above stay shared).
+RUN printf '%s %s\n' "$(git describe --tags --exact-match HEAD)" "$(git rev-parse HEAD)" > /opt/src/whispercpp-build.txt \
+    && cat /opt/src/whispercpp-build.txt \
+    && test "$(cut -d' ' -f1 /opt/src/whispercpp-build.txt)" = "${WHISPERCPP_VERSION}"
+
+ARG WHISPER_VAD_MODEL
+ARG WHISPER_VAD_REVISION
+ARG WHISPER_VAD_SHA256
+RUN curl -fsSL -o "/opt/src/${WHISPER_VAD_MODEL}" \
+      "https://huggingface.co/ggml-org/whisper-vad/resolve/${WHISPER_VAD_REVISION}/${WHISPER_VAD_MODEL}" \
+    && echo "${WHISPER_VAD_SHA256}  /opt/src/${WHISPER_VAD_MODEL}" | sha256sum -c -
+
+# ── Stage 2: the runtime with the new whisper-server ────────────────
+FROM ${RUNTIME_IMAGE} AS runtime
+
+ARG WHISPERCPP_VERSION
+ARG WHISPER_VAD_MODEL
+ARG WHISPER_VAD_SHA256
+
+COPY --from=whispercpp-builder /opt/src/whisper.cpp/build/bin/whisper-server /opt/whispercpp/bin/whisper-server
+# "<tag> <commit>", e.g. "v1.9.6 96ec4d98…".
+COPY --from=whispercpp-builder /opt/src/whispercpp-build.txt /opt/whispercpp/BUILD
+COPY --from=whispercpp-builder /opt/src/${WHISPER_VAD_MODEL} /opt/whispercpp/models/${WHISPER_VAD_MODEL}
+
+# Build-time gates:
+#   - /opt/whispercpp/BUILD names WHISPERCPP_VERSION, whisper-server starts
+#     (usage only: no GPU at build time) and every shared library it needs
+#     resolves in this image; it is linked statically against its own ggml, so
+#     llama.cpp's libggml on LD_LIBRARY_PATH is not one of them;
+#   - the VAD model is the pinned file;
+#   - the base is the one this layer is meant for: flexinfer-runtime knows the
+#     whispercpp field contract (it renames vad_filter), the pyannote venv
+#     imports, and the llama.cpp layer's BUILD file is there.
+# HSA_OVERRIDE_GFX_VERSION unset and LD_PRELOAD empty, as the llama.cpp layer
+# runs its gate.
+RUN set -e; \
+    cat /opt/whispercpp/BUILD; \
+    test "$(cut -d' ' -f1 /opt/whispercpp/BUILD)" = "${WHISPERCPP_VERSION}" || { echo "BUILD is not ${WHISPERCPP_VERSION}"; exit 1; }; \
+    if LD_PRELOAD="" ldd /opt/whispercpp/bin/whisper-server | grep "not found"; then echo "unresolved libraries in whisper-server"; exit 1; fi; \
+    if LD_PRELOAD="" ldd /opt/whispercpp/bin/whisper-server | grep -q "/opt/llamacpp/"; then echo "whisper-server links llama.cpp's ggml"; exit 1; fi; \
+    out="$(env -u HSA_OVERRIDE_GFX_VERSION LD_PRELOAD="" /opt/whispercpp/bin/whisper-server --help 2>&1 || true)"; \
+    echo "$out" | grep -q -- "--vad-model" || { echo "$out" | tail -20; echo "whisper-server did not print its usage"; exit 1; }; \
+    echo "${WHISPER_VAD_SHA256}  /opt/whispercpp/models/${WHISPER_VAD_MODEL}" | sha256sum -c -; \
+    grep -a -q "vad_filter" /usr/local/bin/flexinfer-runtime || { echo "flexinfer-runtime predates the whispercpp field contract; build on a newer CI base"; exit 1; }; \
+    test -s /opt/llamacpp/BUILD || { echo "the base has no llama.cpp layer (/opt/llamacpp/BUILD)"; exit 1; }; \
+    cat /opt/llamacpp/BUILD; \
+    (cd /opt/flexinfer && /opt/pyannote/bin/python -c "import torchaudio_compat, pyannote.audio; print('pyannote', pyannote.audio.__version__)") \
+      || { echo "the base has no working pyannote venv"; exit 1; }; \
+    sha256sum /opt/whispercpp/bin/whisper-server /opt/llamacpp/bin/llama-server /usr/local/bin/flexinfer-runtime "/opt/whispercpp/models/${WHISPER_VAD_MODEL}"
+
+LABEL org.flexinfer.gfx906.whispercpp-version="${WHISPERCPP_VERSION}" \
+      org.flexinfer.gfx906.whisper-vad-model="${WHISPER_VAD_MODEL}"

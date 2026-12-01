@@ -40,6 +40,9 @@ type modelIngress struct {
 	proxy           *httputil.ReverseProxy
 	transport       *http.Transport
 	closeOnce       sync.Once
+	// adaptRequest, when set, checks or rewrites a request before the backend
+	// sees it; false means it answered the request itself.
+	adaptRequest func(http.ResponseWriter, *http.Request) bool
 }
 
 func newModelIngress(port, backendPort int32) (*modelIngress, error) {
@@ -92,6 +95,9 @@ func (i *modelIngress) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		i.mu.Unlock()
 	}()
+	if i.adaptRequest != nil && !i.adaptRequest(w, r) {
+		return
+	}
 	i.proxy.ServeHTTP(w, r)
 }
 
