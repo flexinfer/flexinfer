@@ -1,0 +1,1 @@
+The k3s proxy's memory limit goes from 256Mi to 512Mi. A job's input is held in the proxy's memory once while its lane reads it, and the 57.6 MB KT-DIAR meeting took the working set to 203–228 MiB, 28 MiB under the old limit. The request stays at 128Mi; the Go soft memory limit follows the new figure at start.

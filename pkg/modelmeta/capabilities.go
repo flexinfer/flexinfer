@@ -32,6 +32,14 @@ type Capabilities struct {
 	MaxModelLen int `json:"max_model_len,omitempty"`
 	// Limits are the request bounds of a media lane; nil for token lanes.
 	Limits *Limits `json:"limits,omitempty"`
+	// MaxInputTokens, MaxBatch and Truncate are an embedding or rerank lane's
+	// input contract (RetrievalLimits): the most tokens one input may hold,
+	// the most inputs one request may carry, and whether "truncate": true is
+	// accepted. Omitted for other lanes and for engines whose limits are not
+	// derived (retrieval.go).
+	MaxInputTokens int  `json:"max_input_tokens,omitempty"`
+	MaxBatch       int  `json:"max_batch,omitempty"`
+	Truncate       bool `json:"truncate,omitempty"`
 	// StructuredOutput is true when the lane's structured-output envelope is
 	// certified and rendered (Model condition StructuredOutput=True, D4), so a
 	// caller may send response_format json_schema or structured_outputs and
@@ -161,6 +169,9 @@ func ResolveCapabilities(m *aiv1alpha2.Model) Capabilities {
 	mode := strings.TrimSpace(m.Spec.ConfigString("pipelineMode", ""))
 	if !c.ServePathsDeclared {
 		c.ServePaths = defaultServePaths(m.Spec.Backend, mode)
+		if paths := retrievalServePaths(&m.Spec); paths != nil {
+			c.ServePaths = paths
+		}
 	}
 	c.Modalities = modalitiesFor(c.ServePaths)
 	if mode == "image2video" {
@@ -172,6 +183,8 @@ func ResolveCapabilities(m *aiv1alpha2.Model) Capabilities {
 	if m.Spec.Backend == backendDiffusers {
 		c.Limits = diffusersLimits(&m.Spec, mode, c.Modalities.Output)
 	}
+	retrieval := ResolveRetrievalLimits(&m.Spec)
+	c.MaxInputTokens, c.MaxBatch, c.Truncate = retrieval.MaxInputTokens, retrieval.MaxBatch, retrieval.Truncate
 	c.StructuredOutput = meta.IsStatusConditionTrue(m.Status.Conditions, aiv1alpha2.ConditionStructuredOutput)
 	return c
 }

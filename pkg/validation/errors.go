@@ -45,6 +45,12 @@ const (
 	CodeMissingRequiredField = "missing_required_field"
 	CodeInvalidFieldValue    = "invalid_field_value"
 	CodeValidationError      = "validation_error"
+	// CodeUnsupportedParameter: the target cannot honour a request field at
+	// all (OpenAI's code for it). The proxy and the whispercpp runtime ingress
+	// answer it for a transcription field whisper-server does not read
+	// (`hotwords`) or this lane lacks the model for (`vad_filter`), instead of
+	// forwarding a field the server would silently ignore.
+	CodeUnsupportedParameter = "unsupported_parameter"
 )
 
 // Codes of the flexinfer state envelope (docs/specs/proxy-api.md, "Error
@@ -81,6 +87,18 @@ const (
 	// /v1/models/{name}, flexinfer.diarization) carries the same code and
 	// reason; retrying cannot help until the profile is certified.
 	CodeDiarizationNotCertified = "diarization_not_certified"
+	// CodeInputTooLong: one input of an embeddings or rerank request holds
+	// more tokens than the lane accepts. The error's param names the item
+	// ("input[3]", "documents[3]") and flexinfer.input_window carries its
+	// index, its token count and the lane's max_input_tokens. Shorten the
+	// item, or send "truncate": true where the lane's descriptor allows it.
+	CodeInputTooLong = "input_too_long"
+	// CodeBatchTooLarge: an embeddings or rerank request carries more inputs
+	// than the lane's max_batch (flexinfer.input_window.max_batch).
+	CodeBatchTooLarge = "batch_too_large"
+	// CodeTruncateUnsupported: the request set "truncate": true on a lane or
+	// path that cannot truncate (its descriptor has no "truncate": true).
+	CodeTruncateUnsupported = "truncate_unsupported"
 )
 
 // DefaultRetryAfterSeconds is the Retry-After a 503 carries when its writer
@@ -125,6 +143,38 @@ type FlexInferDetails struct {
 	// a queue_full refusal from a lane that enforces QoS classes; null
 	// otherwise.
 	QueuePosition *int `json:"queue_position"`
+	// InputWindow is set on input_too_long, batch_too_large and
+	// truncate_unsupported: the lane's input contract and the offending
+	// items. Omitted on every other error.
+	InputWindow *InputWindowDetails `json:"input_window,omitempty"`
+}
+
+// InputWindowDetails is the input contract a retrieval request broke.
+type InputWindowDetails struct {
+	// MaxInputTokens is the most tokens one input may hold on this lane, 0
+	// when the lane's window is not known to the proxy.
+	MaxInputTokens int `json:"max_input_tokens"`
+	// MaxBatch is the most inputs one request may carry, 0 when not bounded.
+	MaxBatch int `json:"max_batch"`
+	// Truncate is true when the lane accepts "truncate": true.
+	Truncate bool `json:"truncate"`
+	// Index is the first over-window item of the request's input (or
+	// documents) array; null on other codes, and when the engine refused the
+	// request but the proxy could not tell which item it was.
+	Index *int `json:"index"`
+	// Tokens is that item's token count as the lane's tokenizer counts it,
+	// special tokens included; null when Index is.
+	Tokens *int `json:"tokens"`
+	// Over lists every over-window item, the first 64 at most.
+	Over []InputWindowItem `json:"over,omitempty"`
+	// BatchSize is the request's input count on batch_too_large.
+	BatchSize int `json:"batch_size,omitempty"`
+}
+
+// InputWindowItem is one over-window input.
+type InputWindowItem struct {
+	Index  int `json:"index"`
+	Tokens int `json:"tokens"`
 }
 
 // OpenAIErrorResponse is the top-level error response structure.
@@ -298,6 +348,7 @@ var (
 	classBadRequest         = errorClass{http.StatusBadRequest, ErrorTypeInvalidRequest, CodeInvalidRequestError}
 	classMissingField       = errorClass{http.StatusBadRequest, ErrorTypeInvalidRequest, CodeMissingRequiredField}
 	classInvalidFieldValue  = errorClass{http.StatusBadRequest, ErrorTypeInvalidRequest, CodeInvalidFieldValue}
+	classUnsupportedParam   = errorClass{http.StatusBadRequest, ErrorTypeInvalidRequest, CodeUnsupportedParameter}
 	classNotFound           = errorClass{http.StatusNotFound, ErrorTypeNotFound, CodeModelNotFound}
 	classMethodNotAllowed   = errorClass{http.StatusMethodNotAllowed, ErrorTypeInvalidRequest, CodeMethodNotAllowed}
 	classInternal           = errorClass{http.StatusInternalServerError, ErrorTypeServer, CodeServerError}
@@ -327,6 +378,12 @@ func WriteMissingField(w http.ResponseWriter, fieldName string) {
 // WriteInvalidFieldValue writes a 400 Bad Request error for an invalid field value.
 func WriteInvalidFieldValue(w http.ResponseWriter, fieldName, reason string) {
 	classInvalidFieldValue.writeParam(w, "Invalid value for field '"+fieldName+"': "+reason, fieldName)
+}
+
+// WriteUnsupportedParameter writes a 400 Bad Request error for a field the
+// target cannot honour.
+func WriteUnsupportedParameter(w http.ResponseWriter, fieldName, reason string) {
+	classUnsupportedParam.writeParam(w, "Unsupported field '"+fieldName+"': "+reason, fieldName)
 }
 
 // WriteNotFound writes a 404 Not Found error.

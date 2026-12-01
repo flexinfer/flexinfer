@@ -413,6 +413,10 @@ type Proxy struct {
 	directRuntimeEnabled bool                         // enable direct proxy-to-runtime loading
 	directLoadTargets    TypedSyncMap[string, string] // modelName -> "http://podIP:backendPort"
 
+	// windowSpecials caches, per retrieval lane, the special tokens its
+	// tokenizer closes an input with (input_window.go).
+	windowSpecials TypedSyncMap[string, laneSpecials]
+
 	// Last-observed Service port per model. Populated on every successful
 	// getServicePort read; consulted when a subsequent read fails so we don't
 	// silently fall through to the backend's default port. Without this,
@@ -907,6 +911,15 @@ func (p *Proxy) handleRequest(w http.ResponseWriter, r *http.Request) {
 				"model", modelName, "path", r.URL.Path, "request_id", requestID)
 			validation.WriteModelNotFound(w, modelName)
 			requestsTotal.WithLabelValues(modelName, "endpoint_unsupported").Inc()
+			return
+		}
+
+		// 3-pre-b. Transcription field contract: a whispercpp lane refuses a
+		// field its server would silently ignore (hotwords, vad_filter without
+		// a VAD model) before the request can queue, cold-start or touch
+		// demand. See transcription_fields.go.
+		if p.refuseTranscriptionRequest(w, r, m) {
+			requestsTotal.WithLabelValues(modelName, "field_refused").Inc()
 			return
 		}
 

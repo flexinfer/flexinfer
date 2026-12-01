@@ -1372,6 +1372,7 @@
       "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx1100-5930k-workhorse-prefill-sched-2026-11-25",
       "validation_rows": [
+        "gfx1100-5930k-workhorse-structured-outputs-2026-12-01",
         "gfx1100-5930k-workhorse-prefill-sched-2026-11-25",
         "gfx1100-5930k-workhorse-prefill-cap-416-2026-11-24",
         "gfx1100-5930k-workhorse-dot2-2026-11-23",
@@ -1554,6 +1555,7 @@
       "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx906-serving-2026-10-23",
       "validation_rows": [
+        "gfx906-embed-window-2026-12-01",
         "gfx906-serving-2026-10-23"
       ],
       "date": "2026-10-23",
@@ -1574,6 +1576,7 @@
       "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx906-serving-2026-10-23",
       "validation_rows": [
+        "gfx906-embed-window-2026-12-01",
         "gfx906-serving-2026-10-23"
       ],
       "date": "2026-10-23",
@@ -1631,6 +1634,7 @@
       "evidence": ".loom/60-validation-matrix.md#gfx906-retrieval-swap-safety-2026-10-31",
       "validation_rows": [
         "gfx906-retrieval-swap-safety-2026-10-31",
+        "gfx906-embed-window-2026-12-01",
         "gfx906-llamacpp-flash-attn-ab-2026-10-24",
         "gfx906-serving-2026-10-23"
       ],
@@ -1822,6 +1826,7 @@
       "evidence": ".loom/60-validation-matrix.md#gfx906-whispercpp-asr-2026-11-02",
       "validation_rows": [
         "gfx906-whispercpp-asr-2026-11-02",
+        "gfx906-asr-parity-2026-12-xx@2026-12-01",
         "gfx906-diarize-job-2026-11-xx@2026-11-01"
       ],
       "date": "2026-11-02",
@@ -1888,6 +1893,54 @@
       "title": "KT-TTS-STREAM, feature E2a (streamed speech out) of the December round (design §6.3, brief §8; owner approved wave 1 on 2026-12-01). Written 2026-12-01, before any speech request went through the…",
       "evidenced": false,
       "evidence": ".loom/60-validation-matrix.md#gfx906-tts-stream-2026-12-01",
+      "date": "2026-12-01",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
+      "id": "gfx1100-5930k-workhorse-structured-outputs-2026-12-01",
+      "kind": "validation",
+      "support_level": "supported",
+      "backend": "vllm",
+      "gpu_class": "gfx1100",
+      "nodes": [
+        "5930k"
+      ],
+      "decision": "pending",
+      "title": "KT-SO re-run on the image the workhorse runs: phase S of row xtx-workhorse-v033-promotion-2026-11-05, which never ran (December round brief E0). Question: do KT-SO's four bars and its seven forced…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#gfx1100-5930k-workhorse-structured-outputs-2026-12-01",
+      "date": "2026-12-01",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
+      "id": "gfx906-asr-parity-2026-12-xx@2026-12-01",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "whispercpp",
+      "gpu_class": "gfx906",
+      "nodes": [
+        "radeonvii"
+      ],
+      "decision": "pending",
+      "title": "KT-ASR-PARITY, feature E2b (one ASR path), design .loom/local/flexinfer/10-research-gfx1100-gfx906-december-round-2026-12-01.md §6.3 (workspace-local): does whisper.cpp v1.9.6 on the Radeon VII…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#gfx906-asr-parity-2026-12-xx@2026-12-01",
+      "date": "2026-12-01",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
+      "id": "gfx906-embed-window-2026-12-01",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "llamacpp",
+      "gpu_class": "gfx906",
+      "nodes": [
+        "radeonvii"
+      ],
+      "decision": "pending",
+      "title": "KT-EMBED-WINDOW, brief E3 (\"Retrieval input contract\") of the December round design (.loom/local/flexinfer/10-research-gfx1100-gfx906-december-round-2026-12-01.md §6.4, §8; owner approved wave 1 on…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#gfx906-embed-window-2026-12-01",
       "date": "2026-12-01",
       "source": ".loom/60-validation-matrix.md"
     },
@@ -2537,7 +2590,7 @@
       "nodes": [
         "7900xtx"
       ],
-      "decision": "pending",
+      "decision": "skip",
       "title": "the gfx1100 workhorse promotion (qwen38-27b-autoround-workhorse, cblevins-5930k, priority 900) that cashes in the 2026-11-05 canaries: S3 (row xtx-vllm-v033-parity-2026-11-05, 0.33 at parity), KT-SO…",
       "evidenced": false,
       "evidence": ".loom/60-validation-matrix.md#xtx-workhorse-v033-promotion-2026-11-05",
@@ -2778,9 +2831,9 @@
       "nodes": [
         "5930k"
       ],
-      "decision": "pending",
+      "decision": "pass",
       "title": "D7 (.loom/10-research-gfx1100-gfx906-next-differentiators-2026-10-31.md §6.7) riskiest assumption: the node agent reading sysfs hwmon power1_average at 1 Hz on the ROCm 7.2 gfx1100 (cblevins-5930k)…",
-      "evidenced": false,
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gpu-power-sampling-1hz-2026-11-01",
       "date": "2026-11-01",
       "source": ".loom/60-validation-matrix.md"

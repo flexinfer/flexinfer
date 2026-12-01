@@ -43,13 +43,67 @@ curl -sS http://flexinfer-proxy.flexinfer-system.svc/v1/audio/transcriptions \
 - **Audio:** WAV, MP3, FLAC or OGG. The runtime image has no ffmpeg, so convert m4a and webm
   first.
 - **`response_format`:** `json` (default), `text`, `srt`, `vtt` or `verbose_json`.
-- **Optional fields:** `language` (the lane default is `auto`), `prompt` and `temperature`.
+- **Optional fields:** see "Request fields" below. A field the lane cannot honour is refused with a
+  400, never ignored.
 - **Concurrency:** whisper-server handles one request at a time; later requests wait on its mutex.
 - **Endpoints:** whisper-server also serves `POST /load`, which loads any server-side path, and
   `/inference`. The Model's `flexinfer.ai/serve-paths` must stay `/v1/audio/transcriptions` only.
 - **Timeouts:** whisper-server sends nothing until the transcript is done.
   - The Model therefore sets `flexinfer.ai/lane-first-byte-budget`.
   - Size it for the longest recording you expect at the measured speed.
+
+### Request fields
+
+whisper-server reads a fixed set of multipart fields and ignores every other one without an error,
+so a caller that moves here from faster-whisper would lose `hotwords` and `vad_filter` with a 200.
+The lane's contract is `backend.CheckWhisperCppFields` (`backend/whispercpp_fields.go`):
+
+- `flexinfer-proxy` checks every multipart transcription addressed to a `whispercpp` lane before it
+  queues, cold-starts or becomes a job, and refuses with a 400 in the error envelope
+  (`internal/proxy/transcription_fields.go`). It never edits the upload.
+- The runtime ingress applies the same check in front of whisper-server and does the renames
+  (`internal/runtime/whispercpp_fields.go`). It needs a runtime image built from a master with the
+  contract; the whisper.cpp v1.9.6 layer's build gate checks that.
+
+Source for every row: whisper.cpp **v1.9.6** `examples/server/server.cpp` (commit `96ec4d98`),
+`get_req_parameters`. v1.9.5 reads the same fields; the server's request handling changed only in
+the VAD language fix and the unix-socket bind.
+
+| What the faster-whisper callers send | whisper-server | Name on this lane | Source line |
+|---|---|---|---|
+| `prompt` | supported, as the initial prompt of the first 30 s window | `prompt`; add `carry_initial_prompt=true` to prepend it to every window | 571, 575, 955 |
+| `hotwords` | **not supported**: the server has no field for it | refused, 400 `unsupported_parameter`; put the terms in `prompt` | no `hotwords` in the file |
+| `vad_filter` | supported under another name, and only when the server was started with `--vad-model` | `vad_filter` or `vad` (the ingress sends `vad`); needs `config.vadModel` on the Model, else 400 `unsupported_parameter` | 599, 261, 974 |
+| `language` | supported; empty or `auto` detects | `language` (lane default `auto`) | 563 |
+| `temperature` | supported, one number; the fallback step is `temperature_inc` | `temperature` (0–1); a list such as `0,0.2,0.4` is refused, 400 `invalid_field_value` | 583, 587 |
+| word timestamps (`timestamp_granularities[]=word`) | the field is not read; `verbose_json` always lists tokens under `segments[].words` | `response_format=verbose_json`; the ingress adds the OpenAI top-level `words`. `timestamp_granularities[]` is accepted with `verbose_json` and refused without it | 637–641, 1150–1157 |
+
+Also accepted, read by the server under the same name: `response_format` (`json`, `text`, `srt`,
+`vtt`, `verbose_json`), `translate`, `detect_language`, `temperature_inc`, `beam_size`, `best_of`,
+`max_context`, `max_len`, `split_on_word`, `no_timestamps`, `token_timestamps`, `audio_ctx`,
+`offset_t`, `offset_n`, `duration`, `word_thold`, `entropy_thold`, `logprob_thold`,
+`no_speech_thold`, `suppress_nst` (or `suppress_non_speech`), `no_language_probabilities`, and with
+a VAD model `vad_threshold`, `vad_min_speech_duration_ms`, `vad_min_silence_duration_ms`,
+`vad_max_speech_duration_s`, `vad_speech_pad_ms`, `vad_samples_overlap`. Read by the proxy: `model`,
+`background`, `diarize` and the diarize job's `diarization_model`, `num_speakers`, `min_speakers`,
+`max_speakers`.
+
+Refused:
+
+| Request | Status and code |
+|---|---|
+| a field the server does not read (`hotwords`, `chunking_strategy`, `word_timestamps`, anything unknown), or one the lane does not expose (`debug_mode`, `tinydiarize`) | 400 `unsupported_parameter`, `param` names the field |
+| `vad=true`, `vad_filter=true` or a `vad_*` setting on a lane without `config.vadModel` | 400 `unsupported_parameter` |
+| a number the server would parse with `std::stoi`/`std::stof` and answer 500 for, a boolean that is not one, a field sent twice, `stream=true`, another `response_format`, `timestamp_granularities[]` without `verbose_json` | 400 `invalid_field_value` |
+
+Booleans may be spelled `true`/`false`, `1`/`0`, `yes`/`no` in any case. whisper-server itself reads
+only the exact strings `true`, `1`, `yes` and `y` as true, so the ingress respells a `True`.
+
+**VAD.** whisper-server takes the Silero VAD weights only at start. The v1.9.6 runtime layer
+(`build/Dockerfile.runtime-gfx906-whispercpp`) carries `ggml-silero-v6.2.0.bin`; a lane opts in
+with `config.vadModel: /opt/whispercpp/models/ggml-silero-v6.2.0.bin`, and `config.vad: true` makes
+VAD the default for requests that do not send `vad=false`. VAD runs on the CPU. With VAD on,
+silence is removed before decoding and timestamps are mapped back to the original audio.
 
 ### Speaker-attributed transcripts (`diarize=true`, D5-a)
 

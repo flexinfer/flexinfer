@@ -658,6 +658,7 @@ func (m *Manager) Load(ctx context.Context, name string, req LoadRequest) error 
 	env = applySharedCompileCache(logger, b, env, os.Getenv(pkgrt.SharedCompilationCacheDirEnv))
 	if ingress != nil {
 		args, env = configureIngressBackend(b.Name(), backendPort, args, env)
+		ingress.adaptRequest = ingressRequestAdapter(b.Name(), args)
 	}
 
 	// Determine the executable.
