@@ -413,6 +413,10 @@ type Proxy struct {
 	directRuntimeEnabled bool                         // enable direct proxy-to-runtime loading
 	directLoadTargets    TypedSyncMap[string, string] // modelName -> "http://podIP:backendPort"
 
+	// windowSpecials caches, per retrieval lane, the special tokens its
+	// tokenizer closes an input with (input_window.go).
+	windowSpecials TypedSyncMap[string, laneSpecials]
+
 	// Last-observed Service port per model. Populated on every successful
 	// getServicePort read; consulted when a subsequent read fails so we don't
 	// silently fall through to the backend's default port. Without this,

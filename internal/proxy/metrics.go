@@ -233,6 +233,20 @@ var (
 		[]string{"lane", "outcome"},
 	)
 
+	// inputWindowTotal counts embeddings and rerank requests the retrieval
+	// input contract acted on, by outcome: "input_too_long" (the engine
+	// refused an over-window input and the caller got a typed 400),
+	// "truncated" (at least one input was cut on request), "truncate_noop"
+	// (truncate was asked for and every input fit), "truncate_unsupported"
+	// and "batch_too_large" (refused before the lane saw them).
+	inputWindowTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "flexinfer_proxy_input_window_total",
+			Help: "Total embeddings and rerank requests the input-window contract acted on, by lane and outcome.",
+		},
+		[]string{"lane", "outcome"},
+	)
+
 	// unavailableRerouteTotal counts requests for a Model with a
 	// flexinfer.ai/unavailable-reroute-to lane that arrived while the Model
 	// could not serve, by reason (failed, parked, preempted) and outcome:
@@ -520,6 +534,7 @@ func RegisterMetrics() {
 		prometheus.MustRegister(maxTokensClampedTotal)
 		prometheus.MustRegister(contextOverflowTotal)
 		prometheus.MustRegister(swapReplaysTotal)
+		prometheus.MustRegister(inputWindowTotal)
 		prometheus.MustRegister(unavailableRerouteTotal)
 		prometheus.MustRegister(requestPromptTokens)
 		prometheus.MustRegister(requestCompletionTokens)
