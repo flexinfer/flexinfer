@@ -69,7 +69,21 @@ spec:
     coldStartTimeout: 5m
   config:
     ggufFile: gte-Qwen2-1.5B-instruct-Q8_0.gguf
-    contextSize: 1024
+    # A context per slot (2026-12-01, matrix row gfx906-embed-window-2026-12-01).
+    # With contextSize 1024 and no parallel, llama-server ran its 4 default
+    # slots over ONE unified KV pool of 1,024 tokens: inputs in flight together
+    # had to fit it together, and past it the server failed every request it
+    # was processing with HTTP 500 "Context size has been exceeded." (two
+    # 1,023-token inputs in one batch, 2026-12-01 06:44Z). An explicit
+    # parallel splits the context instead: 4 slots of 4096 / 4 = 1,024 tokens
+    # each, so the per-input window is unchanged (1,023 tokens, the last one
+    # is refused) and no longer depends on what else is in flight. KV cache
+    # 4x: about 117 MiB in place of 29 (28 layers, 2 KV heads of 128, f16).
+    # maxInputTokens keeps the LiteLLM annotation at the per-input window
+    # now that contextSize is the sum over slots.
+    contextSize: 4096
+    parallel: 4
+    maxInputTokens: 1023
     nGPULayers: 999
     batchSize: 2048
     ubatchSize: 512
