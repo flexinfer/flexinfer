@@ -463,14 +463,13 @@ func (p *Proxy) extractModelNameAndBody(r *http.Request) (string, []byte) {
 // extractModelFromMultipart extracts the "model" form field from a multipart/form-data request.
 // The request body is buffered and restored so downstream handlers can read the full payload.
 func extractModelFromMultipart(r *http.Request) (string, error) {
-	bodyBytes, err := io.ReadAll(r.Body)
+	// The body stays readable for downstream (the reverse proxy forwards the
+	// original payload) and is shared with it, not copied (request_body.go).
+	bodyBytes, err := bufferRequestBody(r)
 	if err != nil {
 		slog.Debug("failed to read multipart body", "error", err)
 		return "", err
 	}
-	// Restore body for downstream (reverse proxy must forward the original payload)
-	r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-	r.ContentLength = int64(len(bodyBytes))
 
 	_, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil {

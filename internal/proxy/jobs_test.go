@@ -263,6 +263,10 @@ type jobFixture struct {
 	statusFor sync.Map
 	// requests counts requests per lane name.
 	requests sync.Map
+	// drain makes every upstream read its request body without keeping it
+	// (nothing is sent to bodies) and count its bytes in received.
+	drain    atomic.Bool
+	received sync.Map
 }
 
 func newJobFixture(t *testing.T, models ...*aiv1alpha2.Model) *jobFixture {
@@ -293,7 +297,15 @@ func newJobFixture(t *testing.T, models ...*aiv1alpha2.Model) *jobFixture {
 	for _, m := range models {
 		name := m.Name
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			b, _ := io.ReadAll(r.Body)
+			var b []byte
+			drained := f.drain.Load()
+			if drained {
+				size, _ := io.Copy(io.Discard, r.Body)
+				got, _ := f.received.LoadOrStore(name, new(atomic.Int64))
+				got.(*atomic.Int64).Add(size)
+			} else {
+				b, _ = io.ReadAll(r.Body)
+			}
 			n, _ := f.requests.LoadOrStore(name, new(atomic.Int32))
 			n.(*atomic.Int32).Add(1)
 			code := int(f.status.Load())
@@ -305,7 +317,9 @@ func newJobFixture(t *testing.T, models ...*aiv1alpha2.Model) *jobFixture {
 			// status or statusFor must not affect the request it just saw:
 			// publishing first let the handler read the changed status, so a
 			// forced 503 was answered 200 and the retry never happened.
-			f.bodies <- b
+			if !drained {
+				f.bodies <- b
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(code)
 			if code == http.StatusOK {

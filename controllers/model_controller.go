@@ -211,6 +211,10 @@ func (r *ModelReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	} else {
 		// Object is being deleted
 		if slices.Contains(model.GetFinalizers(), aiv1alpha2.ModelFinalizer) {
+			// The runtime pod outlives the Model: unload it there first.
+			if r.releaseDeletedModel(ctx, model) {
+				return ctrl.Result{RequeueAfter: requeueShort}, nil
+			}
 			if err := r.cleanupModel(ctx, model); err != nil {
 				log.Error(err, "Failed to cleanup Model resources")
 				return ctrl.Result{}, err

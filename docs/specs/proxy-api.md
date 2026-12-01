@@ -159,6 +159,13 @@ preempted, breaker open) is retried after its `Retry-After` (5–60 s) until the
 `FLEXINFER_JOBS_MAX_WAIT` (default 6 h); `model_failed`, any 4xx and a fourth 500 fail it. The
 runner stamps `status.heartbeatAt` every 15 s; another runner reclaims a job silent for 45 s.
 
+**A job that loses its runner.** A job found `in_progress` with no live runner lost that runner
+while it ran: the proxy was restarted, or the job itself took it down. It is claimed again
+(`flexinfer.attempts` counts claims), but not at once: 30 s after its last heartbeat the first
+time and 60 s the second, so a job that kills the proxy meets one that has been serving in
+between. The third loss fails the job with `job_runner_lost` and it is not run again.
+`POST /v1/jobs/{id}/cancel` ends such a job without waiting.
+
 **Giving the card back.** When a job on a shared-GPU slot ends, the runner releases its lane
 unless a running job, or a queued job about to take one of the slot's free places, uses the
 same lane. A release is `status.releasedAt` on the Model, written after the job's last demand
@@ -181,7 +188,13 @@ drops the field, and lanes then idle out as before.
 `jobs/<namespace>/<job>/output` in MinIO (`FLEXINFER_JOBS_STORE=s3`: path-style, SigV4,
 `FLEXINFER_JOBS_S3_{ENDPOINT,BUCKET,REGION,ACCESS_KEY,SECRET_KEY}`) or on a mounted PVC
 (`FLEXINFER_JOBS_STORE=pvc`, `FLEXINFER_JOBS_PVC_{PATH,CLAIM}`). A JSON request over 256 KiB, and
-any multipart upload, is stored the same way as input `body` and replayed verbatim. An output over
+any multipart upload, is stored the same way as input `body` and replayed verbatim. A stored input
+over `FLEXINFER_JOBS_MAX_INPUT_BYTES` (default 64 MiB) is refused at submission with 413
+`job_input_too_large`: the proxy's handler reads a request body whole, so a running job holds its
+input in the proxy's memory once (a diarize job once per step, from a copy spooled to
+`FLEXINFER_JOBS_SPOOL_DIR`), and the runner keeps the inputs of all running forwards within that
+same figure by making forwards that do not fit together take turns. An upload that is not a job is
+not limited by it. An output over
 `FLEXINFER_JOBS_MAX_OUTPUT_BYTES` (default 1 GiB), or a failed store, ends the job `incomplete`.
 Each job carries the `flexinfer.ai/job-storage` finalizer: when the job is deleted (TTL or by
 hand) the proxy deletes its stored objects first.

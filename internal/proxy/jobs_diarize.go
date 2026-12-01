@@ -12,6 +12,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"os"
 	"strings"
 	"sync/atomic"
 
@@ -65,9 +66,10 @@ var diarizeSpeakerFields = []string{"num_speakers", "min_speakers", "max_speaker
 // always answers a diarized verbose_json document.
 var diarizeFormats = map[string]bool{"": true, "json": true, "verbose_json": true, "diarized_json": true}
 
-// multipartFields reads the non-file fields of a multipart body.
-func multipartFields(raw []byte, boundary string) (map[string][]string, error) {
-	reader := multipart.NewReader(bytes.NewReader(raw), boundary)
+// multipartFields reads the non-file fields of a multipart body. File parts
+// are read past, not held.
+func multipartFields(body io.Reader, boundary string) (map[string][]string, error) {
+	reader := multipart.NewReader(body, boundary)
 	fields := map[string][]string{}
 	for {
 		part, err := reader.NextPart()
@@ -112,11 +114,18 @@ func wantsDiarization(fields map[string][]string) bool {
 	return false
 }
 
-// rewriteMultipart re-encodes a multipart body with the same boundary,
-// keeping the parts keep accepts byte for byte and appending extra fields.
-func rewriteMultipart(raw []byte, boundary string, keep func(name string) bool, extra [][2]string) ([]byte, error) {
-	reader := multipart.NewReader(bytes.NewReader(raw), boundary)
+// rewriteMultipart re-encodes a multipart body of size bytes with the same
+// boundary, keeping the parts keep accepts byte for byte and appending extra
+// fields. The result is allocated once: it is never longer than the body plus
+// the extra fields.
+func rewriteMultipart(body io.Reader, size int64, boundary string, keep func(name string) bool, extra [][2]string) ([]byte, error) {
+	reader := multipart.NewReader(body, boundary)
+	room := int(size) + len(boundary) + 64
+	for _, field := range extra {
+		room += len(boundary) + len(field[0]) + len(field[1]) + 128
+	}
 	var out bytes.Buffer
+	out.Grow(room)
 	writer := multipart.NewWriter(&out)
 	if err := writer.SetBoundary(boundary); err != nil {
 		return nil, err
@@ -162,18 +171,11 @@ func (p *Proxy) maybeDiarizeJob(w http.ResponseWriter, r *http.Request) bool {
 	if mediaType != "multipart/form-data" || boundary == "" {
 		return false
 	}
-	original := r.Body
-	raw, err := io.ReadAll(io.LimitReader(original, maxJobSubmitBytes+1))
-	if err != nil || len(raw) > maxJobSubmitBytes {
-		r.Body = struct {
-			io.Reader
-			io.Closer
-		}{io.MultiReader(bytes.NewReader(raw), original), original}
+	raw, over, err := bufferRequestBodyUpTo(r, maxJobSubmitBytes)
+	if err != nil || over {
 		return false
 	}
-	r.Body = io.NopCloser(bytes.NewReader(raw))
-	r.ContentLength = int64(len(raw))
-	fields, err := multipartFields(raw, boundary)
+	fields, err := multipartFields(bytes.NewReader(raw), boundary)
 	if err != nil || !wantsDiarization(fields) {
 		return false
 	}
@@ -205,15 +207,11 @@ func (p *Proxy) maybeDiarizeJob(w http.ResponseWriter, r *http.Request) bool {
 		p.writeDiarizationNotCertified(w, model, lane, reason)
 		return true
 	}
-	body, err := rewriteMultipart(raw, boundary, func(field string) bool {
-		return field != "background" && field != formDiarize && field != formDiarizationModel
-	}, nil)
-	if err != nil {
-		validation.WriteBadRequest(w, err.Error())
-		return true
-	}
+	// The upload is stored as it arrived, not re-encoded into a second copy:
+	// each step of the run builds its own body from it and drops the fields
+	// its lane does not take (diarizeRun.attempt).
 	sub := jobSubmission{
-		model: model, path: pathAudioTranscriptions, body: body, contentType: r.Header.Get("Content-Type"),
+		model: model, path: pathAudioTranscriptions, body: raw, contentType: r.Header.Get("Content-Type"),
 		idempotencyKey: r.Header.Get(headerIdempotencyKey), qosClass: r.Header.Get(headerQoS),
 		annotations: map[string]string{jobAnnotationPipeline: jobPipelineDiarize, jobAnnotationDiarizationModel: name},
 	}
@@ -327,11 +325,19 @@ func isDiarizeJob(j *aiv1alpha2.InferenceJob) bool {
 // diarizeRun is one diarize job's pipeline state across attempts: the
 // request, then the transcription, then the turns, each kept once it
 // succeeded so a retry resumes at the step that failed.
+//
+// The request is the upload, and it is large (a 30-minute 16 kHz WAV is
+// 57.6 MB). It is spooled to disk once; each step builds its own body from
+// the spool, holds it for the length of one forward and only while the
+// runner's input budget has room (jobRunner.holdInput), then drops it. The
+// run that held the upload and one re-encoded copy per step, with the two
+// more the handler read, took a 256Mi proxy past its limit on 2026-12-01.
 type diarizeRun struct {
 	r    *jobRunner
 	lane string
 
-	raw         []byte
+	request     *os.File
+	size        int64
 	contentType string
 	boundary    string
 
@@ -350,6 +356,63 @@ func newDiarizeRun(r *jobRunner, j *aiv1alpha2.InferenceJob) *diarizeRun {
 	return &diarizeRun{r: r, lane: j.Annotations[jobAnnotationDiarizationModel]}
 }
 
+// close removes the spooled request.
+func (d *diarizeRun) close() {
+	if d.request == nil {
+		return
+	}
+	_ = d.request.Close()
+	_ = os.Remove(d.request.Name())
+	d.request = nil
+}
+
+// spoolRequest copies the stored request to the spool directory. A non-nil
+// attempt is a terminal answer.
+func (d *diarizeRun) spoolRequest(ctx context.Context, j *aiv1alpha2.InferenceJob) (*jobAttempt, error) {
+	body, contentType, err := d.r.requestBody(ctx, j)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = body.Close() }()
+	mediaType, params, _ := mime.ParseMediaType(contentType)
+	if mediaType != "multipart/form-data" || params["boundary"] == "" {
+		return unusable("a diarize job needs a multipart transcription request, got %q", contentType), nil
+	}
+	file, err := os.CreateTemp(d.r.cfg.SpoolDir, "flexinfer-job-request-*")
+	if err != nil {
+		return nil, fmt.Errorf("job spool: %w", err)
+	}
+	size, err := io.Copy(file, body)
+	if err != nil {
+		_ = file.Close()
+		_ = os.Remove(file.Name())
+		return nil, fmt.Errorf("reading the stored request: %w", err)
+	}
+	d.request, d.size, d.contentType, d.boundary = file, size, contentType, params["boundary"]
+	return nil, nil
+}
+
+// forwardStep sends one step: the spooled request re-encoded with the parts
+// keep accepts and the extra fields. The step's body is in memory from here
+// until the forward returns.
+func (d *diarizeRun) forwardStep(ctx context.Context, j *aiv1alpha2.InferenceJob, progress *atomic.Int32,
+	f jobForward, keep func(field string) bool, extra [][2]string) (*jobAttempt, error) {
+	release, err := d.r.holdInput(ctx, d.size)
+	if err != nil {
+		return &jobAttempt{}, err
+	}
+	defer release()
+	if _, err := d.request.Seek(0, io.SeekStart); err != nil {
+		return &jobAttempt{}, fmt.Errorf("job spool: %w", err)
+	}
+	body, err := rewriteMultipart(d.request, d.size, d.boundary, keep, extra)
+	if err != nil {
+		return unusable("%v", err), nil
+	}
+	f.contentType, f.body = d.contentType, newBufferedBody(body)
+	return d.r.forward(ctx, j, f, progress)
+}
+
 // unusable is a terminal attempt: retrying the same lanes cannot fix it.
 func unusable(format string, args ...any) *jobAttempt {
 	return &jobAttempt{status: http.StatusUnprocessableEntity, code: codeTranscriptUnusable, message: fmt.Sprintf(format, args...)}
@@ -357,41 +420,30 @@ func unusable(format string, args ...any) *jobAttempt {
 
 // attempt runs the steps that have not succeeded yet.
 func (d *diarizeRun) attempt(ctx context.Context, j *aiv1alpha2.InferenceJob, progress *atomic.Int32) (*jobAttempt, error) {
-	if d.raw == nil {
-		body, contentType, err := d.r.requestBody(ctx, j)
-		if err != nil {
-			return &jobAttempt{}, err
+	if d.request == nil {
+		if a, err := d.spoolRequest(ctx, j); a != nil || err != nil {
+			if a == nil {
+				a = &jobAttempt{}
+			}
+			return a, err
 		}
-		raw, err := io.ReadAll(body)
-		_ = body.Close()
-		if err != nil {
-			return &jobAttempt{}, fmt.Errorf("reading the stored request: %w", err)
-		}
-		mediaType, params, _ := mime.ParseMediaType(contentType)
-		if mediaType != "multipart/form-data" || params["boundary"] == "" {
-			return unusable("a diarize job needs a multipart transcription request, got %q", contentType), nil
-		}
-		d.raw, d.contentType, d.boundary = raw, contentType, params["boundary"]
 	}
 
 	if d.transcript == nil {
-		asr, err := rewriteMultipart(d.raw, d.boundary, func(field string) bool {
-			switch field {
-			case "background", formDiarize, formDiarizationModel, "response_format", "stream",
-				formTimestampGranularity, "timestamp_granularities":
-				return false
-			}
-			for _, f := range diarizeSpeakerFields {
-				if field == f {
+		a, err := d.forwardStep(ctx, j, progress, jobForward{path: j.Spec.Path, firstByte: jobProgressLaneReady, step: "asr"},
+			func(field string) bool {
+				switch field {
+				case "background", formDiarize, formDiarizationModel, "response_format", "stream",
+					formTimestampGranularity, "timestamp_granularities":
 					return false
 				}
-			}
-			return true
-		}, [][2]string{{"response_format", "verbose_json"}, {formTimestampGranularity, "word"}, {formTimestampGranularity, "segment"}})
-		if err != nil {
-			return unusable("%v", err), nil
-		}
-		a, err := d.r.forward(ctx, j, jobForward{path: j.Spec.Path, contentType: d.contentType, body: bytes.NewReader(asr), firstByte: jobProgressLaneReady, step: "asr"}, progress)
+				for _, f := range diarizeSpeakerFields {
+					if field == f {
+						return false
+					}
+				}
+				return true
+			}, [][2]string{{"response_format", "verbose_json"}, {formTimestampGranularity, "word"}, {formTimestampGranularity, "segment"}})
 		if err != nil || a.status/100 != 2 {
 			return a, err
 		}
@@ -405,21 +457,18 @@ func (d *diarizeRun) attempt(ctx context.Context, j *aiv1alpha2.InferenceJob, pr
 	}
 
 	if d.turns == nil {
-		diar, err := rewriteMultipart(d.raw, d.boundary, func(field string) bool {
-			if field == "file" {
-				return true
-			}
-			for _, f := range diarizeSpeakerFields {
-				if field == f {
+		a, err := d.forwardStep(ctx, j, progress, jobForward{path: pathAudioDiarizations, firstByte: jobProgressFirstByte, step: "diarize"},
+			func(field string) bool {
+				if field == "file" {
 					return true
 				}
-			}
-			return false
-		}, [][2]string{{"model", d.lane}})
-		if err != nil {
-			return unusable("%v", err), nil
-		}
-		a, err := d.r.forward(ctx, j, jobForward{path: pathAudioDiarizations, contentType: d.contentType, body: bytes.NewReader(diar), firstByte: jobProgressFirstByte, step: "diarize"}, progress)
+				for _, f := range diarizeSpeakerFields {
+					if field == f {
+						return true
+					}
+				}
+				return false
+			}, [][2]string{{"model", d.lane}})
 		if a != nil {
 			a.lane = d.lane
 		}

@@ -23,6 +23,7 @@ import (
 
 	aiv1alpha2 "github.com/flexinfer/flexinfer/api/v1alpha2"
 	"github.com/flexinfer/flexinfer/pkg/validation"
+	"golang.org/x/sync/semaphore"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -62,6 +63,10 @@ const (
 	jobMaxServerErrRetries = 3
 	jobMaxErrorBodyBytes   = 64 << 10
 	jobDemandInterval      = 30 * time.Second
+	// jobMaxClaims is how many times a job is claimed. A job found in
+	// progress with no live runner lost that runner while it ran; the third
+	// such find fails it instead of running it again.
+	jobMaxClaims = 3
 
 	annotationJobConcurrency = "flexinfer.ai/job-concurrency"
 
@@ -73,6 +78,21 @@ const (
 // jobRetryMinWait is the shortest wait before a job retries its lane (a var
 // so tests can shorten it).
 var jobRetryMinWait = 5 * time.Second
+
+// jobLostRunnerWait is how long a job whose runner was lost stays unclaimed
+// after its first loss, measured from its last heartbeat; each further loss
+// doubles it (a var so tests can shorten it). A job that kills the proxy that
+// runs it is then met by a proxy that has been serving for a while, not by
+// one that claims it again as it starts.
+var jobLostRunnerWait = 30 * time.Second
+
+// lostRunnerWait is the wait before a job claimed claims times is claimed again.
+func lostRunnerWait(claims int32) time.Duration {
+	if claims < 1 {
+		return 0
+	}
+	return jobLostRunnerWait << min(claims-1, 6)
+}
 
 // jobRunner runs InferenceJobs for one proxy replica.
 type jobRunner struct {
@@ -90,6 +110,10 @@ type jobRunner struct {
 	// releasable maps a shared-GPU lane a job of this replica ended on to
 	// its concurrency key, until the lane is released.
 	releasable map[string]string
+
+	// inputs is the budget for stored inputs held in memory at once
+	// (cfg.MaxInputBytes); nil when there is no limit.
+	inputs *semaphore.Weighted
 }
 
 func newJobRunner(p *Proxy, cfg JobsConfig) *jobRunner {
@@ -100,12 +124,42 @@ func newJobRunner(p *Proxy, cfg JobsConfig) *jobRunner {
 		cfg.SpoolDir = os.TempDir()
 	}
 	registerJobMetrics()
-	return &jobRunner{
+	r := &jobRunner{
 		p: p, cfg: cfg, handler: p.newServeMux(), nudge: make(chan struct{}, 1),
 		hooks: &http.Client{Timeout: jobWebhookTimeout}, now: time.Now,
 		running: map[string]context.CancelFunc{}, cancelled: map[string]bool{}, delivering: map[string]bool{},
 		releasable: map[string]string{},
 	}
+	if cfg.MaxInputBytes > 0 {
+		r.inputs = semaphore.NewWeighted(cfg.MaxInputBytes)
+	}
+	return r
+}
+
+// storedInputBytes is the size of j's stored request body, 0 when the request
+// is inline or its size was not recorded.
+func storedInputBytes(j *aiv1alpha2.InferenceJob) int64 {
+	for _, in := range j.Spec.InputRefs {
+		if in.Name == jobStoredBodyInput {
+			return in.Bytes
+		}
+	}
+	return 0
+}
+
+// holdInput waits until the runner's input budget has room for size bytes and
+// returns the release. A forward holds its job's stored input in memory once
+// (the proxy's handler reads a request body whole), so the inputs of all
+// running forwards together never exceed FLEXINFER_JOBS_MAX_INPUT_BYTES.
+func (r *jobRunner) holdInput(ctx context.Context, size int64) (func(), error) {
+	if r.inputs == nil || size <= 0 {
+		return func() {}, nil
+	}
+	size = min(size, r.cfg.MaxInputBytes)
+	if err := r.inputs.Acquire(ctx, size); err != nil {
+		return nil, err
+	}
+	return func() { r.inputs.Release(size) }, nil
 }
 
 // sharedGPUJobKey reports whether key serializes jobs on one shared GPU.
@@ -266,6 +320,23 @@ func (r *jobRunner) pass(ctx context.Context) {
 			want(key, laneName)
 			continue
 		}
+		if j.Status.Phase == aiv1alpha2.InferenceJobInProgress {
+			// Its runner was lost while it ran: a restart, or the job itself
+			// killing the proxy (a 57.6 MB diarize upload did on 2026-12-01,
+			// and was claimed again by every restart).
+			if j.Status.Attempts >= jobMaxClaims {
+				slog.Warn("job lost its runner too often; failing it", "job", j.Name, "claims", j.Status.Attempts, "runner", j.Status.Runner)
+				r.finish(ctx, j.Name, aiv1alpha2.InferenceJobFailed, nil, &aiv1alpha2.InferenceJobError{
+					Code: codeJobRunnerLost,
+					Message: fmt.Sprintf("the proxy running this job stopped %d times while it ran (last runner %s); it is not run again",
+						j.Status.Attempts, j.Status.Runner),
+				})
+				continue
+			}
+			if j.Status.HeartbeatAt != nil && now.Sub(j.Status.HeartbeatAt.Time) < lostRunnerWait(j.Status.Attempts) {
+				continue
+			}
+		}
 		queued = append(queued, candidate{job: j, key: key, pool: pool, lane: laneName})
 	}
 	sort.SliceStable(queued, func(a, b int) bool { return jobBefore(queued[a].job, queued[b].job) })
@@ -425,9 +496,20 @@ func (r *jobRunner) execute(ctx context.Context, j *aiv1alpha2.InferenceJob) {
 
 	deadline := jobQueuedAt(j).Add(r.cfg.MaxWait)
 	serverErrs := 0
+	if size, limit := storedInputBytes(j), r.cfg.MaxInputBytes; limit > 0 && size > limit {
+		// Stored under a larger limit, or by a replica with one.
+		stopHeartbeat()
+		r.finish(ctx, j.Name, aiv1alpha2.InferenceJobFailed, nil, &aiv1alpha2.InferenceJobError{
+			Code: codeJobInputTooLarge, Status: http.StatusRequestEntityTooLarge,
+			Message: fmt.Sprintf("the job's request is %d bytes and this proxy runs at most %d (FLEXINFER_JOBS_MAX_INPUT_BYTES)", size, limit),
+		})
+		return
+	}
 	step := r.attempt
 	if isDiarizeJob(j) {
-		step = newDiarizeRun(r, j).attempt
+		run := newDiarizeRun(r, j)
+		defer run.close()
+		step = run.attempt
 	}
 	for {
 		a, err := step(ctx, j, &progress)
@@ -512,6 +594,11 @@ func (r *jobRunner) waitToRetry(ctx context.Context, j *aiv1alpha2.InferenceJob,
 
 // attempt forwards j's request once through the proxy's handler.
 func (r *jobRunner) attempt(ctx context.Context, j *aiv1alpha2.InferenceJob, progress *atomic.Int32) (*jobAttempt, error) {
+	release, err := r.holdInput(ctx, storedInputBytes(j))
+	if err != nil {
+		return &jobAttempt{}, err
+	}
+	defer release()
 	body, contentType, err := r.requestBody(ctx, j)
 	if err != nil {
 		return &jobAttempt{}, err
@@ -552,6 +639,9 @@ func (r *jobRunner) forward(ctx context.Context, j *aiv1alpha2.InferenceJob, f j
 	req, err := http.NewRequestWithContext(jobForwardContext(ctx), http.MethodPost, "http://flexinfer-jobs"+f.path, f.body)
 	if err != nil {
 		return &jobAttempt{}, err
+	}
+	if b, ok := f.body.(*bufferedBody); ok {
+		req.ContentLength = int64(len(b.data))
 	}
 	requestID := fmt.Sprintf("%s-%d", j.Name, j.Status.Attempts)
 	if f.step != "" {

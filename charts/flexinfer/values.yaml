@@ -260,6 +260,12 @@ proxy:
     perModel: 2               # running jobs per lane; diffusers lanes run 1
     maxRunning: 8             # running jobs per proxy replica
     maxOutputBytes: 1Gi
+    # Largest stored job input (a multipart upload, or a JSON request over
+    # 256 KiB). A job's input is in the proxy's memory once while its lane
+    # reads it, and the inputs of all running jobs together stay within this
+    # figure, so size it against proxy.resources.limits.memory: 64Mi fits a
+    # 256Mi proxy.
+    maxInputBytes: 64Mi
     maxWait: 6h               # how long a job may wait for its lane
     spoolSizeLimit: 4Gi       # emptyDir holding a response until it is stored
   image:

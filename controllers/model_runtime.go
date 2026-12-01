@@ -1003,6 +1003,64 @@ func (r *ModelReconciler) releaseRuntimeInstance(ctx context.Context, model *aiv
 	return nil
 }
 
+// modelDeleteReleaseGrace is how long a Model's deletion waits for a runtime
+// pod that does not answer its unload. After it the Model's other resources
+// are cleaned up anyway, so a broken runtime cannot hold a deletion for ever.
+const modelDeleteReleaseGrace = 2 * time.Minute
+
+// releaseDeletedModel unloads a Model that is being deleted from the runtime
+// pod on its node, and reports whether the deletion must wait. Nothing else
+// unloads it: the runtime pod outlives the Model, and no later reconcile sees
+// a Model that is gone. On 2026-12-01 the pruned pyannote-diarization-radeonvii
+// lane stayed loaded in the gfx906 runtime and kept three hardware queues the
+// shared-GPU election no longer counted.
+//
+// The deletion waits while the runtime drains requests it accepted
+// (ErrModelBusy), for as long as that takes: the runtime is alive and
+// finishing them. It also waits, up to modelDeleteReleaseGrace from the
+// deletion, on a runtime pod that is not ready or does not answer. It does not
+// wait when the node has no runtime pod, or the runtime does not hold the
+// Model (a Model served by its own Deployment).
+func (r *ModelReconciler) releaseDeletedModel(ctx context.Context, model *aiv1alpha2.Model) bool {
+	if r.Runtime == nil {
+		return false
+	}
+	log := log.FromContext(ctx)
+	endpoint, err := r.Runtime.FindRuntimeForNode(ctx, model.Namespace, model.Spec.NodeSelector)
+	if err == nil && endpoint == nil {
+		return false
+	}
+	unloaded := false
+	switch {
+	case err != nil:
+		err = fmt.Errorf("discovering runtime to release deleted model: %w", err)
+	case !endpoint.CanAcceptLoad():
+		err = fmt.Errorf("runtime pod %s is not ready", endpoint.PodName)
+	default:
+		unloaded, err = r.unloadRuntimeModel(ctx, model, endpoint)
+	}
+	if err == nil {
+		r.removeRuntimeEndpoints(ctx, model)
+		if unloaded {
+			log.Info("Unloaded deleted model from runtime", "model", model.Name, "runtimePod", endpoint.PodName)
+			r.Recorder.Eventf(model, corev1.EventTypeNormal, "RuntimeReleased",
+				"Unloaded from runtime pod %s: the Model was deleted", endpoint.PodName)
+		}
+		return false
+	}
+	if stderrors.Is(err, pkgrt.ErrModelBusy) {
+		return true
+	}
+	if model.DeletionTimestamp != nil && time.Since(model.DeletionTimestamp.Time) < modelDeleteReleaseGrace {
+		log.Info("Deleted model not released from its runtime yet; retrying", "model", model.Name, "error", err.Error())
+		return true
+	}
+	log.Error(err, "Deleted model not released from its runtime; it may still be loaded there", "model", model.Name)
+	r.Recorder.Eventf(model, corev1.EventTypeWarning, "RuntimeReleaseFailed",
+		"Deleted without unloading from the runtime (%v); the runtime pod may still hold it", err)
+	return false
+}
+
 // ensureRuntimeEndpoints creates or updates an Endpoints resource for a
 // runtime-managed model, pointing to the runtime pod's backend port.
 // The model's Service must not have a selector for this to take effect.

@@ -392,12 +392,25 @@ func TestTranscriptionWithoutDiarizeIsUnchanged(t *testing.T) {
 func TestRewriteMultipartKeepsPartsByteForByte(t *testing.T) {
 	body, ct := multipartBody(t, map[string]string{"model": "whisper", "diarize": "true"}, "a.wav", []byte("\x00\xffRIFF"))
 	boundary := ct[strings.Index(ct, "boundary=")+len("boundary="):]
-	out, err := rewriteMultipart(body, boundary, func(name string) bool { return name != "diarize" }, [][2]string{{"response_format", "verbose_json"}})
+	extra := [][2]string{{"response_format", "verbose_json"}}
+	out, err := rewriteMultipart(bytes.NewReader(body), int64(len(body)), boundary, func(name string) bool { return name != "diarize" }, extra)
 	require.NoError(t, err)
 	fields := parseMultipart(t, out, ct)
 	assert.Equal(t, map[string]string{"model": "whisper", "file": "\x00\xffRIFF", "response_format": "verbose_json"}, fields)
 
-	same, err := rewriteMultipart(body, boundary, func(string) bool { return true }, nil)
+	same, err := rewriteMultipart(bytes.NewReader(body), int64(len(body)), boundary, func(string) bool { return true }, nil)
 	require.NoError(t, err)
 	assert.Equal(t, parseMultipart(t, body, ct), parseMultipart(t, same, ct))
+
+	// The result is allocated once: the room reserved for it covers the body
+	// and every extra field, whatever the boundary's length.
+	for _, extra := range [][][2]string{nil, {{"model", "pyannote-vii"}}, {{"a", "1"}, {"b", "2"}, {"c", "3"}}} {
+		out, err := rewriteMultipart(bytes.NewReader(body), int64(len(body)), boundary, func(string) bool { return true }, extra)
+		require.NoError(t, err)
+		room := len(body) + len(boundary) + 64
+		for _, field := range extra {
+			room += len(boundary) + len(field[0]) + len(field[1]) + 128
+		}
+		assert.LessOrEqual(t, len(out), room)
+	}
 }

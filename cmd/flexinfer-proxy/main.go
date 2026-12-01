@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/flexinfer/flexinfer/internal/proxy"
+	"github.com/flexinfer/flexinfer/pkg/memlimit"
 	"github.com/flexinfer/flexinfer/pkg/observability"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -44,6 +45,12 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
 	slog.SetDefault(logger)
 	ctrl.SetLogger(zap.New(zap.UseDevMode(level == slog.LevelDebug)))
+
+	// The proxy holds whole request bodies in memory: keep the collector
+	// inside the container's limit (pkg/memlimit).
+	if limit, ok := memlimit.Apply(); ok {
+		slog.Info("soft memory limit set from the container's limit", "bytes", limit)
+	}
 
 	shutdownTracing, err := observability.InitTracing(context.Background(), "flexinfer-proxy")
 	if err != nil {
