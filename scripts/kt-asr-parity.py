@@ -511,26 +511,9 @@ def cmd_run(args):
     log("candidate WER %.2f %% in %.1f s" % (100 * cand["wer"], summary["candidate_s"]))
     summary["candidate"] = cand
 
-    if args.baseline_json:
-        base_doc = json.load(open(args.baseline_json))
-    else:
-        log(f"baseline: {args.baseline_model} at {args.baseline_url}")
-        t0 = time.monotonic()
-        status, base_doc, raw = transcribe(
-            args.baseline_url,
-            [("model", args.baseline_model), ("response_format", "verbose_json"), ("language", args.language)],
-            audio, args.baseline_timeout,
-        )  # fmt: skip
-        summary["baseline_s"] = round(time.monotonic() - t0, 1)
-        open(os.path.join(args.out, "baseline.json"), "wb").write(raw)
-        if status != 200 or not text_of(base_doc):
-            print(f"baseline answered {status}: {raw[:300]!r}", file=sys.stderr)
-            return 2
-    base = wer_row(ref_words, text_of(base_doc))
-    log("baseline WER %.2f %%" % (100 * base["wer"]))
-    summary["baseline"] = base
-    checks.append(parity_check(cand, base))
-
+    # The field checks run before the baseline: it takes about as long as the
+    # fixture on CPU, and fields.json is on disk before it starts.
+    field_results = []
     if not args.skip_fields:
         clip_s = min(args.field_clip_s, minutes * 60)
         clip = wav_bytes(params, cut(params, frames, 0, clip_s))
@@ -553,7 +536,28 @@ def cmd_run(args):
             },
         )
         json.dump(fields, open(os.path.join(args.out, "fields.json"), "w"), indent=1)
-        checks.extend(fields)
+        field_results = fields
+
+    if args.baseline_json:
+        base_doc = json.load(open(args.baseline_json))
+    else:
+        log(f"baseline: {args.baseline_model} at {args.baseline_url}")
+        t0 = time.monotonic()
+        status, base_doc, raw = transcribe(
+            args.baseline_url,
+            [("model", args.baseline_model), ("response_format", "verbose_json"), ("language", args.language)],
+            audio, args.baseline_timeout,
+        )  # fmt: skip
+        summary["baseline_s"] = round(time.monotonic() - t0, 1)
+        open(os.path.join(args.out, "baseline.json"), "wb").write(raw)
+        if status != 200 or not text_of(base_doc):
+            print(f"baseline answered {status}: {raw[:300]!r}", file=sys.stderr)
+            return 2
+    base = wer_row(ref_words, text_of(base_doc))
+    log("baseline WER %.2f %%" % (100 * base["wer"]))
+    summary["baseline"] = base
+    checks.append(parity_check(cand, base))
+    checks.extend(field_results)
 
     summary["checks"] = checks
     summary["verdict"] = "PASS" if all(c["pass"] for c in checks) else "FAIL"
