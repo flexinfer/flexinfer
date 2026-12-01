@@ -246,6 +246,10 @@ spec:
             - name: FLEXINFER_JOBS_MAX_OUTPUT_BYTES
               value: {{ . | quote }}
             {{- end }}
+            {{- with $jobs.maxInputBytes }}
+            - name: FLEXINFER_JOBS_MAX_INPUT_BYTES
+              value: {{ . | quote }}
+            {{- end }}
             {{- with $jobs.maxWait }}
             - name: FLEXINFER_JOBS_MAX_WAIT
               value: {{ . | quote }}

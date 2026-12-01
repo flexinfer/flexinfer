@@ -12,9 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"mime"
-	"mime/multipart"
 	"net/http"
-	"net/textproto"
 	"os"
 	"sort"
 	"strconv"
@@ -47,7 +45,13 @@ const (
 	jobObjectType            = "job"
 	defaultJobTTL            = 24 * time.Hour
 	maxInlineJobRequestBytes = 256 << 10
-	maxJobSubmitBytes        = 256 << 20
+	// maxJobSubmitBytes is the largest request the job middleware reads to
+	// look for a job in; a larger one takes the synchronous path unread.
+	maxJobSubmitBytes = 256 << 20
+	// defaultJobMaxInputBytes is the default FLEXINFER_JOBS_MAX_INPUT_BYTES.
+	// A stored input is in the runner's memory once while it is forwarded, so
+	// the default leaves a 256Mi proxy room for one such body.
+	defaultJobMaxInputBytes = 64 << 20
 
 	jobFinalizer = "flexinfer.ai/job-storage"
 
@@ -63,6 +67,8 @@ const (
 	codeJobNotFound      = "job_not_found"
 	codeJobNotCompleted  = "job_not_completed"
 	codeJobStreamUnsupp  = "job_stream_unsupported"
+	codeJobInputTooLarge = "job_input_too_large"
+	codeJobRunnerLost    = "job_runner_lost"
 	jobWebhookSecretKey  = "secret"
 	jobStoredBodyInput   = "body"
 	jobStoredOutputName  = "output"
@@ -102,6 +108,11 @@ type JobsConfig struct {
 	PollInterval time.Duration
 	// MaxOutputBytes caps a stored output; a larger one ends incomplete.
 	MaxOutputBytes int64
+	// MaxInputBytes caps a stored input (a multipart upload, or a JSON request
+	// over 256 KiB); a larger one is refused at submission. It is also the
+	// runner's budget for the inputs it holds in memory at once: forwards
+	// whose inputs do not fit together take turns.
+	MaxInputBytes int64
 	// MaxWait is how long a job may wait for its lane (cold starts, open
 	// breakers, parked or preempted lanes) before it fails.
 	MaxWait time.Duration
@@ -118,6 +129,7 @@ func jobsConfigFromEnv() JobsConfig {
 		MaxRunning:     envutil.IntOrDefault("FLEXINFER_JOBS_MAX_RUNNING", 8),
 		PollInterval:   envutil.DurationOrDefault("FLEXINFER_JOBS_POLL_INTERVAL", 5*time.Second),
 		MaxOutputBytes: parseByteSize(os.Getenv("FLEXINFER_JOBS_MAX_OUTPUT_BYTES"), 1<<30),
+		MaxInputBytes:  parseByteSize(os.Getenv("FLEXINFER_JOBS_MAX_INPUT_BYTES"), defaultJobMaxInputBytes),
 		MaxWait:        envutil.DurationOrDefault("FLEXINFER_JOBS_MAX_WAIT", 6*time.Hour),
 		RunnerID:       os.Getenv("POD_NAME"),
 	}
@@ -136,6 +148,9 @@ func (c JobsConfig) validate() error {
 	}
 	if c.PerModel < 1 || c.MaxRunning < 1 || c.PollInterval <= 0 || c.MaxWait <= 0 {
 		return errors.New("FLEXINFER_JOBS_PER_MODEL, _MAX_RUNNING, _POLL_INTERVAL and _MAX_WAIT must be positive")
+	}
+	if c.MaxInputBytes < 0 {
+		return errors.New("FLEXINFER_JOBS_MAX_INPUT_BYTES must not be negative")
 	}
 	return nil
 }
@@ -601,18 +616,11 @@ func readBackgroundRequest(r *http.Request) (jobSubmission, bool, error) {
 	if !async && mediaType != "application/json" && mediaType != "multipart/form-data" {
 		return jobSubmission{}, false, nil
 	}
-	original := r.Body
-	raw, err := io.ReadAll(io.LimitReader(original, maxJobSubmitBytes+1))
-	if len(raw) > maxJobSubmitBytes {
-		// Too large to be a job; hand the synchronous path the whole body.
-		r.Body = struct {
-			io.Reader
-			io.Closer
-		}{io.MultiReader(bytes.NewReader(raw), original), original}
+	raw, over, err := bufferRequestBodyUpTo(r, maxJobSubmitBytes)
+	if over {
+		// Too large to be a job; the synchronous path gets the whole body.
 		return jobSubmission{}, async, fmt.Errorf("request body over %d bytes", maxJobSubmitBytes)
 	}
-	r.Body = io.NopCloser(bytes.NewReader(raw))
-	r.ContentLength = int64(len(raw))
 	if err != nil {
 		return jobSubmission{}, async, fmt.Errorf("reading request body: %w", err)
 	}
@@ -679,49 +687,36 @@ func stripBackgroundMultipart(raw []byte, boundary string) ([]byte, string, bool
 	if boundary == "" {
 		return nil, "", false, errors.New("multipart body without a boundary")
 	}
-	reader := multipart.NewReader(bytes.NewReader(raw), boundary)
-	var out bytes.Buffer
-	writer := multipart.NewWriter(&out)
-	if err := writer.SetBoundary(boundary); err != nil {
-		return nil, "", false, err
+	// The fields are read first, without the file: an upload that is not a
+	// background request (every synchronous one) is never copied.
+	fields, err := multipartFields(bytes.NewReader(raw), boundary)
+	if err != nil {
+		return nil, "", false, fmt.Errorf("reading multipart body: %w", err)
 	}
-	var model string
-	background := false
-	for {
-		part, err := reader.NextRawPart()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, "", false, fmt.Errorf("reading multipart body: %w", err)
-		}
-		data, err := io.ReadAll(part)
-		if err != nil {
-			return nil, "", false, err
-		}
-		switch part.FormName() {
-		case "background":
-			v := strings.ToLower(strings.TrimSpace(string(data)))
-			background = v == "true" || v == "1"
-			continue
-		case "model":
-			model = strings.TrimSpace(string(data))
-		}
-		pw, err := writer.CreatePart(textproto.MIMEHeader(part.Header))
-		if err != nil {
-			return nil, "", false, err
-		}
-		if _, err := pw.Write(data); err != nil {
-			return nil, "", false, err
-		}
+	model := lastField(fields, "model")
+	if _, present := fields["background"]; !present {
+		return raw, model, false, nil
 	}
-	if err := writer.Close(); err != nil {
-		return nil, "", false, err
-	}
+	v := strings.ToLower(lastField(fields, "background"))
+	background := v == "true" || v == "1"
 	if !background {
 		return raw, model, false, nil
 	}
-	return out.Bytes(), model, true, nil
+	out, err := rewriteMultipart(bytes.NewReader(raw), int64(len(raw)), boundary,
+		func(field string) bool { return field != "background" }, nil)
+	if err != nil {
+		return nil, "", false, err
+	}
+	return out, model, true, nil
+}
+
+// lastField is a form field's last value, as a decoder that keeps one value
+// per name reads it.
+func lastField(fields map[string][]string, name string) string {
+	if v := fields[name]; len(v) > 0 {
+		return v[len(v)-1]
+	}
+	return ""
 }
 
 // checkJobTarget answers the 404s a synchronous request for model on path
@@ -846,6 +841,14 @@ func (p *Proxy) createJob(w http.ResponseWriter, r *http.Request, sub jobSubmiss
 		job.Spec.Request = &apiextensionsv1.JSON{Raw: sub.body}
 		job.Spec.ContentType = ""
 	} else {
+		if limit := p.jobs.cfg.MaxInputBytes; limit > 0 && int64(len(sub.body)) > limit {
+			validation.WriteError(w, http.StatusRequestEntityTooLarge,
+				fmt.Sprintf("the job's request is %d bytes and this proxy stores at most %d (FLEXINFER_JOBS_MAX_INPUT_BYTES): "+
+					"a job's input is held in the proxy's memory while its lane reads it; send smaller or compressed media",
+					len(sub.body), limit),
+				validation.ErrorTypeInvalidRequest, codeJobInputTooLarge)
+			return nil, false
+		}
 		sum := sha256.Sum256(sub.body)
 		digest := hex.EncodeToString(sum[:])
 		uri, err := p.jobs.cfg.Store.Put(ctx, jobObjectKey(p.namespace, name, jobStoredInputPrefix+jobStoredBodyInput),

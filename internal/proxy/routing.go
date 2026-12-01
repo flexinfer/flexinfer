@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
@@ -342,11 +341,10 @@ func (p *Proxy) serveProxy(w http.ResponseWriter, r *http.Request, modelName str
 	var bodyBytes []byte
 	if r.Body != nil && r.Body != http.NoBody &&
 		(r.Method == http.MethodPost || r.Method == http.MethodPut) {
+		// An upload an earlier stage already holds is taken as is, not read
+		// into a second copy (request_body.go).
 		var err error
-		bodyBytes, err = io.ReadAll(r.Body)
-		if cerr := r.Body.Close(); cerr != nil {
-			slog.Debug("failed to close request body after read", "error", cerr)
-		}
+		bodyBytes, err = bufferRequestBody(r)
 		if err != nil {
 			slog.Debug("failed to read request body for routing decision", "error", err)
 			bodyBytes = nil

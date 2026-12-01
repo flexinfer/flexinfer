@@ -115,9 +115,11 @@ The proxy handles incoming inference requests, manages serverless scaling, and r
 | `FLEXINFER_JOBS_PER_MODEL` | `2` | Running jobs per lane (diffusers lanes, and diffusers lanes sharing a GPU, run 1) |
 | `FLEXINFER_JOBS_MAX_RUNNING` | `8` | Running jobs per proxy replica |
 | `FLEXINFER_JOBS_MAX_OUTPUT_BYTES` | `1Gi` | Largest stored output; a larger one ends the job `incomplete` |
+| `FLEXINFER_JOBS_MAX_INPUT_BYTES` | `64Mi` | Largest stored job input (a multipart upload, or a JSON request over 256 KiB); a larger one is refused with 413 `job_input_too_large`. Also the runner's budget for the inputs it holds in memory at once, so size it against the proxy's memory limit |
 | `FLEXINFER_JOBS_MAX_WAIT` | `6h` | How long a job may wait for its lane before it fails |
 | `FLEXINFER_JOBS_POLL_INTERVAL` | `5s` | How often the runner lists jobs (it is also woken on submit and cancel) |
 | `POD_NAME` | hostname | Runner identity recorded in `status.runner` |
+| `GOMEMLIMIT` | 90 % of the container's memory limit | The Go runtime's soft memory limit. The proxy sets it from its cgroup limit at start; an explicit value wins |
 | `FLEXINFER_PROXY_PROMETHEUS_URL` | - | Prometheus base URL the proxy reads each lane's cold-start p50 from (`flexinfer_model_cold_start_duration_seconds`, 7 d, by `serving_path`) for the error envelope's `eta_seconds`; unset falls back to the Model's `status.metrics.loadTimeSeconds` |
 | `FLEXINFER_OTEL_ENABLED` | `false` | Enable OpenTelemetry tracing export for proxy requests |
 | `FLEXINFER_OTEL_SERVICE_NAMESPACE` | - | Optional `service.namespace` attribute for proxy spans |
