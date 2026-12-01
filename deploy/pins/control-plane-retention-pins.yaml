@@ -32,6 +32,8 @@ pins:
   - registry.harbor.lan/flexinfer/flexinfer-controller@sha256:852244a2fa982fc1a1dd9ffa990b49578136ff3d1ef0784a469c921ac8f7fcbf
   # Controller: master 6a79c155 (tag 20261201-074124), the second 2026-12-01 repin target (snac backend on CPU, !1497).
   - registry.harbor.lan/flexinfer/flexinfer-controller@sha256:fa3fbbe2bbfce2498158c30e3378403b3ffa864a891baaa423f3bc9068efbead
+  # Controller: master eaa84073 (tag 20261201-163659), the wave 1 repin target of 2026-12-01 (same controller source as 6a79c155, one commit with the proxy); its rollback is the 04d41663 build.
+  - registry.harbor.lan/flexinfer/flexinfer-controller@sha256:f6884ee6014cc23f6cf468e1db3d84e87e6732c51fc94f1bd24fc88c4d8b4c5a
   # Proxy: live master 72628e0e (tag 20261103-172712), the rollback for !1255.
   - registry.harbor.lan/flexinfer/flexinfer-proxy@sha256:bdd4bd256cc43c0fb0e23f05b5a62f9eefb984e70caf8af26cde4fb6a2eb60f8
   # Proxy: the !1255 target, master 51e6bd81 (tag 20261105-153904); the rollback for the 6500e342 roll.
@@ -56,6 +58,8 @@ pins:
   - registry.harbor.lan/flexinfer/flexinfer-proxy@sha256:ee68b1af127712edd85bfbc640321c8b4d716cbb9e1da603a7a27a89c87d49cf
   # Proxy: master 6a79c155 (tag 20261201-074124), the third 2026-12-01 repin target (streamed speech pipeline, !1497 and !1500).
   - registry.harbor.lan/flexinfer/flexinfer-proxy@sha256:d1888bd08ba3f22487c61bd8e35c2c41658ad9206d7381cbd42a5e3297c55c9f
+  # Proxy: master eaa84073 (tag 20261201-163659), the wave 1 repin target of 2026-12-01 (caller classes !1506, streamed job bodies !1509, on top of the 6a79c155 build); its rollback is the 04d41663 build.
+  - registry.harbor.lan/flexinfer/flexinfer-proxy@sha256:731d88c464f6725c8b0f79908e9824735e631f9b88c1ee14d3bc4fda5b840c4f
   # Agent: master ac73e607 (tag 20261104-190946), pinned in values-k3s since !1243; the rollback for the a541c524 roll.
   - registry.harbor.lan/flexinfer/flexinfer-agent@sha256:6b832f384c69063dc33248709ae715f3398190b8ed00990501bcca3a139d7b8a
   # Agent: master a541c524 (tag 20261120-220622), the 2026-11-20 repin target (probe-timeout streak, !1365).

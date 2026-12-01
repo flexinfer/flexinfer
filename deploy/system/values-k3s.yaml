@@ -239,8 +239,20 @@ controller:
     # the decode lane renders as written. Rollback = the 04d41663 build: tag
     # 20261201-045721,
     # sha256:852244a2fa982fc1a1dd9ffa990b49578136ff3d1ef0784a469c921ac8f7fcbf.
-    digest: "sha256:fa3fbbe2bbfce2498158c30e3378403b3ffa864a891baaa423f3bc9068efbead"
-    tag: "20261201-074124"
+    # 2026-12-01 (in place of the 6a79c155 pin, [WINDOW-GATED]): master
+    # eaa84073 (tag 20261201-163659, master pipeline 42050: every job green,
+    # race_test, govulncheck and both trivy scans included; the digest was
+    # first pushed for 357b9cf7, pipeline 41998). No source the controller
+    # compiles changed after 6a79c155 (no non-test file in the packages of
+    # `go list -deps ./cmd/flexinfer-manager` differs, go.mod included); the
+    # pin moves so the controller and the proxy come from one master commit.
+    # Render check on a fresh snapshot (2026-12-01 23:42Z; 29 Models,
+    # 3 GPUProfiles, 2 LoRAAdapters, the live controller env): 116 files,
+    # identical on 04d41663 and eaa84073, so no pod restarts at the roll.
+    # Rollback = the 04d41663 build above (tag 20261201-045721,
+    # sha256:852244a2fa982fc1a1dd9ffa990b49578136ff3d1ef0784a469c921ac8f7fcbf).
+    digest: "sha256:f6884ee6014cc23f6cf468e1db3d84e87e6732c51fc94f1bd24fc88c4d8b4c5a"
+    tag: "20261201-163659"
   resources:
     limits:
       cpu: 1000m
@@ -579,7 +591,31 @@ proxy:
     # the 8662efd3 digest
     # sha256:ee68b1af127712edd85bfbc640321c8b4d716cbb9e1da603a7a27a89c87d49cf,
     # or the 04d41663 digest above to undo both rolls.
-    digest: "sha256:d1888bd08ba3f22487c61bd8e35c2c41658ad9206d7381cbd42a5e3297c55c9f"
+    # 2026-12-01 (in place of the 6a79c155 pin, [WINDOW-GATED]): master
+    # eaa84073 (tag 20261201-163659, master pipeline 42050, race_test
+    # included), one roll for the whole of wave 1. The 6a79c155 build
+    # described above plus the two code changes in the proxy's tree since:
+    #   !1506 (E1, caller classes). Live at the roll: a 2xx answer delivered
+    #   whole counts as `success` even when the client closes right after
+    #   (the workhorse's 1,076 "timeout" outcomes in 7 days were complete
+    #   answers to labs/election-desk); every forwarded response carries
+    #   X-FlexInfer-Served-By. Not live at the roll: caller names from the
+    #   source workload (needs proxy.callerWorkload.enabled and the map,
+    #   Draft !1507) and class routing (needs the background-to annotation,
+    #   Draft !1508).
+    #   !1509 (E6, streamed job bodies). Live at the roll: a job upload over
+    #   16 MiB that is not JSON (a diarize or transcription job's audio) is
+    #   spooled to the jobs emptyDir as it arrives and streamed to its lane;
+    #   such a forward is sent once and retried by the runner, not the
+    #   handler. jobs.maxInputBytes stays 64Mi here (Draft !1510 raises it).
+    #   Proven in the harness under MemoryMax=256M (240 MiB diarize job, peak
+    #   working set 48.6 MiB); the live pod has not run a spooled job, so the
+    #   first one after the roll is the staged 57.6 MB job of KT-JOBS-LARGE
+    #   (row proxy-jobs-large-2026-12-xx).
+    # Rollback = the 04d41663 digest
+    # sha256:20a797738218d96b1dbbe530f3179a7705dd148068ec763290d6f900153637f5,
+    # which undoes every roll described since it.
+    digest: "sha256:731d88c464f6725c8b0f79908e9824735e631f9b88c1ee14d3bc4fda5b840c4f"
     pullPolicy: Always
   service:
     type: ClusterIP
