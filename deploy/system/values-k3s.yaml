@@ -34,6 +34,20 @@ controller:
   image:
     repository: registry.harbor.lan/flexinfer/flexinfer-controller
     # Keep controller/runtime drain contracts on the same tested revision.
+    # 2026-12-01: master 04d41663 (tag 20261201-045721, master pipeline 41915,
+    # every job green; the same digest was first pushed for d6ec30ae) =
+    # bd463851 below plus one controller-side commit, !1484 (953f1828): a
+    # deleted Model is unloaded from the runtime pod on its node before its
+    # finalizer is released. The deletion waits while the runtime drains
+    # accepted requests, and for up to two minutes on a runtime pod that is
+    # not ready or fails the unload. Before it, the lane pruned in the
+    # KT-DIAR rollback of 2026-12-01 stayed loaded in the gfx906 runtime with
+    # three hardware queues the election no longer counted. Render check
+    # (snapshot 2026-12-01 04:51Z, live controller env, LoRAAdapters
+    # included): all 28 Models and 3 GPUProfiles render identically on both
+    # builds, so no pod restarts at the roll. Rollback = the bd463851 build:
+    # tag 20261130-201609,
+    # sha256:25d7744691f85c4f68e1dd10fa05337ce31dc9c4c97f21529d3941c2927c6102.
     # 2026-11-30: master bd463851 (tag 20261130-201609, master pipeline 41843)
     # = 236d3c22 below plus the LoRA fixes of !1480 (f9b809ce): --max-loras is
     # the Model's own config.maxLoras, else one slot per adapter (was a floor
@@ -207,8 +221,8 @@ controller:
     # no Model declares vllmVersion. Rollback = the 51e6bd81 build: tag
     # 20261105-153904,
     # sha256:6a3ad9e603110df8207a59f815d4e809e4b4a3357138302fd2faa39cfc5ccdcd.
-    digest: "sha256:25d7744691f85c4f68e1dd10fa05337ce31dc9c4c97f21529d3941c2927c6102"
-    tag: "20261130-201609"
+    digest: "sha256:852244a2fa982fc1a1dd9ffa990b49578136ff3d1ef0784a469c921ac8f7fcbf"
+    tag: "20261201-045721"
   resources:
     limits:
       cpu: 1000m
@@ -486,7 +500,26 @@ proxy:
     # rendered and not reached by the proxy. Rollback = the fae6e89e digest
     # sha256:1c2a6150dc130c663df2be976bd12df79220177dec88aeaef35890b25d4baa27
     # and remove a1111Model.
-    digest: "sha256:717f77ba5b93917d755d8e1aa3148602d3c43f6e0116ab2f155b83f8695190af"
+    # 2026-12-01: master 04d41663 (tag 20261201-045721, master pipeline
+    # 41915, every job green), proxy only. The 0e890760 build above plus the
+    # two changes in the proxy's tree since, both from KT-DIAR window 2, where
+    # a 57.6 MB diarize job took this proxy past its 256Mi limit and every
+    # restart claimed the job again. !1484 (1f9ee073): a request body is read
+    # into memory once and shared by job detection, model extraction and
+    # routing (a synchronous upload was held up to six times); a diarize job
+    # spools its upload to the job spool and holds one step's body at a time;
+    # the runner keeps the stored inputs of running forwards within
+    # jobs.maxInputBytes below and a larger job input is refused with 413
+    # job_input_too_large; the Go soft memory limit is set to 90 % of the
+    # container limit at start; a job whose runner was lost waits 30 s, then
+    # 60 s, and fails with job_runner_lost on the third loss. !1485: the
+    # step body is allocated directly. Under MemoryMax=256M the fix runs the
+    # window's job in the test harness (pass down to 128M) where the old code
+    # is OOM-killed; the pod itself has not run that job yet. Rollback = the
+    # 0e890760 digest
+    # sha256:717f77ba5b93917d755d8e1aa3148602d3c43f6e0116ab2f155b83f8695190af
+    # and remove jobs.maxInputBytes.
+    digest: "sha256:20a797738218d96b1dbbe530f3179a7705dd148068ec763290d6f900153637f5"
     pullPolicy: Always
   service:
     type: ClusterIP
@@ -538,6 +571,11 @@ proxy:
     perModel: 2               # running jobs per lane; diffusers lanes run 1
     maxRunning: 8             # running jobs per proxy replica
     maxOutputBytes: 1Gi
+    # Largest stored job input, and the runner's budget for the inputs it
+    # holds in memory at once (the chart default, stated here because the
+    # 256Mi limit below is sized against it). The 30-minute KT-DIAR meeting
+    # is 57.6 MB.
+    maxInputBytes: 64Mi
     maxWait: 6h               # how long a job may wait for its lane
     spoolSizeLimit: 4Gi       # emptyDir holding a response until it is stored
   # 2026-10-24: CPU limit 200m -> 2000m, request 50m -> 100m. Go 1.26 sizes
