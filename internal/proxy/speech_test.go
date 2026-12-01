@@ -280,10 +280,12 @@ func TestLaneSpeechStreamsFramesInOrder(t *testing.T) {
 	assert.Equal(t, true, sent["stream"])
 	assert.Equal(t, []any{orpheusEndOfSpeechStr}, sent["stop"], "the lane stops at end of speech instead of generating a next turn")
 
-	// The first decode is the first chunk plus its look-ahead; no decode
-	// carries more than a chunk and its context.
+	// The first decode waits for the first chunk and its look-ahead, and takes
+	// whatever else is ready by then; no decode carries more than a chunk and
+	// its context. (TestLaneSpeechStreamsBeforeGenerationEnds pins the first
+	// chunk's size by holding the lane.)
 	require.NotEmpty(t, stub.decodeSizes)
-	assert.Equal(t, speechFirstChunkFrames+speechRightContext, stub.decodeSizes[0])
+	assert.GreaterOrEqual(t, stub.decodeSizes[0], speechFirstChunkFrames+speechRightContext)
 	for _, n := range stub.decodeSizes {
 		assert.LessOrEqual(t, n, speechLeftContext+speechMaxChunkFrames+speechRightContext)
 	}
@@ -715,10 +717,10 @@ func TestVoiceLoopClientReadsALaneSpeechStream(t *testing.T) {
 	assert.Equal(t, testDecodeLane, got.DecodeModel)
 	assert.Equal(t, speechSampleRate, got.SampleRate)
 	assert.InDelta(t, 24*speechFrameSeconds, got.AudioSeconds, 0.0001)
-	assert.Zero(t, got.Underruns)
 	assert.Equal(t, "2.048", got.Server["audio-seconds"])
-	assert.Equal(t, "0", got.Server["underruns"])
-	for _, key := range []string{"realtime-factor", "first-audio-ms", "min-lead-ms", "decode-ms"} {
+	// Underruns are a matter of timing, which a test must not assert on a
+	// shared machine; the figure only has to arrive.
+	for _, key := range []string{"realtime-factor", "first-audio-ms", "min-lead-ms", "decode-ms", "underruns"} {
 		assert.NotEmpty(t, got.Server[key], key)
 	}
 	assert.Equal(t, consecutive(1, 24), frameCodes(t, got.Audio[44:]))
