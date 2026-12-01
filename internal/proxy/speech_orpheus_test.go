@@ -124,6 +124,13 @@ func TestSpeechSegments(t *testing.T) {
 	assert.Equal(t, sentence, got[0])
 	assert.Equal(t, sentence+" Version 3.5 is out.", got[1], "a period inside a number does not end a sentence")
 
+	// A short opener is not left alone in front of a long sentence.
+	opener := speechSegments("Well. " + sentence + " " + sentence)
+	require.Len(t, opener, 2)
+	assert.Equal(t, "Well. "+sentence, opener[0])
+	tooLong := strings.Repeat("word ", 63) + "end."
+	assert.Equal(t, []string{"Well.", tooLong}, speechSegments("Well. "+tooLong), "but never past the longest segment")
+
 	long := strings.Repeat("clause one, ", 60)
 	for _, seg := range speechSegments(long) {
 		assert.LessOrEqual(t, len(seg), speechSegmentMax)

@@ -37,8 +37,13 @@ import (
 
 const (
 	// speechFirstChunkFrames is the first chunk of a response: first audio
-	// needs this many frames plus the look-ahead.
-	speechFirstChunkFrames = 2
+	// needs this many frames plus the look-ahead. It is also the audio a
+	// listener holds while the second chunk is decoded. Replaying a live
+	// lane's tokens at its 98.7 tokens/s against the decoder on the Radeon VII
+	// node's CPU (2026-12-01), 2 frames gave first audio at 0.51 s with the
+	// lead between -12 and +60 ms (an underrun in 2 of 3 runs); 3 frames gave
+	// 0.62 s and +109 to +149 ms, with none in 4.
+	speechFirstChunkFrames = 3
 	// speechMaxChunkFrames bounds a chunk (about 1 s of audio).
 	speechMaxChunkFrames = 12
 	speechLeftContext    = 3

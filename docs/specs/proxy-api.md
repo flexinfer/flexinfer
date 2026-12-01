@@ -289,7 +289,7 @@ under `flexinfer.speech` (`GET /v1/models/{name}`):
 | Field | |
 |---|---|
 | `model` | the speech lane, an alias of it, or a service label whose Ready member is one |
-| `input` | 1–4096 characters. It is spoken a sentence or two at a time (segments of up to about 220 characters); the audio is continuous |
+| `input` | 1–4096 characters. It is spoken a sentence or two at a time (segments of about 220 characters, 320 at most); the audio is continuous |
 | `voice` | one of the lane's voices, as a name or `{"id": "<name>"}`; the lane's default when absent. OpenAI's names (`alloy`, …) are not mapped |
 | `response_format` | `wav` (default) or `pcm`: 24 kHz mono signed 16-bit little-endian. `wav` carries a header whose two length fields are `0xFFFFFFFF`, because the length is not known when the stream starts. `mp3`, `opus`, `aac` and `flac` are refused: the proxy has no encoder for them |
 | `stream_format` | absent or `audio`. `sse` is refused |
@@ -299,7 +299,7 @@ under `flexinfer.speech` (`GET /v1/models/{name}`):
 The response is chunked `audio/wav` or `audio/pcm;rate=24000;channels=1`, with
 `X-FlexInfer-Speech-Model` (the lane that generated), `X-FlexInfer-Speech-Decode-Model`,
 `X-FlexInfer-Speech-Sample-Rate`, and `X-FlexInfer-Activation` when the lane was cold. First audio
-needs the first two frames (171 ms of audio) plus two frames of look-ahead from the lane and one
+needs the first three frames (256 ms of audio) plus two frames of look-ahead from the lane and one
 decode. After the body come trailers with the proxy's own account of the stream:
 
 | Trailer | |
