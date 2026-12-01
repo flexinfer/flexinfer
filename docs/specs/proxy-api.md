@@ -629,20 +629,24 @@ with the lane's own `/tokenize` and answers 400:
 
 `index` and `tokens` describe the first over-window item, `over` lists all of them (64 at most), so
 a caller can fix a batch in one pass. Both are `null` when the lane's tokenizer did not answer and
-the request held more than one input; the code and the limit are still there. For rerank the
-indices are into `documents`, and `tokens` is the engine's count for the query, that document and
-the template together. `max_input_tokens` in the error is the engine's own figure.
+the request held more than one input; the code and the limit are still there. A lone string (or a
+bare token array) is the input itself, so its `param` is `input`, not `input[0]`. For rerank the
+indices are into `documents`, and `tokens` is an estimate of the engine's count for the query, that
+document and the template together, derived from the one total the engine reports.
+`max_input_tokens` in the error is the engine's own figure.
 
-**`truncate`.** `"truncate": true` (or `"END"`) on `POST /v1/embeddings` cuts every over-window
-input to `max_input_tokens`: the head of the input as the lane's tokenizer splits it, closed by
-the special tokens that tokenizer ends every input with (a BERT `[SEP]`, a last-token pooler's
-EOS). A cut input is forwarded as a token array; the others go as the caller wrote them. The answer
-carries `X-FlexInfer-Truncated-Inputs: <count>`, `0` when everything fit. `false`, `"NONE"`, `null`
-or no field means no truncation; any other value answers 400 `invalid_field_value`. Only inputs
-longer than the limit in bytes are sent to the tokenizer. Rerank requests, and lanes whose
-descriptor has no `"truncate": true` (a shared-context lane, and every engine but llama.cpp
-today), answer 400 `truncate_unsupported`: an engine's own truncation field, such as vLLM's
-`truncate_prompt_tokens`, is forwarded untouched.
+**`truncate`.** `"truncate": true` (or `"END"`) on `POST /v1/embeddings` makes the proxy answer the
+engine's refusal itself: it cuts every over-window input to the limit the engine named and sends
+the request once more. A cut input is the head of the input as the lane's tokenizer splits it,
+closed by the special tokens that tokenizer ends every input with (a BERT `[SEP]`, a last-token
+pooler's EOS), and it is forwarded as a token array; the other inputs go as the caller wrote them.
+The answer carries `X-FlexInfer-Truncated-Inputs: <count>`, `0` when everything fit, in which
+case the request cost nothing extra. Only inputs longer than the limit in bytes are sent to the
+tokenizer. Any other value of `truncate` is not read and is forwarded as before. When the
+tokenizer does not answer, the caller gets the `input_too_long` refusal. Rerank requests, and
+lanes whose descriptor has no `"truncate": true` (a shared-context lane, and every engine but
+llama.cpp today), answer 400 `truncate_unsupported`: an engine's own truncation field, such as
+vLLM's `truncate_prompt_tokens`, is forwarded untouched.
 
 **`max_batch`.** A request with more inputs than `max_batch` answers 400 `batch_too_large` with
 `input_window.batch_size`, before the lane sees it.
@@ -652,7 +656,7 @@ today), answer 400 `truncate_unsupported`: an engine's own truncation field, suc
 | Paths | `POST /v1/embeddings` (`input`), `/v1/rerank` and `/rerank` (`documents`), JSON bodies. |
 | Lanes | llama.cpp Models with `embedding: true` or `reranking: true` and a derivable limit. Every other lane is forwarded as before, except that `"truncate": true` is refused. |
 | Held back | The lane's 400 and 500 (bodies up to 64 KiB). Anything that is not llama-server's over-window refusal reaches the caller unchanged. |
-| Metric | `flexinfer_proxy_input_window_total{lane,outcome}`, outcome `input_too_long`, `truncated`, `truncate_noop`, `truncate_unsupported` or `batch_too_large`. An `input_too_long` answer counts as `success` in `flexinfer_proxy_requests_total`: it is the caller's error, not the lane's. |
+| Metric | `flexinfer_proxy_input_window_total{lane,outcome}`, outcome `input_too_long`, `truncated`, `truncate_unsupported` or `batch_too_large`. An `input_too_long` answer counts as `success` in `flexinfer_proxy_requests_total`: it is the caller's error, not the lane's. |
 | Log | `event=input_window` with the lane, outcome, index, tokens and the caller's identity. The `request_usage` line of the same `request_id` keeps the engine's own status (500 or 400). |
 | Off switch | `FLEXINFER_PROXY_INPUT_WINDOW=false` on the proxy. |
 

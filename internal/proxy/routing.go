@@ -380,13 +380,13 @@ func (p *Proxy) serveProxy(w http.ResponseWriter, r *http.Request, modelName str
 		forwardBody = p.applyQoSPriority(ctx, resolvedModel, r.URL.Path, forwardBody)
 	}
 
-	// A retrieval lane with a known input window bounds the batch, truncates
-	// on request and types the engine's over-window refusal. See
-	// input_window.go.
+	// A retrieval lane with a known input window bounds the batch and answers
+	// the engine's over-window refusal: typed, or by truncating on request.
+	// See input_window.go.
 	if !isLoRA {
 		var finishWindow func()
 		var handled bool
-		if w, forwardBody, finishWindow, handled = p.inputWindow(w, r, resolvedModel, port, forwardBody); handled {
+		if w, finishWindow, handled = p.inputWindow(w, r, resolvedModel, port, forwardBody); handled {
 			return
 		}
 		defer finishWindow()

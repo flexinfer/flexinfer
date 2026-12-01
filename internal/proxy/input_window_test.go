@@ -55,14 +55,30 @@ type fakeLlama struct {
 	tokenizeDown atomic.Bool
 	drainFor     atomic.Int32
 	boom         atomic.Bool
+	cutShort     atomic.Bool
 
 	mu   sync.Mutex
 	seen []any // the items of the last embeddings request: string or []int
 }
 
+// tokenize splits on whitespace. "<s>" is special-token text: one token when
+// parsed as such, three ("<", "s", ">") as plain text. The rerank path reads
+// it as plain text, as llama-server's does.
 func (f *fakeLlama) tokenize(text string, special bool) []int {
+	return f.tokenizeAs(text, special, true)
+}
+
+func (f *fakeLlama) tokenizeAs(text string, special, parseSpecial bool) []int {
 	var ids []int
 	for _, word := range strings.Fields(text) {
+		if word == "<s>" {
+			if parseSpecial {
+				ids = append(ids, 1)
+			} else {
+				ids = append(ids, 30, 31, 32)
+			}
+			continue
+		}
 		h := fnv.New32a()
 		_, _ = h.Write([]byte(word))
 		ids = append(ids, 1000+int(h.Sum32()%5000))
@@ -94,11 +110,12 @@ func (f *fakeLlama) refuse(w http.ResponseWriter, n int) bool {
 
 func (f *fakeLlama) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Content    string `json:"content"`
-		AddSpecial bool   `json:"add_special"`
-		Input      any    `json:"input"`
-		Query      string `json:"query"`
-		Documents  []string
+		Content      string `json:"content"`
+		AddSpecial   bool   `json:"add_special"`
+		ParseSpecial *bool  `json:"parse_special"`
+		Input        any    `json:"input"`
+		Query        string `json:"query"`
+		Documents    []string
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	switch r.URL.Path {
@@ -110,7 +127,8 @@ func (f *fakeLlama) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "tokenizer down", http.StatusServiceUnavailable)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"tokens": f.tokenize(body.Content, body.AddSpecial)})
+		parse := body.ParseSpecial == nil || *body.ParseSpecial
+		_ = json.NewEncoder(w).Encode(map[string]any{"tokens": f.tokenizeAs(body.Content, body.AddSpecial, parse)})
 	case "/v1/embeddings":
 		if n := f.embedHits.Add(1); n <= f.drainFor.Load() {
 			http.Error(w, strings.TrimSuffix(runtimeDrainBody, "\n"), http.StatusServiceUnavailable)
@@ -121,9 +139,20 @@ func (f *fakeLlama) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, `{"error":{"code":500,"message":"boom","type":"server_error"}}`)
 			return
 		}
+		if f.cutShort.Load() {
+			// An over-window refusal whose body ends before its JSON does.
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, `{"error":{"code":500,"message":"input (542 tokens) is too large to process. increase the physical batch size (current batch size: 512)","type":"ser`)
+			return
+		}
 		items, ok := body.Input.([]any)
 		if !ok {
 			items = []any{body.Input}
+		} else if len(items) > 0 {
+			// Bare numbers make the whole array one prompt.
+			if _, bare := items[0].(float64); bare {
+				items = []any{body.Input}
+			}
 		}
 		var seen []any
 		var data []map[string]any
@@ -152,7 +181,7 @@ func (f *fakeLlama) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/v1/rerank":
 		f.embedHits.Add(1)
 		for _, doc := range body.Documents {
-			n := len(f.tokenize(body.Query, false)) + len(f.tokenize(doc, false)) + fakeRerankTemplateTokens
+			n := len(f.tokenizeAs(body.Query, false, false)) + len(f.tokenizeAs(doc, false, false)) + fakeRerankTemplateTokens
 			if f.refuse(w, n) {
 				return
 			}
@@ -343,18 +372,17 @@ func TestCutTokens(t *testing.T) {
 }
 
 func TestWantsTruncate(t *testing.T) {
-	for body, want := range map[string][2]bool{
-		`{"input":"a"}`:                    {false, true},
-		`{"input":"a","truncate":true}`:    {true, true},
-		`{"input":"a","truncate":"END"}`:   {true, true},
-		`{"input":"a","truncate":false}`:   {false, true},
-		`{"input":"a","truncate":"none"}`:  {false, true},
-		`{"input":"a","truncate":null}`:    {false, true},
-		`{"input":"a","truncate":"START"}`: {false, false},
-		`{"input":"a","truncate":3}`:       {false, false},
+	for body, want := range map[string]bool{
+		`{"input":"a"}`:                    false,
+		`{"input":"a","truncate":true}`:    true,
+		`{"input":"a","truncate":"END"}`:   true,
+		`{"input":"a","truncate":false}`:   false,
+		`{"input":"a","truncate":"none"}`:  false,
+		`{"input":"a","truncate":null}`:    false,
+		`{"input":"a","truncate":"START"}`: false,
+		`{"input":"a","truncate":3}`:       false,
 	} {
-		got, valid := wantsTruncate([]byte(body))
-		assert.Equal(t, want, [2]bool{got, valid}, body)
+		assert.Equal(t, want, wantsTruncate([]byte(body)), body)
 	}
 }
 
@@ -387,8 +415,8 @@ func TestInputWindowTypesTheEncoder500(t *testing.T) {
 	assert.Equal(t, validation.CodeInputTooLong, body.Error.Code)
 	assert.Equal(t, validation.ErrorTypeInvalidRequest, body.Error.Type)
 	require.NotNil(t, body.Error.Param)
-	assert.Equal(t, "input[0]", *body.Error.Param)
-	assert.Contains(t, body.Error.Message, "input[0] is 542 tokens; 'bge' accepts at most 512 tokens per input")
+	assert.Equal(t, "input", *body.Error.Param, "a lone string is the input, not item 0 of a list")
+	assert.Contains(t, body.Error.Message, "input is 542 tokens; 'bge' accepts at most 512 tokens per input")
 	assert.Contains(t, body.Error.Message, `"truncate": true`)
 	require.NotNil(t, body.Error.FlexInfer.Phase, "the envelope keeps its lane-state block")
 	assert.Equal(t, "Ready", *body.Error.FlexInfer.Phase)
@@ -403,9 +431,22 @@ func TestInputWindowTypesTheEncoder500(t *testing.T) {
 
 	assert.EqualValues(t, 0, engine.tokenizeHits.Load())
 	assert.Equal(t, before+1, windowCount("bge", windowTooLong))
+
 	assert.Equal(t, successes+1, testutil.ToFloat64(requestsTotal.WithLabelValues("bge", "success")))
 	assert.Equal(t, upstreamErrors, testutil.ToFloat64(requestsTotal.WithLabelValues("bge", "upstream_error")),
 		"an over-window input is the caller's error, not the lane's")
+
+	// A list of one names its item; a bare token array is the input itself.
+	rec = servePost(t, p, "bge", "/v1/embeddings", map[string]any{"model": "bge", "input": []string{words(540)}})
+	assert.Equal(t, "input[0]", *decodeWindowError(t, rec).Error.Param)
+	ids := make([]int, 600)
+	for i := range ids {
+		ids[i] = 2000 + i
+	}
+	rec = servePost(t, p, "bge", "/v1/embeddings", map[string]any{"model": "bge", "input": ids})
+	body = decodeWindowError(t, rec)
+	assert.Equal(t, "input", *body.Error.Param)
+	assert.Equal(t, 600, *body.Error.FlexInfer.InputWindow.Tokens)
 }
 
 // A mixed batch names the first over-window item and lists them all; the
@@ -444,8 +485,9 @@ func TestInputWindowTypesTheSplittable400(t *testing.T) {
 	assert.Equal(t, []validation.InputWindowItem{{Index: 1, Tokens: 1024}}, window.Over, "1,023 tokens fit")
 }
 
-// truncate cuts the over-window inputs to the limit with the lane's
-// tokenizer, keeps the closing token and leaves every other input alone.
+// truncate answers the engine's refusal by cutting the over-window inputs to
+// the engine's limit with the lane's tokenizer and sending the request once
+// more; the closing token is kept and every other input is left alone.
 func TestInputWindowTruncatesOnRequest(t *testing.T) {
 	p, engine := newWindowFixture(t, "bge", "llamacpp", bgeLaneConfig)
 	before := windowCount("bge", windowTruncated)
@@ -456,6 +498,7 @@ func TestInputWindowTruncatesOnRequest(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, "1", rec.Header().Get(headerTruncatedInputs))
+	assert.EqualValues(t, 2, engine.embedHits.Load(), "the refused request, then the cut one")
 	seen := engine.lastSeen()
 	require.Len(t, seen, 3)
 	assert.Equal(t, "short one", seen[0])
@@ -479,11 +522,15 @@ func TestInputWindowTruncatesOnRequest(t *testing.T) {
 	require.Len(t, cut, 1023)
 	assert.Equal(t, fakeEOS, cut[1022])
 
-	// Nothing over the window: the header says so and the body is untouched.
+	// Nothing over the window: the header says so, the body is untouched and
+	// neither the tokenizer nor a second request is needed.
+	hits, tokenized := engine.embedHits.Load(), engine.tokenizeHits.Load()
 	rec = servePost(t, p, "gte", "/v1/embeddings", map[string]any{"model": "gte", "truncate": true, "input": []string{words(900), "b"}})
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, "0", rec.Header().Get(headerTruncatedInputs))
 	assert.Equal(t, []any{words(900), "b"}, engine.lastSeen())
+	assert.Equal(t, hits+1, engine.embedHits.Load())
+	assert.Equal(t, tokenized, engine.tokenizeHits.Load())
 
 	// A caller's own token array is cut too.
 	ids := make([]int, 1500)
@@ -494,6 +541,23 @@ func TestInputWindowTruncatesOnRequest(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	cut = engine.lastSeen()[0].([]int)
 	assert.Equal(t, ids[:1023], cut)
+}
+
+// The cut follows the engine's limit, not the descriptor's: a lane whose GGUF
+// pools the last token without saying so in its config is described by the
+// one-ubatch rule (512) but accepts up to its context.
+func TestInputWindowTruncatesToTheEnginesLimit(t *testing.T) {
+	p, engine := newWindowFixture(t, "baked", "llamacpp", `{"embedding":true,"contextSize":2048,"ubatchSize":512,"parallel":1}`)
+	engine.pooling = "last"
+
+	rec := servePost(t, p, "baked", "/v1/embeddings", map[string]any{"model": "baked", "truncate": true,
+		"input": []string{words(1500), words(3000)}})
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, "1", rec.Header().Get(headerTruncatedInputs))
+	seen := engine.lastSeen()
+	assert.Equal(t, words(1500), seen[0], "1,500 tokens fit the engine and are not cut to the descriptor's 512")
+	assert.Len(t, seen[1], 2047)
 }
 
 func TestInputWindowRefusesTruncateWhereItCannot(t *testing.T) {
@@ -533,12 +597,15 @@ func TestInputWindowRefusesTruncateWhereItCannot(t *testing.T) {
 	rec = servePost(t, p, "vllm-embed", "/v1/embeddings", map[string]any{"model": "vllm-embed", "input": words(10)})
 	assert.Equal(t, http.StatusInternalServerError, rec.Code, "an engine the proxy does not model answers for itself")
 
-	// A value that is neither on nor off.
+	// A value that is neither on nor off is not the proxy's to judge: the
+	// request goes to the lane as before.
 	p, engine = newWindowFixture(t, "bge", "llamacpp", bgeLaneConfig)
-	rec = servePost(t, p, "bge", "/v1/embeddings", map[string]any{"model": "bge", "truncate": "START", "input": "a"})
-	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-	assert.Equal(t, validation.CodeInvalidFieldValue, decodeWindowError(t, rec).Error.Code)
-	assert.EqualValues(t, 0, engine.embedHits.Load())
+	for _, value := range []any{"START", 1, "auto"} {
+		rec = servePost(t, p, "bge", "/v1/embeddings", map[string]any{"model": "bge", "truncate": value, "input": "a"})
+		assert.Equal(t, http.StatusOK, rec.Code, value)
+		assert.Empty(t, rec.Header().Get(headerTruncatedInputs))
+	}
+	assert.EqualValues(t, 3, engine.embedHits.Load())
 }
 
 func TestInputWindowBoundsTheBatch(t *testing.T) {
@@ -568,7 +635,14 @@ func TestInputWindowPassesOtherErrorsThrough(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 	assert.JSONEq(t, `{"error":{"code":500,"message":"boom","type":"server_error"}}`, rec.Body.String())
 
+	// A refusal whose body was cut short is passed on, not acted on.
 	engine.boom.Store(false)
+	engine.cutShort.Store(true)
+	rec = servePost(t, p, "bge", "/v1/embeddings", map[string]any{"model": "bge", "truncate": true, "input": []string{"a", words(540)}})
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.EqualValues(t, 0, engine.tokenizeHits.Load())
+	engine.cutShort.Store(false)
+
 	t.Setenv(envInputWindow, "false")
 	rec = servePost(t, p, "bge", "/v1/embeddings", map[string]any{"model": "bge", "truncate": true, "input": words(540)})
 	assert.Equal(t, http.StatusInternalServerError, rec.Code, "off: the engine's 500 as before")
@@ -593,6 +667,17 @@ func TestInputWindowTypesTheRerank500(t *testing.T) {
 	assert.Equal(t, 4+600+fakeRerankTemplateTokens, *window.Tokens)
 	assert.Equal(t, []validation.InputWindowItem{{Index: 2, Tokens: 608}, {Index: 3, Tokens: 528}}, window.Over)
 	assert.NotContains(t, body.Error.Message, "truncate")
+
+	// Special-token text counts as the engine counts it on this path (plain
+	// text), so a document that fits is not named for one that does not.
+	fits := words(504)
+	refused := words(500) + strings.Repeat(" <s>", 10)
+	rec = servePost(t, p, "reranker", "/v1/rerank", map[string]any{"model": "reranker",
+		"query": "what is the weather", "documents": []string{fits, refused}})
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	body = decodeWindowError(t, rec)
+	assert.Equal(t, "documents[1]", *body.Error.Param)
+	assert.Equal(t, []validation.InputWindowItem{{Index: 1, Tokens: 4 + 500 + 30 + fakeRerankTemplateTokens}}, body.Error.FlexInfer.InputWindow.Over)
 }
 
 // When the tokenizer does not answer, the refusal is still a typed 400; it
@@ -611,8 +696,11 @@ func TestInputWindowWithoutATokenizer(t *testing.T) {
 
 	rec = servePost(t, p, "bge", "/v1/embeddings", map[string]any{"model": "bge", "truncate": true, "input": []string{"a", words(540)}})
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-	assert.Equal(t, validation.CodeInputTooLong, decodeWindowError(t, rec).Error.Code)
+	body = decodeWindowError(t, rec)
+	assert.Equal(t, validation.CodeInputTooLong, body.Error.Code)
 	assert.Empty(t, rec.Header().Get(headerTruncatedInputs))
+	assert.Contains(t, body.Error.Message, "the lane's tokenizer did not answer")
+	assert.NotContains(t, body.Error.Message, `send "truncate"`, "the caller already did")
 }
 
 // A request caught in a lane swap is replayed, and the replay's over-window
@@ -687,7 +775,7 @@ func TestInputWindowAgainstALiveLane(t *testing.T) {
 
 	count := func(text string) int {
 		raw, _ := json.Marshal(text)
-		toks, err := p.laneTokenize(context.Background(), url, raw, true, 0)
+		toks, err := p.laneTokenize(context.Background(), url, raw, tokenizeOptions{addSpecial: true, parseSpecial: true})
 		require.NoError(t, err)
 		return toks.n
 	}
@@ -743,7 +831,7 @@ func TestInputWindowAgainstALiveLane(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	body := decodeWindowError(t, rec)
 	assert.Equal(t, validation.CodeInputTooLong, body.Error.Code)
-	assert.Equal(t, "input[0]", *body.Error.Param)
+	assert.Equal(t, "input", *body.Error.Param)
 	assert.Equal(t, limit, body.Error.FlexInfer.InputWindow.MaxInputTokens, "the engine's limit is the descriptor's")
 	assert.Equal(t, count(over), *body.Error.FlexInfer.InputWindow.Tokens)
 

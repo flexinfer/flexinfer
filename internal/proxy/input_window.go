@@ -40,10 +40,11 @@ import (
 //     its index and the limit. The engine decides what is too long, so the
 //     proxy never refuses an input the lane would have embedded, and a request
 //     that fits costs no extra call;
-//   - on "truncate": true cuts each over-window input to the limit, again with
-//     the lane's tokenizer, and forwards the cut inputs as token arrays. A
-//     rerank request, a lane with no known window and a lane whose slots share
-//     one context get a typed 400 truncate_unsupported instead.
+//   - on "truncate": true answers that refusal by cutting each over-window
+//     input to the limit the engine named, again with the lane's tokenizer,
+//     and sending the request once more with the cut inputs as token arrays.
+//     A rerank request, a lane with no known window and a lane whose slots
+//     share one context get a typed 400 truncate_unsupported instead.
 //
 // FLEXINFER_PROXY_INPUT_WINDOW=false turns all of it off.
 const (
@@ -79,7 +80,6 @@ const (
 const (
 	windowTooLong             = "input_too_long"
 	windowTruncated           = "truncated"
-	windowTruncateNoop        = "truncate_noop"
 	windowTruncateUnsupported = "truncate_unsupported"
 	windowBatchTooLarge       = "batch_too_large"
 )
@@ -197,86 +197,89 @@ func tokenArrayLen(raw json.RawMessage) (n int, numeric bool) {
 }
 
 // wantsTruncate reads the request's "truncate" field: true or "END" asks for
-// truncation, false, "NONE", null or no field does not. valid is false for
-// any other value.
-func wantsTruncate(body []byte) (want, valid bool) {
+// truncation. Anything else, like no field at all, does not, and is forwarded
+// as the caller wrote it (llama-server ignores the field).
+func wantsTruncate(body []byte) bool {
 	raw, ok := topLevelValue(body, "truncate")
 	if !ok {
-		return false, true
+		return false
 	}
 	switch strings.ToLower(strings.Trim(strings.TrimSpace(string(raw)), `"`)) {
 	case "true", "end":
-		return true, true
-	case "false", "none", "null":
-		return false, true
+		return true
 	}
-	return false, false
+	return false
+}
+
+type windowCutCtxKey struct{}
+
+// withWindowCut marks a request whose inputs were already cut, so the resend
+// is never cut and resent again.
+func withWindowCut(ctx context.Context) context.Context {
+	return context.WithValue(ctx, windowCutCtxKey{}, true)
+}
+
+func windowCutFrom(ctx context.Context) bool {
+	v, _ := ctx.Value(windowCutCtxKey{}).(bool)
+	return v
 }
 
 // inputWindow applies the lane's retrieval input contract to a request about
-// to be forwarded. It returns the writer and body to forward with and a
-// finish func to run once forwarding returns; handled is true when it has
-// already answered the request. For any other path, or a lane with no known
-// window, it changes nothing unless the request asks to truncate.
+// to be forwarded. It returns the writer to forward with and a finish func to
+// run once forwarding returns; handled is true when it has already answered
+// the request. For any other path, or a lane with no known window, it changes
+// nothing unless the request asks to truncate.
 func (p *Proxy) inputWindow(
 	w http.ResponseWriter, r *http.Request, lane string, port int32, body []byte,
-) (out http.ResponseWriter, forward []byte, finish func(), handled bool) {
+) (out http.ResponseWriter, finish func(), handled bool) {
 	noop := func() {}
 	field := inputWindowField(r.URL.Path)
 	if field == "" || r.Method != http.MethodPost || len(body) == 0 || p.client == nil ||
 		!strings.Contains(r.Header.Get("Content-Type"), "application/json") || !inputWindowEnabled() {
-		return w, body, noop, false
+		return w, noop, false
 	}
 	ctx := r.Context()
 	m := p.peekModel(ctx, lane)
 	if m == nil {
-		return w, body, noop, false
+		return w, noop, false
 	}
 	limits := modelmeta.ResolveRetrievalLimits(&m.Spec)
-	truncate, validTruncate := wantsTruncate(body)
+	truncate := wantsTruncate(body) && !windowCutFrom(ctx)
 
 	if limits.MaxInputTokens == 0 {
 		if truncate {
 			p.refuseInputWindow(w, r, m, limits, windowTruncateUnsupported, validation.CodeTruncateUnsupported, "truncate",
 				fmt.Sprintf(`'%s' does not support "truncate": its input window is not known to the proxy. Send the engine's own truncation field instead, or shorten the input.`, m.Name),
 				nil)
-			return w, body, noop, true
+			return w, noop, true
 		}
-		return w, body, noop, false
-	}
-	if !validTruncate {
-		validation.WriteErrorWithParam(w, http.StatusBadRequest,
-			`"truncate" must be true or false (or "END" / "NONE")`,
-			validation.ErrorTypeInvalidRequest, validation.CodeInvalidFieldValue, "truncate")
-		return w, body, noop, true
+		return w, noop, false
 	}
 
 	raw, _ := topLevelValue(body, field)
-	items, parsed := parseWindowItems(raw)
-	if parsed && len(items) > limits.MaxBatch {
+	if items, parsed := parseWindowItems(raw); parsed && len(items) > limits.MaxBatch {
 		p.refuseInputWindow(w, r, m, limits, windowBatchTooLarge, validation.CodeBatchTooLarge, field,
 			fmt.Sprintf("%s has %d items; '%s' accepts at most %d per request", field, len(items), m.Name, limits.MaxBatch),
 			func(d *validation.InputWindowDetails) { d.BatchSize = len(items) })
-		return w, body, noop, true
+		return w, noop, true
 	}
 
-	base := p.laneBaseURL(m.Name, port)
-	if truncate {
-		if !limits.Truncate || field != windowFieldInput {
-			message := fmt.Sprintf(`'%s' does not support "truncate" on %s; shorten each document to fit %d tokens with the query`, m.Name, r.URL.Path, limits.MaxInputTokens)
-			if limits.SharedContext && field == windowFieldInput {
-				message = fmt.Sprintf(`'%s' does not support "truncate": its slots share one context of %d tokens, which cannot hold two inputs cut to the limit at once. Shorten the input to %d tokens.`, m.Name, limits.MaxInputTokens+1, limits.MaxInputTokens)
-			}
-			p.refuseInputWindow(w, r, m, limits, windowTruncateUnsupported, validation.CodeTruncateUnsupported, "truncate", message, nil)
-			return w, body, noop, true
+	if truncate && (!limits.Truncate || field != windowFieldInput) {
+		message := fmt.Sprintf(`'%s' does not support "truncate" on %s; shorten each document to fit %d tokens with the query`, m.Name, r.URL.Path, limits.MaxInputTokens)
+		if limits.SharedContext && field == windowFieldInput {
+			message = fmt.Sprintf(`'%s' does not support "truncate": its slots share one context of %d tokens, which cannot hold two inputs cut to the limit at once. Shorten the input to %d tokens.`, m.Name, limits.MaxInputTokens+1, limits.MaxInputTokens)
 		}
-		if parsed {
-			body = p.truncateWindowInputs(w, r, m, limits, base, body, items)
-		}
+		p.refuseInputWindow(w, r, m, limits, windowTruncateUnsupported, validation.CodeTruncateUnsupported, "truncate", message, nil)
+		return w, noop, true
 	}
 
 	iw := &swapCaptureWriter{w: w, header: w.Header().Clone(), hold: inputWindowStatus}
-	return iw, body, func() { p.finishInputWindow(iw, r, m, limits, base, field, body) }, false
+	if truncate {
+		// Stands when every input fits; a resend with cut inputs replaces it.
+		iw.header.Set(headerTruncatedInputs, "0")
+	}
+	base := p.laneBaseURL(m.Name, port)
+	return iw, func() { p.finishInputWindow(iw, r, m, limits, base, field, body, truncate) }, false
 }
 
 // laneBaseURL is where a forward to lane goes: its direct-load target when the
@@ -317,110 +320,63 @@ func (p *Proxy) refuseInputWindow(
 	validation.WriteErrorWithDetails(w, http.StatusBadRequest, message, validation.ErrorTypeInvalidRequest, code, param, details)
 }
 
-// truncateWindowInputs cuts every over-window input of an embeddings request
-// to the lane's limit and returns the body to forward. A cut input goes out
-// as a token array; the others stay as the caller wrote them. When the lane's
-// tokenizer cannot be reached the body is returned unchanged, and the engine's
-// own refusal then reaches the caller as input_too_long.
-func (p *Proxy) truncateWindowInputs(
-	w http.ResponseWriter, r *http.Request, m *aiv1alpha2.Model, limits modelmeta.RetrievalLimits,
-	base string, body []byte, items []windowItem,
-) []byte {
-	limit := limits.MaxInputTokens
-	ctx, cancel := context.WithTimeout(r.Context(), inputWindowTokenizeBudget)
+// cutWindowInputs cuts every input of an embeddings request that is over
+// limit tokens and returns the body to resend and how many were cut. A cut
+// input goes out as a token array; the others stay as the caller wrote them.
+func (p *Proxy) cutWindowInputs(
+	ctx context.Context, base string, m *aiv1alpha2.Model, body []byte, items []windowItem, limit int,
+) ([]byte, int, error) {
+	ctx, cancel := context.WithTimeout(ctx, inputWindowTokenizeBudget)
 	defer cancel()
-
-	var candidates []int
-	for i, it := range items {
-		switch it.kind {
-		case windowText:
-			if len(it.raw)+inputWindowByteSlack > limit {
-				candidates = append(candidates, i)
-			}
-		case windowTokens:
-			if it.tokens > limit {
-				candidates = append(candidates, i)
-			}
-		}
-	}
-	cut := 0
-	if len(candidates) > 0 {
-		replaced, n, err := p.cutCandidates(ctx, base, m, items, candidates, limit)
-		if err != nil {
-			slog.Warn("input window: the lane's tokenizer did not answer; forwarding the inputs uncut",
-				"model", m.Name, "error", err)
-			return body
-		}
-		if cut = n; cut > 0 {
-			var input bytes.Buffer
-			input.WriteByte('[')
-			for i, it := range items {
-				if i > 0 {
-					input.WriteByte(',')
-				}
-				if rep, ok := replaced[i]; ok {
-					input.Write(rep)
-				} else {
-					input.Write(it.raw)
-				}
-			}
-			input.WriteByte(']')
-			if rewritten, ok := setTopLevelField(body, windowFieldInput, input.Bytes()); ok {
-				body = rewritten
-			}
-		}
-	}
-	w.Header().Set(headerTruncatedInputs, strconv.Itoa(cut))
-	outcome := windowTruncateNoop
-	if cut > 0 {
-		outcome = windowTruncated
-		slog.Info("input window", append([]any{
-			"event", "input_window", "model", m.Name, "outcome", outcome, "path", r.URL.Path,
-			"max_input_tokens", limit, "truncated", cut, "batch", len(items),
-		}, callerIdentityFrom(r).logAttrs()...)...)
-	}
-	inputWindowTotal.WithLabelValues(m.Name, outcome).Inc()
-	return body
-}
-
-// cutCandidates tokenizes the candidate items and returns a token array for
-// each one that is over limit, keyed by item index, and how many were cut.
-func (p *Proxy) cutCandidates(
-	ctx context.Context, base string, m *aiv1alpha2.Model, items []windowItem, candidates []int, limit int,
-) (map[int]json.RawMessage, int, error) {
 	suffix, err := p.laneSuffixTokens(ctx, base, m)
 	if err != nil {
 		return nil, 0, err
 	}
-	var texts []int
-	for _, i := range candidates {
-		if items[i].kind == windowText {
-			texts = append(texts, i)
+
+	replaced := map[int]json.RawMessage{}
+	replace := func(i int, toks laneTokens) {
+		if toks.n > limit {
+			replaced[i], _ = json.Marshal(cutTokens(toks, suffix, limit))
 		}
 	}
-	counted, err := p.laneTokenizeAll(ctx, base, items, texts, true, limit)
-	if err != nil {
+	var texts []int
+	for i, it := range items {
+		switch {
+		case it.kind == windowText && len(it.raw)+inputWindowByteSlack > limit:
+			texts = append(texts, i)
+		case it.kind == windowTokens && it.tokens > limit:
+			var ids []int
+			if err := json.Unmarshal(it.raw, &ids); err == nil {
+				replace(i, laneTokens{n: len(ids), head: ids[:min(len(ids), limit)], tail: ids[max(0, len(ids)-inputWindowTailKeep):]})
+			}
+		}
+	}
+	// Each answer is cut and encoded as it arrives, so the heads of inputs
+	// that fit are never held.
+	if err := p.laneTokenizeAll(ctx, base, items, texts, tokenizeOptions{addSpecial: true, parseSpecial: true, keep: limit}, replace); err != nil {
 		return nil, 0, err
 	}
-	replaced := make(map[int]json.RawMessage, len(candidates))
-	for _, i := range candidates {
-		var toks laneTokens
-		if items[i].kind == windowText {
-			toks = counted[i]
-		} else {
-			var ids []int
-			if err := json.Unmarshal(items[i].raw, &ids); err != nil {
-				continue
-			}
-			toks = laneTokens{n: len(ids), head: ids[:min(len(ids), limit)], tail: ids[max(0, len(ids)-inputWindowTailKeep):]}
-		}
-		if toks.n <= limit {
-			continue
-		}
-		ids, _ := json.Marshal(cutTokens(toks, suffix, limit))
-		replaced[i] = ids
+	if len(replaced) == 0 {
+		return body, 0, nil
 	}
-	return replaced, len(replaced), nil
+	var input bytes.Buffer
+	input.WriteByte('[')
+	for i, it := range items {
+		if i > 0 {
+			input.WriteByte(',')
+		}
+		if rep, ok := replaced[i]; ok {
+			input.Write(rep)
+		} else {
+			input.Write(it.raw)
+		}
+	}
+	input.WriteByte(']')
+	rewritten, ok := setTopLevelField(body, windowFieldInput, input.Bytes())
+	if !ok {
+		return nil, 0, errors.New("request body is not one JSON object")
+	}
+	return rewritten, len(replaced), nil
 }
 
 // cutTokens shortens an over-window input to limit tokens: its head, closed
@@ -458,11 +414,11 @@ func (p *Proxy) laneSuffixTokens(ctx context.Context, base string, m *aiv1alpha2
 		return cached.suffix, nil
 	}
 	probe := json.RawMessage(`"a"`)
-	with, err := p.laneTokenize(ctx, base, probe, true, inputWindowTailKeep)
+	with, err := p.laneTokenize(ctx, base, probe, tokenizeOptions{addSpecial: true, parseSpecial: true, keep: inputWindowTailKeep})
 	if err != nil {
 		return nil, err
 	}
-	without, err := p.laneTokenize(ctx, base, probe, false, inputWindowTailKeep)
+	without, err := p.laneTokenize(ctx, base, probe, tokenizeOptions{parseSpecial: true, keep: inputWindowTailKeep})
 	if err != nil {
 		return nil, err
 	}
@@ -479,18 +435,28 @@ func (p *Proxy) laneSuffixTokens(ctx context.Context, base string, m *aiv1alpha2
 	return suffix, nil
 }
 
+// tokenizeOptions are one /tokenize call's settings. llama-server tokenizes an
+// embeddings input with special tokens added and special-token text parsed;
+// a rerank query or document is tokenized bare, as plain text.
+type tokenizeOptions struct {
+	addSpecial   bool
+	parseSpecial bool
+	// keep is how many leading tokens of the answer to retain.
+	keep int
+}
+
 // laneTokenizeAll tokenizes items[i] for each i in which, a few at a time,
-// and returns the answers by item index. The first failure ends the batch.
+// and hands each answer to each, one call at a time. The first failure ends
+// the batch.
 func (p *Proxy) laneTokenizeAll(
-	ctx context.Context, base string, items []windowItem, which []int, addSpecial bool, keep int,
-) (map[int]laneTokens, error) {
+	ctx context.Context, base string, items []windowItem, which []int, opts tokenizeOptions, each func(i int, toks laneTokens),
+) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var (
 		mu       sync.Mutex
 		wg       sync.WaitGroup
 		firstErr error
-		out      = make(map[int]laneTokens, len(which))
 		slots    = make(chan struct{}, inputWindowTokenizeParallel)
 	)
 	for _, i := range which {
@@ -503,7 +469,7 @@ func (p *Proxy) laneTokenizeAll(
 		go func() {
 			defer wg.Done()
 			defer func() { <-slots }()
-			toks, err := p.laneTokenize(ctx, base, items[i].raw, addSpecial, keep)
+			toks, err := p.laneTokenize(ctx, base, items[i].raw, opts)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -513,29 +479,28 @@ func (p *Proxy) laneTokenizeAll(
 				}
 				return
 			}
-			out[i] = toks
+			each(i, toks)
 		}()
 	}
 	wg.Wait()
 	if firstErr != nil {
-		return nil, firstErr
+		return firstErr
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return ctx.Err()
 }
 
 // laneTokenize asks the lane's llama-server to tokenize content, a JSON
 // string, and reads the answer as a stream so an input of any length costs
-// keep tokens of memory.
-func (p *Proxy) laneTokenize(ctx context.Context, base string, content json.RawMessage, addSpecial bool, keep int) (laneTokens, error) {
+// opts.keep tokens of memory.
+func (p *Proxy) laneTokenize(ctx context.Context, base string, content json.RawMessage, opts tokenizeOptions) (laneTokens, error) {
 	var body bytes.Buffer
-	body.Grow(len(content) + 40)
+	body.Grow(len(content) + 64)
 	body.WriteString(`{"content":`)
 	body.Write(content)
 	body.WriteString(`,"add_special":`)
-	body.WriteString(strconv.FormatBool(addSpecial))
+	body.WriteString(strconv.FormatBool(opts.addSpecial))
+	body.WriteString(`,"parse_special":`)
+	body.WriteString(strconv.FormatBool(opts.parseSpecial))
 	body.WriteByte('}')
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/tokenize", &body)
 	if err != nil {
@@ -553,7 +518,7 @@ func (p *Proxy) laneTokenize(ctx context.Context, base string, content json.RawM
 	if resp.StatusCode != http.StatusOK {
 		return laneTokens{}, fmt.Errorf("tokenize: HTTP %d", resp.StatusCode)
 	}
-	return decodeLaneTokens(resp.Body, keep)
+	return decodeLaneTokens(resp.Body, opts.keep)
 }
 
 // decodeLaneTokens reads {"tokens":[id,…]} without holding the array.
@@ -649,23 +614,27 @@ func llamaCppWindowRefusal(status int, body []byte) (engineRefusal, bool) {
 	return pick(reFillsContext, true)
 }
 
-// finishInputWindow releases a held-back answer: the engine's over-window
-// refusal becomes a typed 400 input_too_long, anything else reaches the
-// caller unchanged. body is the request as it was forwarded.
+// finishInputWindow releases a held-back answer. The engine's over-window
+// refusal is answered by cutting the inputs and sending the request once more
+// when the caller asked to truncate, else by a typed 400 input_too_long;
+// anything else reaches the caller unchanged. body is the request as it was
+// forwarded.
 func (p *Proxy) finishInputWindow(
 	iw *swapCaptureWriter, r *http.Request, m *aiv1alpha2.Model, limits modelmeta.RetrievalLimits,
-	base, field string, body []byte,
+	base, field string, body []byte, truncate bool,
 ) {
 	if !iw.captured() {
 		return
 	}
+	ctx := r.Context()
+	// A body cut short by a dying upstream is not a refusal to act on.
 	refusal, over := llamaCppWindowRefusal(iw.status, iw.buf.Bytes())
-	if !over || r.Context().Err() != nil {
+	if !over || !json.Valid(iw.buf.Bytes()) || ctx.Err() != nil {
 		_ = iw.flushCaptured()
 		return
 	}
 	if refusal.max != limits.MaxInputTokens {
-		// The engine's number is the one the caller has to fit. A rerank
+		// The engine's number is the one an input has to fit. A rerank
 		// lane's descriptor is a lower bound by design; anywhere else a
 		// difference means retrieval.go no longer matches the engine.
 		if !limits.Rerank {
@@ -674,23 +643,56 @@ func (p *Proxy) finishInputWindow(
 		}
 		limits.MaxInputTokens = refusal.max
 	}
-	found := p.locateOverWindow(r.Context(), base, field, body, refusal)
+	raw, _ := topLevelValue(body, field)
+	raw = bytes.TrimSpace(raw)
+	items, parsed := parseWindowItems(raw)
 
-	what := "an input"
-	param := field
-	if len(found) > 0 {
-		param = fmt.Sprintf("%s[%d]", field, found[0].Index)
-		what = param
+	cutFailed := false
+	if truncate && parsed {
+		cutBody, cut, err := p.cutWindowInputs(ctx, base, m, body, items, refusal.max)
+		switch {
+		case err != nil:
+			cutFailed = true
+			slog.Warn("input window: the lane's tokenizer did not answer; the inputs were not cut", "model", m.Name, "error", err)
+		case cut > 0:
+			// The refusal is dropped and the cut request sent once.
+			iw.capture = false
+			iw.buf.Reset()
+			iw.w.Header().Set(headerTruncatedInputs, strconv.Itoa(cut))
+			inputWindowTotal.WithLabelValues(m.Name, windowTruncated).Inc()
+			slog.Info("input window", append([]any{
+				"event", "input_window", "model", m.Name, "outcome", windowTruncated, "path", r.URL.Path,
+				"max_input_tokens", refusal.max, "truncated", cut, "batch", len(items),
+			}, callerIdentityFrom(r).logAttrs()...)...)
+			resend := r.Clone(withWindowCut(ctx))
+			resend.Body = io.NopCloser(bytes.NewReader(cutBody))
+			resend.ContentLength = int64(len(cutBody))
+			p.serveProxy(iw.w, resend, m.Name)
+			return
+		}
 	}
-	tokens := refusal.tokens
-	if len(found) > 0 {
-		tokens = found[0].Tokens
+
+	var found []validation.InputWindowItem
+	if parsed {
+		found = p.locateOverWindow(ctx, base, field, body, items, refusal)
+	}
+	// A lone string or token array is the input itself, not item 0 of a list.
+	lone := parsed && len(items) == 1 && bytes.Equal(items[0].raw, raw)
+	param, what, tokens := field, "an input", refusal.tokens
+	switch {
+	case lone:
+		what = field
+	case len(found) > 0:
+		param = fmt.Sprintf("%s[%d]", field, found[0].Index)
+		what, tokens = param, found[0].Tokens
 	}
 	message := fmt.Sprintf("%s is %d tokens; '%s' accepts at most %d tokens per input", what, tokens, m.Name, limits.MaxInputTokens)
 	switch {
 	case field == windowFieldDocuments:
 		message += " (the query, one document and the rerank template together). Shorten the document."
-	case limits.Truncate:
+	case cutFailed:
+		message += `. "truncate" was asked for, but the lane's tokenizer did not answer; retry, or shorten it.`
+	case limits.Truncate && !wantsTruncate(body):
 		message += `. Shorten it, or send "truncate": true.`
 	default:
 		message += ". Shorten it."
@@ -700,6 +702,7 @@ func (p *Proxy) finishInputWindow(
 	iw.buf.Reset()
 	iw.copyHeader()
 	iw.w.Header().Del("Content-Length")
+	iw.w.Header().Del(headerTruncatedInputs)
 	p.refuseInputWindow(iw.w, r, m, limits, windowTooLong, validation.CodeInputTooLong, param, message,
 		func(d *validation.InputWindowDetails) {
 			if len(found) == 0 {
@@ -714,14 +717,12 @@ func (p *Proxy) finishInputWindow(
 // lane's tokenizer, in input order. It returns nil when it cannot tell (the
 // tokenizer did not answer, or the input is in a shape it does not split).
 func (p *Proxy) locateOverWindow(
-	ctx context.Context, base, field string, body []byte, refusal engineRefusal,
+	ctx context.Context, base, field string, body []byte, items []windowItem, refusal engineRefusal,
 ) []validation.InputWindowItem {
-	raw, _ := topLevelValue(body, field)
-	items, ok := parseWindowItems(raw)
-	if !ok || len(items) == 0 {
+	switch len(items) {
+	case 0:
 		return nil
-	}
-	if len(items) == 1 {
+	case 1:
 		// The engine counted the only item itself.
 		return []validation.InputWindowItem{{Index: 0, Tokens: refusal.tokens}}
 	}
@@ -731,37 +732,40 @@ func (p *Proxy) locateOverWindow(
 		return p.locateOverWindowDocuments(ctx, base, body, items, refusal)
 	}
 
+	counts := map[int]int{}
 	var texts []int
 	for i, it := range items {
-		if it.kind == windowText && len(it.raw)+inputWindowByteSlack > refusal.max {
+		switch {
+		case it.kind == windowTokens:
+			counts[i] = it.tokens
+		case it.kind == windowText && len(it.raw)+inputWindowByteSlack > refusal.max:
 			texts = append(texts, i)
 		}
 	}
-	counted, err := p.laneTokenizeAll(ctx, base, items, texts, true, 0)
+	err := p.laneTokenizeAll(ctx, base, items, texts, tokenizeOptions{addSpecial: true, parseSpecial: true},
+		func(i int, toks laneTokens) { counts[i] = toks.n })
 	if err != nil {
 		slog.Warn("input window: the lane's tokenizer did not answer; the refusal names no item", "error", err)
 		return nil
 	}
 	var found []validation.InputWindowItem
-	for i, it := range items {
-		n := it.tokens
-		if it.kind == windowText {
-			n = counted[i].n
-		}
-		if n > refusal.max {
+	for i := range items {
+		if n := counts[i]; n > refusal.max {
 			found = append(found, validation.InputWindowItem{Index: i, Tokens: n})
 		}
 	}
 	return found
 }
 
-// locateOverWindowDocuments finds the over-window documents of a refused
-// rerank request. The engine counts the query, a document and its rerank
-// template together and reports that total for one refused document; the
-// template's share is the same for every document, so it is taken from the
-// document whose own tokens come closest to the reported total from below.
-// Any document closer than the refused one is itself over the window, so
-// every item named here is.
+// locateOverWindowDocuments estimates which documents of a refused rerank
+// request are over the window. The engine counts the query, a document and
+// its rerank template together and reports that total for one refused
+// document. The proxy counts the query and each document as the engine
+// tokenizes them (bare, special-token text as plain text) and takes the
+// template's share from the document whose own count comes closest to the
+// reported total from below. On a lane that renders a chat template around
+// the pair a count can differ by a token at a boundary, so the totals of the
+// other documents are estimates.
 func (p *Proxy) locateOverWindowDocuments(
 	ctx context.Context, base string, body []byte, items []windowItem, refusal engineRefusal,
 ) []validation.InputWindowItem {
@@ -769,23 +773,24 @@ func (p *Proxy) locateOverWindowDocuments(
 	if !ok || len(query) == 0 || query[0] != '"' {
 		return nil
 	}
-	queryTokens, err := p.laneTokenize(ctx, base, query, false, 0)
+	bare := tokenizeOptions{}
+	queryTokens, err := p.laneTokenize(ctx, base, query, bare)
 	if err != nil {
 		return nil
 	}
+	counts := map[int]int{}
 	var texts []int
 	for i, it := range items {
 		if it.kind == windowText && len(query)+len(it.raw)+rerankByteSlack > refusal.max {
 			texts = append(texts, i)
 		}
 	}
-	counted, err := p.laneTokenizeAll(ctx, base, items, texts, false, 0)
-	if err != nil {
+	if err := p.laneTokenizeAll(ctx, base, items, texts, bare, func(i int, toks laneTokens) { counts[i] = toks.n }); err != nil {
 		return nil
 	}
 	overhead := -1
 	for _, i := range texts {
-		if own := queryTokens.n + counted[i].n; own <= refusal.tokens && (overhead < 0 || refusal.tokens-own < overhead) {
+		if own := queryTokens.n + counts[i]; own <= refusal.tokens && (overhead < 0 || refusal.tokens-own < overhead) {
 			overhead = refusal.tokens - own
 		}
 	}
@@ -794,7 +799,7 @@ func (p *Proxy) locateOverWindowDocuments(
 	}
 	var found []validation.InputWindowItem
 	for _, i := range texts {
-		if total := queryTokens.n + counted[i].n + overhead; total > refusal.max {
+		if total := queryTokens.n + counts[i] + overhead; total > refusal.max {
 			found = append(found, validation.InputWindowItem{Index: i, Tokens: total})
 		}
 	}

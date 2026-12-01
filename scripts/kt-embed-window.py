@@ -363,7 +363,8 @@ def run_proxy(lane, rng, out, proxy):
             "over": window.get("over"),
             "pass": status == 400
             and err.get("code") == "input_too_long"
-            and err.get("param") == "input[%d]" % planted[0]
+            and err.get("param")
+            == ("input[%d]" % planted[0] if isinstance(inputs, list) else "input")
             and window.get("index") == planted[0]
             and window.get("max_input_tokens") == limit
             and window.get("over")

@@ -236,9 +236,9 @@ var (
 	// inputWindowTotal counts embeddings and rerank requests the retrieval
 	// input contract acted on, by outcome: "input_too_long" (the engine
 	// refused an over-window input and the caller got a typed 400),
-	// "truncated" (at least one input was cut on request), "truncate_noop"
-	// (truncate was asked for and every input fit), "truncate_unsupported"
-	// and "batch_too_large" (refused before the lane saw them).
+	// "truncated" (the engine refused, the inputs were cut on request and
+	// the request was sent again), "truncate_unsupported" and
+	// "batch_too_large" (refused before the lane saw them).
 	inputWindowTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "flexinfer_proxy_input_window_total",
