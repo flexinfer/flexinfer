@@ -341,9 +341,12 @@ func (p *Proxy) serveProxy(w http.ResponseWriter, r *http.Request, modelName str
 		backendModelName = p.getBackendModelName(ctx, resolvedModel)
 	}
 
-	// Read body for routing decision and model rewriting
+	// Read body for routing decision and model rewriting. A job's input
+	// streamed from the spool (jobs_spool.go) is not read: it is never JSON,
+	// so nothing below rewrites it, and it is sent once.
+	_, streamed := streamedBody(r)
 	var bodyBytes []byte
-	if r.Body != nil && r.Body != http.NoBody &&
+	if !streamed && r.Body != nil && r.Body != http.NoBody &&
 		(r.Method == http.MethodPost || r.Method == http.MethodPut) {
 		// An upload an earlier stage already holds is taken as is, not read
 		// into a second copy (request_body.go).
@@ -399,8 +402,9 @@ func (p *Proxy) serveProxy(w http.ResponseWriter, r *http.Request, modelName str
 	// An idempotent request (embeddings, rerank, non-streaming transcription)
 	// holds back a drain or gateway failure so a request caught in a lane swap
 	// can be replayed once on the lane, or its equivalent, after the swap. See
-	// swap_replay.go.
-	if !isLoRA && swapReplayEligible(r, forwardBody) {
+	// swap_replay.go. A streamed job input is not held for replay: the job
+	// runner retries the job instead.
+	if !isLoRA && !streamed && swapReplayEligible(r, forwardBody) {
 		started := time.Now()
 		cw := newSwapCaptureWriter(w)
 		p.forwardWithRetry(cw, r, modelName, resolvedModel, port, routeBody, forwardBody)

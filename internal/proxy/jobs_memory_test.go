@@ -113,6 +113,7 @@ func allocatedDuring(fn func()) uint64 {
 
 func (f *jobFixture) limitInputs(limit int64) {
 	f.p.jobs.cfg.MaxInputBytes = limit
+	f.p.jobs.cfg.MaxBufferedInputBytes = limit
 	f.p.jobs.inputs = semaphore.NewWeighted(limit)
 }
 

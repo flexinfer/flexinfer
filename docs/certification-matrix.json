@@ -1883,6 +1883,22 @@
       "source": "deploy/models/embeddings.yaml"
     },
     {
+      "id": "proxy-jobs-large-2026-12-xx@2026-12-01",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "proxy",
+      "gpu_class": "gfx906",
+      "nodes": [
+        "radeonvii"
+      ],
+      "decision": "pending",
+      "title": "KT-JOBS-LARGE, feature E6 (jobs, second pass) of the December round (design .loom/local/flexinfer/10-research-gfx1100-gfx906-december-round-2026-12-01.md §6.5, brief §8; owner approved wave 1 on…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#proxy-jobs-large-2026-12-xx@2026-12-01",
+      "date": "2026-12-01",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
       "id": "gfx1100-class-routing-2026-12-01",
       "kind": "validation",
       "support_level": "experimental",

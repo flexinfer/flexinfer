@@ -261,13 +261,25 @@ proxy:
     maxRunning: 8             # running jobs per proxy replica
     maxOutputBytes: 1Gi
     # Largest stored job input (a multipart upload, or a JSON request over
-    # 256 KiB). A job's input is in the proxy's memory once while its lane
-    # reads it, and the inputs of all running jobs together stay within this
-    # figure, so size it against proxy.resources.limits.memory: 64Mi fits a
-    # 256Mi proxy.
-    maxInputBytes: 64Mi
+    # 256 KiB). An input over spoolThresholdBytes that is not JSON is on disk,
+    # never in memory, from its submission to its forward (proxy E6), so size
+    # this against the spool, not memory: at most a quarter of spoolBytes.
+    # A proxy image from before E6 holds a job's input in memory once: keep
+    # 64Mi on a 256Mi proxy that runs one.
+    maxInputBytes: 256Mi
+    # Largest stored JSON input (the routing path reads JSON whole), and the
+    # runner's budget for the inputs it holds in memory at once (inputs at or
+    # under spoolThresholdBytes, and JSON). Size it against
+    # proxy.resources.limits.memory. Unset: the proxy's default, 64Mi.
+    maxBufferedInputBytes: ""
+    # Size over which a job upload is spooled to disk and streamed to its
+    # lane. Unset: the proxy's default, 16Mi.
+    spoolThresholdBytes: ""
     maxWait: 6h               # how long a job may wait for its lane
-    spoolSizeLimit: 4Gi       # emptyDir holding a response until it is stored
+    spoolSizeLimit: 4Gi       # emptyDir holding responses and large inputs
+    # The spool volume's size as the proxy budgets it: spooled inputs keep
+    # within half. Set it to spoolSizeLimit. Unset: the proxy's default, 4Gi.
+    spoolBytes: ""
   image:
     repository: ghcr.io/flexinfer/flexinfer-proxy
     tag: "latest"
