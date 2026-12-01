@@ -111,8 +111,12 @@ The `pyannote` backend runs the same pipeline as a runtime lane, so the
 election counts its VRAM and queues and a `diarize=true` transcription job can
 call it (design §6.5 of
 `.loom/10-research-gfx1100-gfx906-next-differentiators-2026-10-31.md`).
-Nothing in this section is live yet; the KT-DIAR window plan
-(`.loom/32-iteration-plan-d5a-diarize-job-2026-11-01.md`) turns it on.
+It is live on the Radeon VII since 2026-12-01 (!1487): KT-DIAR passed in its
+third window (row `gfx906-diarize-job-2026-11-xx` in
+`.loom/60-validation-matrix.md`). A job input over
+`FLEXINFER_JOBS_MAX_INPUT_BYTES` (64 MiB on k3s, about 35 minutes of 16 kHz
+mono WAV) is refused with 413 `job_input_too_large`; send compressed audio or
+raise the limit together with the proxy's memory limit.
 
 | Piece | Where |
 |---|---|

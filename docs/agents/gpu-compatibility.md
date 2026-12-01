@@ -281,8 +281,9 @@ metadata:
 A refused Model is Phase `Failed` with `Schedulable` and `BackendCertificate`
 False, reason `BackendNotCertified`; `dedicatedDeployment` or a CPU vendor is
 `BackendUnsupported`. The kill-test is KT-DIAR
-(`gfx906-diarize-job-<date>` in `.loom/60-validation-matrix.md`). No
-architecture is certified yet.
+(`gfx906-diarize-job-2026-11-xx` in `.loom/60-validation-matrix.md`). gfx906
+is certified on `runtime@sha256:13e8d6aa…` since 2026-12-01; no other
+architecture is.
 
 ## Qwen3.6-27B Fable Fusion GPTQ candidate
 
