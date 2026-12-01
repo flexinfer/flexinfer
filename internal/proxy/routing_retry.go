@@ -204,6 +204,11 @@ func (p *Proxy) forwardWithRetry(w http.ResponseWriter, r *http.Request, modelNa
 	}
 
 	maxAttempts := maxForwardAttempts()
+	if _, streamed := streamedBody(r); streamed {
+		// A job's input streamed from the spool cannot be sent twice: the
+		// first attempt consumes it. The job runner retries the job.
+		maxAttempts = 1
+	}
 	// A drained cold-start request retries a refused dial until dialDeadline;
 	// a single configured attempt still disables every retry.
 	var dialDeadline time.Time

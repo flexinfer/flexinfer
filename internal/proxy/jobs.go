@@ -45,13 +45,18 @@ const (
 	jobObjectType            = "job"
 	defaultJobTTL            = 24 * time.Hour
 	maxInlineJobRequestBytes = 256 << 10
-	// maxJobSubmitBytes is the largest request the job middleware reads to
-	// look for a job in; a larger one takes the synchronous path unread.
+	// maxJobSubmitBytes is the largest request the job middleware reads into
+	// memory to look for a job in; a larger one takes the synchronous path
+	// unread. A spooled upload may be as large as the input limit
+	// (jobRunner.spoolReadLimit).
 	maxJobSubmitBytes = 256 << 20
 	// defaultJobMaxInputBytes is the default FLEXINFER_JOBS_MAX_INPUT_BYTES.
-	// A stored input is in the runner's memory once while it is forwarded, so
-	// the default leaves a 256Mi proxy room for one such body.
-	defaultJobMaxInputBytes = 64 << 20
+	// An input over the spool threshold is on disk, not in memory, from its
+	// submission to its forward (jobs_spool.go), so the limit follows the
+	// spool: 256 MiB holds a 240 MiB recording, and two of them fit a quarter
+	// of the default 4 GiB spool. A JSON input stays within
+	// FLEXINFER_JOBS_MAX_BUFFERED_INPUT_BYTES.
+	defaultJobMaxInputBytes = 256 << 20
 
 	jobFinalizer = "flexinfer.ai/job-storage"
 
@@ -109,10 +114,19 @@ type JobsConfig struct {
 	// MaxOutputBytes caps a stored output; a larger one ends incomplete.
 	MaxOutputBytes int64
 	// MaxInputBytes caps a stored input (a multipart upload, or a JSON request
-	// over 256 KiB); a larger one is refused at submission. It is also the
-	// runner's budget for the inputs it holds in memory at once: forwards
-	// whose inputs do not fit together take turns.
+	// over 256 KiB); a larger one is refused at submission.
 	MaxInputBytes int64
+	// MaxBufferedInputBytes caps a stored JSON input, which the routing path
+	// reads whole, and is the runner's budget for the inputs it holds in
+	// memory at once: forwards whose inputs do not fit together take turns.
+	// Inputs over SpoolThreshold that are not JSON are never in memory.
+	MaxBufferedInputBytes int64
+	// SpoolThreshold is the size over which a job upload is spooled to disk at
+	// submission and its forward streams it (jobs_spool.go).
+	SpoolThreshold int64
+	// SpoolBytes is the size of the spool volume (the chart's spoolSizeLimit);
+	// spooled inputs keep within half of it. 0 or 1 is no limit.
+	SpoolBytes int64
 	// MaxWait is how long a job may wait for its lane (cold starts, open
 	// breakers, parked or preempted lanes) before it fails.
 	MaxWait time.Duration
@@ -130,6 +144,10 @@ func jobsConfigFromEnv() JobsConfig {
 		PollInterval:   envutil.DurationOrDefault("FLEXINFER_JOBS_POLL_INTERVAL", 5*time.Second),
 		MaxOutputBytes: parseByteSize(os.Getenv("FLEXINFER_JOBS_MAX_OUTPUT_BYTES"), 1<<30),
 		MaxInputBytes:  parseByteSize(os.Getenv("FLEXINFER_JOBS_MAX_INPUT_BYTES"), defaultJobMaxInputBytes),
+		MaxBufferedInputBytes: parseByteSize(os.Getenv("FLEXINFER_JOBS_MAX_BUFFERED_INPUT_BYTES"),
+			defaultJobMaxBufferedInputBytes),
+		SpoolThreshold: parseByteSize(os.Getenv("FLEXINFER_JOBS_SPOOL_THRESHOLD_BYTES"), defaultJobSpoolThreshold),
+		SpoolBytes:     parseByteSize(os.Getenv("FLEXINFER_JOBS_SPOOL_BYTES"), defaultJobSpoolBytes),
 		MaxWait:        envutil.DurationOrDefault("FLEXINFER_JOBS_MAX_WAIT", 6*time.Hour),
 		RunnerID:       os.Getenv("POD_NAME"),
 	}
@@ -149,8 +167,14 @@ func (c JobsConfig) validate() error {
 	if c.PerModel < 1 || c.MaxRunning < 1 || c.PollInterval <= 0 || c.MaxWait <= 0 {
 		return errors.New("FLEXINFER_JOBS_PER_MODEL, _MAX_RUNNING, _POLL_INTERVAL and _MAX_WAIT must be positive")
 	}
-	if c.MaxInputBytes < 0 {
-		return errors.New("FLEXINFER_JOBS_MAX_INPUT_BYTES must not be negative")
+	if c.MaxInputBytes < 0 || c.MaxBufferedInputBytes < 0 || c.SpoolThreshold < 0 || c.SpoolBytes < 0 {
+		return errors.New("FLEXINFER_JOBS_MAX_INPUT_BYTES, _MAX_BUFFERED_INPUT_BYTES, _SPOOL_THRESHOLD_BYTES and _SPOOL_BYTES must not be negative")
+	}
+	if c.SpoolBytes > 1 && c.MaxInputBytes > 0 && 4*c.MaxInputBytes > c.SpoolBytes {
+		// Spooled inputs keep within half the spool, and two of the largest
+		// should fit there at once: one being submitted while one runs.
+		return fmt.Errorf("FLEXINFER_JOBS_MAX_INPUT_BYTES (%d) must be at most a quarter of FLEXINFER_JOBS_SPOOL_BYTES (%d), the job spool volume",
+			c.MaxInputBytes, c.SpoolBytes)
 	}
 	return nil
 }
@@ -546,8 +570,11 @@ func (p *Proxy) lookupJob(w http.ResponseWriter, r *http.Request) (*aiv1alpha2.I
 
 // jobSubmission is one job to create.
 type jobSubmission struct {
-	model, path    string
+	model, path string
+	// body is the request in memory, or upload the request in a spool file
+	// (jobs_spool.go), which the job middleware removes once it is stored.
 	body           []byte
+	upload         *spoolFile
 	contentType    string
 	webhook        *jobWebhookIn
 	ttl            time.Duration
@@ -559,22 +586,59 @@ type jobSubmission struct {
 
 // jobsMiddleware turns a background request on a jobBackgroundPaths path, or
 // a transcription that asks for speakers (jobs_diarize.go), into a job; every
-// other request reaches next unchanged.
+// other request reaches next unchanged. A large upload is spooled to disk to
+// look for a job in (jobs_spool.go); one that is not a job reaches next in
+// memory, as before, and every spool file is removed by the time this returns.
 func (p *Proxy) jobsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || !jobBackgroundPaths[r.URL.Path] {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if r.URL.Path == pathAudioTranscriptions && p.maybeDiarizeJob(w, r) {
+		up, over, err := p.spoolUpload(r)
+		defer up.remove()
+		if err != nil {
+			validation.WriteBadRequest(w, err.Error())
 			return
 		}
-		sub, background, err := readBackgroundRequest(r)
+		if over {
+			// Too large to be a job, as an unspooled body over the read
+			// limit is: the synchronous path gets it, read from the file and
+			// then the connection.
+			if prefersAsync(r) {
+				if p.jobsGate(w, r) {
+					validation.WriteBadRequest(w, fmt.Sprintf("request body over %d bytes", p.jobs.spoolReadLimit()))
+				}
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path == pathAudioTranscriptions && p.maybeDiarizeJob(w, r, up) {
+			return
+		}
+		var sub jobSubmission
+		var background bool
+		if up != nil {
+			sub, background, err = p.readSpooledBackgroundRequest(r, up)
+			defer sub.upload.remove()
+		} else {
+			sub, background, err = readBackgroundRequest(r)
+		}
 		if !background {
+			if err := handBack(r, up, false); err != nil {
+				validation.WriteBadRequest(w, "reading request body: "+err.Error())
+				return
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
 		if !p.jobsGate(w, r) {
+			return
+		}
+		if errors.Is(err, errSpoolFull) {
+			w.Header().Set("Retry-After", "30")
+			validation.WriteError(w, http.StatusServiceUnavailable, err.Error(), validation.ErrorTypeServiceUnavailable, codeJobSpoolFull)
 			return
 		}
 		if err != nil {
@@ -592,6 +656,51 @@ func (p *Proxy) jobsMiddleware(next http.Handler) http.Handler {
 		sub.qosClass = r.Header.Get(headerQoS)
 		p.submitJob(w, r, sub)
 	})
+}
+
+// readSpooledBackgroundRequest is readBackgroundRequest for an upload the job
+// middleware spooled: a multipart form (its fields are read from the file) or
+// a body of another type that asks to run async. JSON is never spooled. The
+// submission's upload is the spooled file, or a copy without the background
+// field; up stays the caller's to remove.
+func (p *Proxy) readSpooledBackgroundRequest(r *http.Request, up *spoolFile) (jobSubmission, bool, error) {
+	ct := r.Header.Get("Content-Type")
+	mediaType, params, _ := mime.ParseMediaType(ct)
+	async := prefersAsync(r)
+	sub := jobSubmission{path: r.URL.Path, contentType: ct, model: r.Header.Get("X-Model-ID")}
+	if mediaType != "multipart/form-data" {
+		if !async {
+			return jobSubmission{}, false, nil
+		}
+		sub.upload = up
+		return sub, true, nil
+	}
+	boundary := params["boundary"]
+	if boundary == "" {
+		return sub, async, errors.New("multipart body without a boundary")
+	}
+	fields, err := spoolMultipartFields(up, boundary)
+	if err != nil {
+		return sub, async, fmt.Errorf("reading multipart body: %w", err)
+	}
+	if sub.model == "" {
+		sub.model = lastField(fields, "model")
+	}
+	v := strings.ToLower(lastField(fields, "background"))
+	background := v == "true" || v == "1"
+	if _, present := fields["background"]; !background || !present {
+		if !async {
+			return jobSubmission{}, false, nil
+		}
+		sub.upload = up
+		return sub, true, nil
+	}
+	stripped, err := p.stripSpooledBackground(r.Context(), up, boundary)
+	if err != nil {
+		return sub, true, err
+	}
+	sub.upload = stripped
+	return sub, true, nil
 }
 
 // prefersAsync reports an RFC 7240 "Prefer: respond-async".
@@ -837,29 +946,47 @@ func (p *Proxy) createJob(w http.ResponseWriter, r *http.Request, sub jobSubmiss
 		job.Annotations[k] = v
 	}
 	mediaType, _, _ := mime.ParseMediaType(sub.contentType)
-	if mediaType == "application/json" && len(sub.body) <= maxInlineJobRequestBytes {
+	size := int64(len(sub.body))
+	if sub.upload != nil {
+		size = sub.upload.size
+	}
+	if mediaType == "application/json" && sub.upload == nil && size <= maxInlineJobRequestBytes {
 		job.Spec.Request = &apiextensionsv1.JSON{Raw: sub.body}
 		job.Spec.ContentType = ""
 	} else {
-		if limit := p.jobs.cfg.MaxInputBytes; limit > 0 && int64(len(sub.body)) > limit {
+		if limit, setting := p.jobs.inputLimit(sub.contentType); limit > 0 && size > limit {
+			why := "a JSON request is read whole while its lane reads it; send smaller requests"
+			if setting == "FLEXINFER_JOBS_MAX_INPUT_BYTES" {
+				why = "send smaller or compressed media"
+			}
 			validation.WriteError(w, http.StatusRequestEntityTooLarge,
-				fmt.Sprintf("the job's request is %d bytes and this proxy stores at most %d (FLEXINFER_JOBS_MAX_INPUT_BYTES): "+
-					"a job's input is held in the proxy's memory while its lane reads it; send smaller or compressed media",
-					len(sub.body), limit),
+				fmt.Sprintf("the job's request is %d bytes and this proxy stores at most %d (%s): %s", size, limit, setting, why),
 				validation.ErrorTypeInvalidRequest, codeJobInputTooLarge)
 			return nil, false
 		}
-		sum := sha256.Sum256(sub.body)
-		digest := hex.EncodeToString(sum[:])
+		var body io.ReadSeeker
+		var digest string
+		if sub.upload != nil {
+			dropSpoolCache(sub.upload.file)
+			b, err := sub.upload.body()
+			if err != nil {
+				validation.WriteInternalError(w, "storing job input: "+err.Error())
+				return nil, false
+			}
+			body, digest = b.file, sub.upload.sum()
+		} else {
+			sum := sha256.Sum256(sub.body)
+			body, digest = bytes.NewReader(sub.body), hex.EncodeToString(sum[:])
+		}
 		uri, err := p.jobs.cfg.Store.Put(ctx, jobObjectKey(p.namespace, name, jobStoredInputPrefix+jobStoredBodyInput),
-			bytes.NewReader(sub.body), int64(len(sub.body)), digest, sub.contentType)
+			body, size, digest, sub.contentType)
 		if err != nil {
 			slog.Warn("job input store failed", "job", name, "error", err)
 			validation.WriteInternalError(w, "storing job input: "+err.Error())
 			return nil, false
 		}
 		job.Spec.InputRefs = []aiv1alpha2.InferenceJobObject{{
-			Name: jobStoredBodyInput, URI: uri, ContentType: sub.contentType, Bytes: int64(len(sub.body)), SHA256: digest,
+			Name: jobStoredBodyInput, URI: uri, ContentType: sub.contentType, Bytes: size, SHA256: digest,
 		}}
 	}
 	if wh := sub.webhook; wh != nil && wh.URL != "" {
