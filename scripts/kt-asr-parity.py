@@ -23,6 +23,8 @@ transcript. The gate, every check must pass:
   wer_parity         WER(candidate) <= 1.10 x WER(baseline), both against the
                      reference, same normalization (case, punctuation, digits,
                      fillers, a few spelling pairs)
+  no_repetition_loop the candidate does not repeat one segment more than
+                     --max-repeat times in a row
   field_language     `language` sets the language the answer reports
   field_prompt       `prompt` changes the transcript (or yields --prompt-expect)
   field_temperature  temperature=0 repeats exactly; temperature=1 differs
@@ -33,6 +35,13 @@ transcript. The gate, every check must pass:
                      timestamps without verbose_json is refused
   refuse_hotwords    `hotwords` answers 400 unsupported_parameter
   refuse_unknown     an unknown field answers 400 unsupported_parameter
+
+One check is reported and does not gate:
+
+  baseline_usable    the baseline does not loop either. CPU faster-whisper looped
+                     on an AMI clip in three settings on 2026-12-01 (WER 71-305 %);
+                     wer_parity against a looping baseline is met for nothing, so
+                     the verdict then needs a reading of the candidate's own WER
 
 Send the whole fixture to the lane's Service (--asr-url), not through the proxy:
 a 60-minute WAV is 115 MB and the proxy holds an upload in memory. The field
@@ -165,6 +174,47 @@ def parity_check(candidate, baseline, bar=RELATIVE_WER_BAR):
         "detail": "candidate WER %.2f %%, baseline %.2f %%, bar %.2f %% (%.0f %% relative)"
         % (100 * candidate["wer"], 100 * baseline["wer"], 100 * limit, 100 * (bar - 1)),
     }
+
+
+def longest_repeat(doc):
+    """(run length, text) of the longest run of identical consecutive segments."""
+    best, best_text, run, last = 0, "", 0, None
+    for seg in (doc or {}).get("segments") or []:
+        text = (seg.get("text") or "").strip()
+        if not text:
+            continue
+        run = run + 1 if text == last else 1
+        last = text
+        if run > best:
+            best, best_text = run, text
+    return best, best_text
+
+
+def repetition_check(candidate_doc, limit):
+    run, text = longest_repeat(candidate_doc)
+    return {
+        "name": "no_repetition_loop",
+        "pass": run <= limit,
+        "detail": f"candidate: longest run {run} x {text[:40]!r} (bar {limit})",
+    }
+
+
+def baseline_check(baseline_doc, limit):
+    """Not a gate: a looping baseline is the baseline's failure, but wer_parity against it says nothing."""
+    run, text = longest_repeat(baseline_doc)
+    detail = f"baseline: longest run {run} x {text[:40]!r} (bar {limit})"
+    if run > limit:
+        detail += "; the baseline looped, so wer_parity is met for nothing: read the candidate's own WER"
+    return {
+        "name": "baseline_usable",
+        "pass": run <= limit,
+        "gate": False,
+        "detail": detail,
+    }
+
+
+def verdict_of(checks):
+    return "PASS" if all(c["pass"] for c in checks if c.get("gate", True)) else "FAIL"
 
 
 def ami_reference(words_dir, meeting, start, end):
@@ -466,11 +516,26 @@ def cmd_reference(args):
 
 def cmd_score(args):
     ref = normalize(open(args.reference).read())
-    cand = wer_row(ref, text_of(json.load(open(args.candidate))))
-    base = wer_row(ref, text_of(json.load(open(args.baseline))))
-    verdict = parity_check(cand, base)
-    print(json.dumps({"candidate": cand, "baseline": base, "check": verdict}, indent=1))
-    return 0 if verdict["pass"] else 1
+    cand_doc, base_doc = json.load(open(args.candidate)), json.load(open(args.baseline))
+    cand = wer_row(ref, text_of(cand_doc))
+    base = wer_row(ref, text_of(base_doc))
+    checks = [
+        parity_check(cand, base),
+        repetition_check(cand_doc, args.max_repeat),
+        baseline_check(base_doc, args.max_repeat),
+    ]
+    print(
+        json.dumps(
+            {
+                "candidate": cand,
+                "baseline": base,
+                "checks": checks,
+                "verdict": verdict_of(checks),
+            },
+            indent=1,
+        )
+    )
+    return 0 if verdict_of(checks) == "PASS" else 1
 
 
 def cmd_run(args):
@@ -545,7 +610,8 @@ def cmd_run(args):
         t0 = time.monotonic()
         status, base_doc, raw = transcribe(
             args.baseline_url,
-            [("model", args.baseline_model), ("response_format", "verbose_json"), ("language", args.language)],
+            [("model", args.baseline_model), ("response_format", "verbose_json"), ("language", args.language)]
+            + [tuple(f.split("=", 1)) for f in args.baseline_field],
             audio, args.baseline_timeout,
         )  # fmt: skip
         summary["baseline_s"] = round(time.monotonic() - t0, 1)
@@ -557,14 +623,27 @@ def cmd_run(args):
     log("baseline WER %.2f %%" % (100 * base["wer"]))
     summary["baseline"] = base
     checks.append(parity_check(cand, base))
+    checks.append(repetition_check(cand_doc, args.max_repeat))
+    checks.append(baseline_check(base_doc, args.max_repeat))
     checks.extend(field_results)
 
     summary["checks"] = checks
-    summary["verdict"] = "PASS" if all(c["pass"] for c in checks) else "FAIL"
+    summary["verdict"] = verdict_of(checks)
+    summary["warnings"] = [
+        c["name"] for c in checks if not c["pass"] and not c.get("gate", True)
+    ]
     json.dump(summary, open(os.path.join(args.out, "summary.json"), "w"), indent=1)
     for c in checks:
-        log("%-22s %s  %s" % (c["name"], "pass" if c["pass"] else "FAIL", c["detail"]))
-    log(f"verdict {summary['verdict']}")
+        state = "pass" if c["pass"] else ("FAIL" if c.get("gate", True) else "WARN")
+        log("%-22s %s  %s" % (c["name"], state, c["detail"]))
+    log(
+        f"verdict {summary['verdict']}"
+        + (
+            f" (warnings: {', '.join(summary['warnings'])})"
+            if summary["warnings"]
+            else ""
+        )
+    )
     return 0 if summary["verdict"] == "PASS" else 1
 
 
@@ -590,6 +669,7 @@ def main(argv=None):
     score.add_argument("--reference", required=True)
     score.add_argument("--candidate", required=True)
     score.add_argument("--baseline", required=True)
+    score.add_argument("--max-repeat", type=int, default=25)
     score.set_defaults(func=cmd_score)
 
     run = sub.add_parser("run", help="transcribe, score and run the field checks")
@@ -629,6 +709,14 @@ def main(argv=None):
     run.add_argument("--expect-vad", choices=("yes", "no", "auto"), default="auto")
     run.add_argument("--candidate-field", action="append", default=[], metavar="NAME=VALUE",
                      help="extra field for the candidate's fixture run, e.g. vad_filter=true")  # fmt: skip
+    run.add_argument("--baseline-field", action="append", default=[], metavar="NAME=VALUE",
+                     help="extra field for the baseline's fixture run, as the consumers send it, e.g. vad_filter=true")  # fmt: skip
+    run.add_argument(
+        "--max-repeat",
+        type=int,
+        default=25,
+        help="longest run of one repeated segment a transcript may have",
+    )
     run.add_argument("--field-clip-s", type=float, default=60.0)
     run.add_argument("--vad-gap-s", type=float, default=15.0)
     run.add_argument("--skip-fields", action="store_true")

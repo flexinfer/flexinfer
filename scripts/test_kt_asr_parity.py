@@ -108,6 +108,35 @@ class Scoring(unittest.TestCase):
         self.assertFalse(ktasr.parity_check({"wer": 0.221}, base)["pass"])
         self.assertTrue(ktasr.parity_check({"wer": 0.150}, base)["pass"])
 
+    def test_a_looping_candidate_fails_and_a_looping_baseline_warns(self):
+        talk = {
+            "segments": [
+                {"text": " Yeah."},
+                {"text": " Okay."},
+                {"text": " Yeah."},
+                {"text": ""},
+                {"text": " Yeah."},
+            ]
+        }
+        loop = {"segments": [{"text": " Hi."}] + [{"text": " 0455565."}] * 40}
+        self.assertEqual(ktasr.longest_repeat(talk), (2, "Yeah."))
+        self.assertEqual(ktasr.longest_repeat(loop), (40, "0455565."))
+        self.assertTrue(ktasr.repetition_check(talk, 25)["pass"])
+        self.assertFalse(ktasr.repetition_check(loop, 25)["pass"])
+        warn = ktasr.baseline_check(loop, 25)
+        self.assertFalse(warn["pass"])
+        self.assertFalse(warn["gate"])
+        self.assertIn("longest run 40", warn["detail"])
+        self.assertEqual(
+            ktasr.verdict_of([ktasr.repetition_check(talk, 25), warn]), "PASS"
+        )
+        self.assertEqual(
+            ktasr.verdict_of(
+                [ktasr.repetition_check(loop, 25), ktasr.baseline_check(talk, 25)]
+            ),
+            "FAIL",
+        )
+
     def test_wer_row(self):
         row = ktasr.wer_row("we ship on friday".split(), "We ship on, um, Monday!")
         self.assertEqual(
