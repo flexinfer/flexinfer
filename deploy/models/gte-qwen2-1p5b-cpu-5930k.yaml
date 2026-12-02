@@ -41,7 +41,11 @@ spec:
     coldStartTimeout: 5m
   config:
     ggufFile: gte-Qwen2-1.5B-instruct-Q8_0.gguf
-    contextSize: 1024
+    # Same shape as the radeonvii twin, so a rerouted request meets the same
+    # window (see gte-qwen2-1p5b-radeonvii.yaml).
+    contextSize: 4096
+    parallel: 4
+    maxInputTokens: 1023
     nGPULayers: 0
     batchSize: 2048
     ubatchSize: 512

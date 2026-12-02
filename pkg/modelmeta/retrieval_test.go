@@ -1,11 +1,15 @@
 package modelmeta
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/yaml"
 
 	aiv1alpha2 "github.com/flexinfer/flexinfer/api/v1alpha2"
 )
@@ -88,4 +92,22 @@ func TestCapabilitiesOfARetrievalLane(t *testing.T) {
 	assert.Equal(t, chatPaths, c.ServePaths)
 	assert.Zero(t, c.MaxInputTokens)
 	assert.Zero(t, c.MaxBatch)
+}
+
+// The embedding lanes as deployed: the descriptor's limits are the ones the
+// engine was measured at (row gfx906-embed-window-2026-12-01), and gte has a
+// context per slot, which is what lets it truncate.
+func TestDeployedEmbeddingLanes(t *testing.T) {
+	for file, want := range map[string]RetrievalLimits{
+		"bge-radeonvii.yaml":                {MaxInputTokens: 512, MaxBatch: 2048, Truncate: true},
+		"gte-qwen2-1p5b-radeonvii.yaml":     {MaxInputTokens: 1023, MaxBatch: 2048, Truncate: true},
+		"gte-qwen2-1p5b-cpu-5930k.yaml":     {MaxInputTokens: 1023, MaxBatch: 2048, Truncate: true},
+		"qwen3-embedding-4b-radeonvii.yaml": {MaxInputTokens: 4095, MaxBatch: 2048, Truncate: true},
+	} {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "models", file))
+		require.NoError(t, err)
+		var m aiv1alpha2.Model
+		require.NoError(t, yaml.Unmarshal(raw, &m), file)
+		assert.Equal(t, want, ResolveRetrievalLimits(&m.Spec), file)
+	}
 }
