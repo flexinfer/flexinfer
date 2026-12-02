@@ -10,7 +10,8 @@
 #   ssh -f cblevins-radeonvii 'cd ~/kt-tts && nohup ./kt-tts-stream.sh run-$(date -u +%H%M) > run.log 2>&1'
 #
 # Phases, smallest first. PHASES picks them (default: all), e.g. PHASES="0" for the preflight only.
-#   0  preflight, no load: lanes Ready, decode lane named, queues, kernel log
+#   0  preflight, no load: both Models Ready, the proxy serves the lane as a speech lane, queues,
+#      kernel log
 #   b  baseline only (not in the default set): gte probed for four 60 s windows with no speech,
 #      to see whether its p95 is steady enough to read B3 at all
 #   1  canary: one two-word request
@@ -43,6 +44,7 @@ PHASES=${PHASES:-0 1 2 3 4 5}
 OFF_SECONDS=${OFF_SECONDS:-60}
 VOICE_LOOP=${VOICE_LOOP:-$HERE/voice-loop}
 TOOLS="python3 -I $HERE/kt-tts-stream.py"
+KUBECTL=${KUBECTL:-sudo -n k3s kubectl}
 ABORT=$HERE/abort
 SENTENCE='The quick brown fox jumps over the lazy dog, and then it trots home along the quiet river before dusk.'
 
@@ -113,18 +115,23 @@ O0=$(oversubscribed)
 
 if want 0; then
 	echo "== phase 0: preflight (no load)"
-	curl -sf -m 10 "$PROXY/v1/models/$SPEECH_MODEL" >"$OUT/descriptor.json"
-	DECODE_MODEL=$(python3 -I - "$OUT/descriptor.json" "$PROXY" <<'PY'
-import json, sys, urllib.request
-d = json.load(open(sys.argv[1]))["flexinfer"]
-speech = d.get("speech")
-assert speech, "not a speech lane: no flexinfer.speech in its descriptor (is the lane MR applied?)"
-assert d["ready"], f"speech lane is not Ready (phase {d['phase']})"
-dec = json.load(urllib.request.urlopen(f"{sys.argv[2]}/v1/models/{speech['decode_model']}", timeout=10))["flexinfer"]
-assert dec["ready"], f"decode lane {speech['decode_model']} is not Ready (phase {dec['phase']})"
-print(speech["decode_model"])
-PY
-	)
+	# The lanes are read from their Models on the node, not from GET /v1/models/{name}: both are
+	# de-advertised (spec.litellm.enabled false), and the proxy answers 404 for such a lane's
+	# descriptor even while it serves.
+	$KUBECTL -n flexinfer-system get models.ai.flexinfer "$SPEECH_MODEL" -o json >"$OUT/speech-model.json"
+	DECODE_MODEL=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["metadata"].get("annotations", {}).get("flexinfer.ai/speech-decode-model", ""))' "$OUT/speech-model.json")
+	[ -n "$DECODE_MODEL" ] || { echo "ABORT: $SPEECH_MODEL has no flexinfer.ai/speech-decode-model annotation: the lane MR is not applied"; exit 2; }
+	$KUBECTL -n flexinfer-system get models.ai.flexinfer "$DECODE_MODEL" -o json >"$OUT/decode-model.json"
+	for f in speech-model decode-model; do
+		phase=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status", {}).get("phase", ""))' "$OUT/$f.json")
+		[ "$phase" = Ready ] || { echo "ABORT: $f is $phase, not Ready"; exit 2; }
+	done
+	# The live proxy must see the lane as a speech lane. A voice it does not have is refused before
+	# any lane is called, so this generates nothing.
+	code=$(curl -s -m 10 "$PROXY/v1/audio/speech" -H 'Content-Type: application/json' \
+		-d "{\"model\":\"$SPEECH_MODEL\",\"input\":\"x\",\"voice\":\"kt-preflight\"}" |
+		python3 -I -c 'import json,sys; print((json.load(sys.stdin).get("error") or {}).get("code", ""))' 2>/dev/null || true)
+	[ "$code" = voice_not_found ] || { echo "ABORT: the proxy does not serve $SPEECH_MODEL as a speech lane (expected 400 voice_not_found, got ${code:-another answer})"; exit 2; }
 	echo "speech lane $SPEECH_MODEL, decode lane $DECODE_MODEL, compute queues $Q0, oversubscribed lines $O0"
 	[ "$Q0" -le 21 ] || { echo "ABORT: the card holds $Q0 compute queues before the run; expected 18 with every on-demand lane idle"; exit 2; }
 	python3 -I - "$OUT/meta.json" "$SPEECH_MODEL" "$DECODE_MODEL" "$O0" "$Q0" $TOLERATED <<'PY'
@@ -193,7 +200,7 @@ if want 5; then
 fi
 stop_children
 
-python3 -I - "$OUT/meta.json" "$(oversubscribed)" "$(sudo -n k3s kubectl -n flexinfer-system get deploy flexinfer-proxy -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)" <<'PY'
+python3 -I - "$OUT/meta.json" "$(oversubscribed)" "$($KUBECTL -n flexinfer-system get deploy flexinfer-proxy -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)" <<'PY'
 import json, sys
 m = json.load(open(sys.argv[1])); m["oversubscribed_after"] = int(sys.argv[2]); m["proxy_image"] = sys.argv[3] or None
 json.dump(m, open(sys.argv[1], "w"))
