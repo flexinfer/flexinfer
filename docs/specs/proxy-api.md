@@ -72,6 +72,7 @@ parked Model answers 404 `model_parked` with the error envelope.
 | `max_input_tokens`, `max_batch`, `truncate` | embedding and rerank lanes on llama.cpp: the most tokens one input may hold, the most inputs one request may carry (`spec.config.maxBatch`, default 2048), and whether `"truncate": true` is accepted. Derived from the lane's `contextSize`, `ubatchSize`, `batchSize`, `parallel` and `pooling`; `metadata.max_input_tokens` carries the same number. Omitted for other lanes. See "Retrieval input window" |
 | `structured_output` | `true` when the lane's structured-output envelope is certified and rendered (Model condition `StructuredOutput=True`, see "Structured outputs and tool calls"); omitted otherwise |
 | `diarization` | lanes that serve `/v1/audio/transcriptions`, and pyannote lanes: `{"available", "model", "code", "reason"}`, all keys present. `available` is whether `diarize=true` is accepted now, `model` the diarization lane, and `code`/`reason` what a diarize request would get otherwise (`diarization_not_certified`). Omitted for other lanes. See "Diarized transcriptions" |
+| `speech` | speech lanes (annotation `flexinfer.ai/speech-pipeline`): `{"pipeline", "voices", "default_voice", "response_formats", "sample_rate", "decode_model", "streaming", "max_input_chars"}`. `voices` are the names `POST /v1/audio/speech` accepts for this lane and `decode_model` the lane that turns its tokens into audio. Omitted for other lanes. See "Streamed speech" |
 | `limits.image` / `.video` / `.audio` | diffusers lanes: the bounds `build/server-diffusers.py` enforces for the lane's `pipelineMode`, with the defaults its `spec.config` sets (`numInferenceSteps`, `videoSize`, `videoFrames`, `videoFps`) |
 
 The diffusers bounds are fixed per pipeline mode in the server, not per Model, so they are derived
@@ -190,12 +191,32 @@ drops the field, and lanes then idle out as before.
 `FLEXINFER_JOBS_S3_{ENDPOINT,BUCKET,REGION,ACCESS_KEY,SECRET_KEY}`) or on a mounted PVC
 (`FLEXINFER_JOBS_STORE=pvc`, `FLEXINFER_JOBS_PVC_{PATH,CLAIM}`). A JSON request over 256 KiB, and
 any multipart upload, is stored the same way as input `body` and replayed verbatim. A stored input
-over `FLEXINFER_JOBS_MAX_INPUT_BYTES` (default 64 MiB) is refused at submission with 413
-`job_input_too_large`: the proxy's handler reads a request body whole, so a running job holds its
-input in the proxy's memory once (a diarize job once per step, from a copy spooled to
-`FLEXINFER_JOBS_SPOOL_DIR`), and the runner keeps the inputs of all running forwards within that
-same figure by making forwards that do not fit together take turns. An upload that is not a job is
-not limited by it. An output over
+over `FLEXINFER_JOBS_MAX_INPUT_BYTES` (default 256 MiB) is refused at submission with 413
+`job_input_too_large`; a JSON input is held to `FLEXINFER_JOBS_MAX_BUFFERED_INPUT_BYTES` (default
+64 MiB) instead, because the routing path reads JSON whole to rewrite it. An upload that is not a
+job is not limited by either.
+
+**Large inputs.** A job upload over `FLEXINFER_JOBS_SPOOL_THRESHOLD_BYTES` (default 16 MiB) that is
+not JSON (a multipart form, or another body sent with `Prefer: respond-async`) is never held in the
+proxy's memory. At submission it is written to `FLEXINFER_JOBS_SPOOL_DIR` as it arrives, its form
+fields are read from the file, and the store takes it from there. A request over the threshold that
+turns out not to be a job is read back into memory once, as before, and reaches its lane byte for
+byte. When the job runs, the runner copies the stored input (for a diarize step, the step's form)
+to a spool file and forwards it with `X-Model-ID` set, so no stage of the routing path reads it
+whole. Such a forward is sent once: the handler does not retry it after a dial failure or hold it
+for a swap replay, and the job's own retries (Retry-After, `FLEXINFER_JOBS_MAX_WAIT`) take their
+place. It is never class-routed (that applies to JSON completions). Spooled inputs keep within half
+of `FLEXINFER_JOBS_SPOOL_BYTES` (default 4 GiB, the spool volume's size); a forward waits for room,
+and a submission that finds none is read into memory as before
+(`flexinfer_jobs_spool_full_total`), or, when it needs a second copy to drop its `background`
+field, answered 503 `job_spool_full` with `Retry-After: 30`. Every spool file is removed when its
+request or attempt ends, and a starting proxy removes the files a killed one left.
+`flexinfer_jobs_spool_reserved_bytes` is the spool in use for inputs. Inputs at or under the
+threshold, and all JSON inputs, are held in memory once while their forward runs, and the runner
+keeps those within `FLEXINFER_JOBS_MAX_BUFFERED_INPUT_BYTES` by making forwards that do not fit
+together take turns.
+
+An output over
 `FLEXINFER_JOBS_MAX_OUTPUT_BYTES` (default 1 GiB), or a failed store, ends the job `incomplete`.
 Each job carries the `flexinfer.ai/job-storage` finalizer: when the job is deleted (TTL or by
 hand) the proxy deletes its stored objects first.
@@ -267,6 +288,74 @@ returned them, for clients that align themselves or score against an RTTM. Words
 lane's top-level `words` (the whispercpp runtime ingress adds them); without them they are merged
 from whisper-server's per-segment tokens (`pkg/transcript`). Runner-recorded errors add
 `transcript_unusable` to those of "Jobs (async)".
+
+### Streamed speech
+
+`POST /v1/audio/speech` with the OpenAI Speech body. When `model` names a speech lane (a Model, an
+alias or a service label), the proxy runs the lane's token stream and the audio decode as one
+pipeline and writes audio as it is decoded. Any other `model` goes to the Kokoro sibling as before
+(`FLEXINFER_KOKORO_UPSTREAM`; 503 when unset).
+
+A speech lane is an Orpheus-3B Model with these annotations; its descriptor lists the same values
+under `flexinfer.speech` (`GET /v1/models/{name}`):
+
+| Annotation | |
+|---|---|
+| `flexinfer.ai/speech-pipeline` | `orpheus-snac`, the only pipeline: Orpheus speech tokens from `/v1/completions`, decoded by SNAC 24 kHz |
+| `flexinfer.ai/speech-voices` | comma-separated voice names; the first is the default |
+| `flexinfer.ai/speech-decode-model` | the `snac` lane that serves `/v1/audio/decode` |
+| `flexinfer.ai/speech-parallel-segments` | optional, 1–4 (default 1): how many sentences of one request the lane generates at once |
+
+| Field | |
+|---|---|
+| `model` | the speech lane, an alias of it, or a service label whose Ready member is one |
+| `input` | 1–4096 characters. It is spoken a sentence or two at a time (segments of about 220 characters, 320 at most); the audio is continuous |
+| `voice` | one of the lane's voices, as a name or `{"id": "<name>"}`; the lane's default when absent. OpenAI's names (`alloy`, …) are not mapped |
+| `response_format` | `wav` (default) or `pcm`: 24 kHz mono signed 16-bit little-endian. `wav` carries a header whose two length fields are `0xFFFFFFFF`, because the length is not known when the stream starts. `mp3`, `opus`, `aac` and `flac` are refused: the proxy has no encoder for them |
+| `stream_format` | absent or `audio`. `sse` is refused |
+| `speed` | absent or `1.0` |
+| `instructions` | ignored |
+
+The response is chunked `audio/wav` or `audio/pcm;rate=24000;channels=1`, with
+`X-FlexInfer-Speech-Model` (the lane that generated), `X-FlexInfer-Speech-Decode-Model`,
+`X-FlexInfer-Speech-Sample-Rate`, and `X-FlexInfer-Activation` when the lane was cold. First audio
+needs the first three frames (256 ms of audio) plus two frames of look-ahead from the lane and one
+decode. After the body come trailers with the proxy's own account of the stream:
+
+| Trailer | |
+|---|---|
+| `X-FlexInfer-Speech-Audio-Seconds` | audio written |
+| `X-FlexInfer-Speech-Realtime-Factor` | audio seconds per second of request time, from arrival to the last byte |
+| `X-FlexInfer-Speech-First-Audio-Ms` | arrival to the first audio byte |
+| `X-FlexInfer-Speech-Min-Lead-Ms` | the least audio a listener playing from the first byte had in hand when more was written; negative means the stream fell behind |
+| `X-FlexInfer-Speech-Underruns` | writes that came after that listener had run out of audio |
+| `X-FlexInfer-Speech-Decode-Ms` | time spent in decode calls |
+
+Both halves are ordinary forwards through this proxy as the caller (their `Authorization`,
+`X-FlexInfer-QoS` and `Prefer` go along; request IDs are `<id>-tts<n>` and `<id>-snac<n>`), so each
+lane's cold start, first-byte budget, breaker and QoS seat apply as for any caller. Errors:
+
+| Status | `error.code` | When |
+|---|---|---|
+| 400 | `voice_not_found` | `voice` is not one of the lane's; the message lists them. `param` is `voice` |
+| 400 | `unsupported_response_format` | `response_format` other than `wav` or `pcm` |
+| 400 | `invalid_field_value` / `missing_required_field` | `input` empty or over 4096 characters, `speed` other than 1.0, `stream_format: sse`, a `voice` that is neither a string nor `{"id"}` |
+| as answered | as answered | before any audio is written, what either lane (or this proxy about that lane) answers is passed through unchanged: status, envelope, `Retry-After`, `X-FlexInfer-Activation`. A cold token lane and a parked decode lane both look exactly as they do to a direct caller |
+| 502 | `speech_no_audio` | the lane answered 200 without one audio frame |
+| 502 | `speech_bad_lane_response` / `no_response` | a lane's answer could not be used (an error event in the token stream, a decode that is not 24 kHz mono 16-bit WAV of the expected length), or it gave none |
+| 503 | `speech_lane_misconfigured` | the lane has no `speech-decode-model` or no `speech-voices` |
+
+A failure after audio has started cannot change the status: the connection is aborted, so the body
+ends without its terminating chunk and never looks complete. A caller that disconnects cancels the
+generation. Metrics: `flexinfer_proxy_speech_requests_total{model,outcome}`,
+`flexinfer_proxy_speech_first_audio_seconds`, `flexinfer_proxy_speech_realtime_factor`,
+`flexinfer_proxy_speech_audio_seconds_total`, `flexinfer_proxy_speech_underruns_total`.
+
+Chunks are decoded with three frames of context before and two after, which are cut off again; a
+chunk decoded alone clicks at its edges. A chunk is whatever is ready while the stream is less
+than 0.5 s ahead of a listener, and grows to at most 12 frames (1 s) once it is further ahead.
+`cmd/voice-loop -speak` is the conformance client: it times a stream against a listener who plays
+it as it arrives. Code: `internal/proxy/speech*.go`.
 
 ### `/sdapi/v1/*` (AUTOMATIC1111 image alias)
 
@@ -681,8 +770,11 @@ Every inference request resolves to one QoS class (`internal/proxy/qos.go`). Fir
    value is ignored).
 2. The caller-identity map in ConfigMap `flexinfer-proxy-qos` (chart values `proxy.qos`): first
    the sha256 of the bearer key (`apiKeys`, stored as `sha256:<hex>`), then the caller name
-   (`callers`). The caller name is the `X-FlexInfer-Caller` header, else the User-Agent's first
-   product token (`loom-mills/1.4` → `loom-mills`), lower-cased.
+   (`callers`). The caller name is the `X-FlexInfer-Caller` header when the request sets it.
+   Without the header the map is tried with the source workload first (see "Caller names from the
+   source workload" below) and the User-Agent's first product token second (`loom-mills/1.4` →
+   `loom-mills`), all lower-cased. An `X-FlexInfer-Caller` that the map does not name resolves to
+   the default; it never falls back to the workload.
 3. A LiteLLM alias suffix on the requested model: `workhorse-background` routes to `workhorse` as
    `background`, `<name>-batch` as `batch`. The suffix is honoured only when the full name is not
    itself a Model, service label, alias or LoRA adapter.
@@ -700,10 +792,93 @@ whether a request may create cold-start demand: a `background` request still act
 lane.
 
 The class labels the `request start` and `request usage` log lines (`qos_class`, `qos_source`,
-`caller`) and three metrics: `flexinfer_proxy_qos_decisions_total{class,lane,outcome}`,
+`caller`; `request start` also carries `caller_workload`) and three metrics: `flexinfer_proxy_qos_decisions_total{class,lane,outcome}`,
 `flexinfer_proxy_qos_ttft_seconds{class,lane}` (streaming completions, time to the first upstream
 byte) and `flexinfer_proxy_qos_request_duration_seconds{class,lane}`. A lane that does not enforce
 classes serves every request as before and counts it as `outcome="unenforced"`.
+
+`qos_source` is `header`, `api_key`, `caller` (the map named the header or the User-Agent token),
+`workload` (the map named the source workload), `alias` or `default`.
+
+### Caller names from the source workload
+
+No consumer sends `X-FlexInfer-Caller`, so the proxy names a request without it after the pod that
+opened the connection (`internal/proxy/caller_workload.go`). The name is
+`<namespace>/<workload>`, lower-cased, where the workload is the pod's controller with its
+generated suffix removed:
+
+| Pod controller | Workload | Example |
+|---|---|---|
+| ReplicaSet of a Deployment | the ReplicaSet without its `pod-template-hash` suffix | `ai/litellm`, `loom-mills/loom-mills-operator`, `daemon/daemon-worker` |
+| Job of a CronJob | the Job without its `-<8 or more digits>` schedule suffix | `news-analyzer/news-analyzer-summarizer-batch` |
+| Job started by hand, StatefulSet, DaemonSet, other | the controller's name | `loom-hub/qdrant` |
+| none | the pod's name | |
+
+The pod is found by the connection's peer IP in an informer cache of pods in every namespace,
+indexed by IP. The request path never calls the API server for it. Pods that are `Succeeded` or
+`Failed` are left out of the index, because the network hands their IP to new pods; when two
+running pods share an IP for a moment, the newer one is taken.
+
+| Source | Caller name | `flexinfer_proxy_caller_workload_lookups_total{result}` |
+|---|---|---|
+| `X-FlexInfer-Caller` set | the header; no lookup | `header` |
+| a running pod | `<namespace>/<workload>`, then the User-Agent token | `resolved` |
+| a host-network address (a node IP, shared by every host-network pod on it) | the User-Agent token | `host_network` |
+| any other address (another host, a pod not yet in the cache, loopback) | the User-Agent token | `unknown` |
+| no index (permission missing, `FLEXINFER_PROXY_CALLER_WORKLOAD=false`) | the User-Agent token | `disabled` |
+
+A request that reaches the proxy through LiteLLM or an ingress controller is named after that hop
+(`ai/litellm`), so it keeps the default class unless the map names that hop. That is intended:
+LiteLLM fronts the chat UIs.
+
+The cache needs `list` and `watch` on `pods` in every namespace: chart value
+`proxy.callerWorkload.enabled: true` adds the rule to ClusterRole `<fullname>-proxy`. At start the
+proxy checks both verbs with a SelfSubjectAccessReview (as it does for its Model cache) and, when
+either is denied or the informer does not sync, runs without the index: callers are named by header
+and User-Agent exactly as before.
+
+### Class routing across cards
+
+A Model annotated `flexinfer.ai/background-to: <lane>` (`internal/proxy/class_route.go`) sends its
+`background` and `batch` chat and text completions to `<lane>`, usually the same weights on another
+card, when all of these hold:
+
+- the target is `Ready` (the proxy never cold-starts it: a parked or preempted target is skipped);
+- its lane breaker is closed;
+- it serves the request's path (`flexinfer.ai/serve-paths`);
+- its context window is at least the source's (`maxModelLen` and its aliases), so any prompt the
+  source would take fits; the proxy does not count tokens;
+- it has a seat: this proxy's in-flight requests on the target are below its
+  `spec.config.maxNumSeqs`, less its interactive reserve when the target enforces classes itself.
+  The check and the forward are not atomic; two requests that arrive together can both take the
+  last seat, and the second waits in the target engine's queue.
+
+Otherwise the request stays on the source behind the source's own seat gate, as before.
+Interactive requests, the proxy-internal background workload, LoRA adapters and other paths are
+never class-routed. The target is served once; its own `background-to` is not followed.
+
+The target is served like the context-overflow and unavailable reroutes: its first-byte budget
+(`flexinfer.ai/lane-first-byte-budget`) is loaded, the body carries the target's served name, and
+its own seat gate and QoS metrics count the request under the target lane. If the target answers
+5xx or 429 before the first body byte (a drain's 503, the 502 of a pod a render preempted, the
+breaker's 504), the answer is held back and the source serves the same request at once; the client
+sees only the source's answer. A 4xx other than 429, and anything after the first byte, passes
+through.
+
+`X-FlexInfer-Class-Route` reports what happened:
+
+| Value | Meaning |
+|---|---|
+| `<source>-><target>` | served on the target |
+| `<source>-><target>;fallback=<status>` | the target failed before the first byte with `<status>`; the source served it |
+| `<source>;stayed=<reason>` | the target was skipped; the source served it |
+
+Every forwarded response carries `X-FlexInfer-Served-By: <lane>`, and the `request usage` line's
+`resolved_model` names the same lane. The counter
+`flexinfer_proxy_class_route_total{class,source,target,outcome,reason}` has `outcome` `rerouted`
+(`reason="none"`), `stayed` (`reason` one of `target_not_ready`, `target_missing`,
+`target_breaker_open`, `target_no_seat`, `target_window`, `target_path`) or `fallback` (`reason` the
+target's status, or `client_gone` when the caller left first).
 
 ### Enforcement
 

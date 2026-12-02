@@ -112,8 +112,11 @@ type jobRunner struct {
 	releasable map[string]string
 
 	// inputs is the budget for stored inputs held in memory at once
-	// (cfg.MaxInputBytes); nil when there is no limit.
+	// (cfg.MaxBufferedInputBytes); nil when there is no limit.
 	inputs *semaphore.Weighted
+	// spool is the disk budget for spooled inputs (half of cfg.SpoolBytes,
+	// jobs_spool.go); nil when there is no limit.
+	spool *semaphore.Weighted
 }
 
 func newJobRunner(p *Proxy, cfg JobsConfig) *jobRunner {
@@ -122,6 +125,14 @@ func newJobRunner(p *Proxy, cfg JobsConfig) *jobRunner {
 	}
 	if cfg.SpoolDir == "" {
 		cfg.SpoolDir = os.TempDir()
+	} else {
+		sweepSpool(cfg.SpoolDir)
+	}
+	if cfg.SpoolThreshold <= 0 {
+		cfg.SpoolThreshold = defaultJobSpoolThreshold
+	}
+	if cfg.MaxBufferedInputBytes <= 0 {
+		cfg.MaxBufferedInputBytes = cfg.MaxInputBytes
 	}
 	registerJobMetrics()
 	r := &jobRunner{
@@ -130,8 +141,11 @@ func newJobRunner(p *Proxy, cfg JobsConfig) *jobRunner {
 		running: map[string]context.CancelFunc{}, cancelled: map[string]bool{}, delivering: map[string]bool{},
 		releasable: map[string]string{},
 	}
-	if cfg.MaxInputBytes > 0 {
-		r.inputs = semaphore.NewWeighted(cfg.MaxInputBytes)
+	if cfg.MaxBufferedInputBytes > 0 {
+		r.inputs = semaphore.NewWeighted(cfg.MaxBufferedInputBytes)
+	}
+	if cfg.SpoolBytes > 1 {
+		r.spool = semaphore.NewWeighted(r.spoolBudget())
 	}
 	return r
 }
@@ -148,14 +162,16 @@ func storedInputBytes(j *aiv1alpha2.InferenceJob) int64 {
 }
 
 // holdInput waits until the runner's input budget has room for size bytes and
-// returns the release. A forward holds its job's stored input in memory once
-// (the proxy's handler reads a request body whole), so the inputs of all
-// running forwards together never exceed FLEXINFER_JOBS_MAX_INPUT_BYTES.
+// returns the release. A forward that does not stream its input holds it in
+// memory once (the proxy's handler reads such a body whole), so the inputs of
+// all those forwards together never exceed
+// FLEXINFER_JOBS_MAX_BUFFERED_INPUT_BYTES. A streamed forward holds none
+// (jobs_spool.go).
 func (r *jobRunner) holdInput(ctx context.Context, size int64) (func(), error) {
 	if r.inputs == nil || size <= 0 {
 		return func() {}, nil
 	}
-	size = min(size, r.cfg.MaxInputBytes)
+	size = min(size, r.cfg.MaxBufferedInputBytes)
 	if err := r.inputs.Acquire(ctx, size); err != nil {
 		return nil, err
 	}
@@ -496,20 +512,19 @@ func (r *jobRunner) execute(ctx context.Context, j *aiv1alpha2.InferenceJob) {
 
 	deadline := jobQueuedAt(j).Add(r.cfg.MaxWait)
 	serverErrs := 0
-	if size, limit := storedInputBytes(j), r.cfg.MaxInputBytes; limit > 0 && size > limit {
+	limit, setting := r.inputLimit(requestContentType(j))
+	if size := storedInputBytes(j); limit > 0 && size > limit {
 		// Stored under a larger limit, or by a replica with one.
 		stopHeartbeat()
 		r.finish(ctx, j.Name, aiv1alpha2.InferenceJobFailed, nil, &aiv1alpha2.InferenceJobError{
 			Code: codeJobInputTooLarge, Status: http.StatusRequestEntityTooLarge,
-			Message: fmt.Sprintf("the job's request is %d bytes and this proxy runs at most %d (FLEXINFER_JOBS_MAX_INPUT_BYTES)", size, limit),
+			Message: fmt.Sprintf("the job's request is %d bytes and this proxy runs at most %d (%s)", size, limit, setting),
 		})
 		return
 	}
 	step := r.attempt
 	if isDiarizeJob(j) {
-		run := newDiarizeRun(r, j)
-		defer run.close()
-		step = run.attempt
+		step = newDiarizeRun(r, j).attempt
 	}
 	for {
 		a, err := step(ctx, j, &progress)
@@ -592,8 +607,23 @@ func (r *jobRunner) waitToRetry(ctx context.Context, j *aiv1alpha2.InferenceJob,
 	}
 }
 
-// attempt forwards j's request once through the proxy's handler.
+// inputLimit is the largest stored input of contentType this runner stores
+// and runs, and the setting that sets it: a JSON input is read whole by the
+// routing path, so it stays within the in-memory budget.
+func (r *jobRunner) inputLimit(contentType string) (int64, string) {
+	limit, setting := r.cfg.MaxInputBytes, "FLEXINFER_JOBS_MAX_INPUT_BYTES"
+	if jsonContentType(contentType) && r.cfg.MaxBufferedInputBytes > 0 && (limit <= 0 || r.cfg.MaxBufferedInputBytes < limit) {
+		limit, setting = r.cfg.MaxBufferedInputBytes, "FLEXINFER_JOBS_MAX_BUFFERED_INPUT_BYTES"
+	}
+	return limit, setting
+}
+
+// attempt forwards j's request once through the proxy's handler. A stored
+// input over the spool threshold is streamed from disk (jobs_spool.go).
 func (r *jobRunner) attempt(ctx context.Context, j *aiv1alpha2.InferenceJob, progress *atomic.Int32) (*jobAttempt, error) {
+	if r.streamsInput(j) {
+		return r.streamedAttempt(ctx, j, progress)
+	}
 	release, err := r.holdInput(ctx, storedInputBytes(j))
 	if err != nil {
 		return &jobAttempt{}, err
@@ -616,6 +646,9 @@ type jobForward struct {
 	firstByte int32
 	// step names a pipeline step in X-Request-ID ("" for a one-step job).
 	step string
+	// model, when set, is sent as X-Model-ID: a streamed forward names its
+	// model by header, so no stage reads the body to find it (resolver.go).
+	model string
 }
 
 // serveJobForward runs a job's forward through the proxy's handler on the job
@@ -640,8 +673,14 @@ func (r *jobRunner) forward(ctx context.Context, j *aiv1alpha2.InferenceJob, f j
 	if err != nil {
 		return &jobAttempt{}, err
 	}
-	if b, ok := f.body.(*bufferedBody); ok {
+	switch b := f.body.(type) {
+	case *bufferedBody:
 		req.ContentLength = int64(len(b.data))
+	case *spooledBody:
+		req.ContentLength = b.size
+	}
+	if f.model != "" {
+		req.Header.Set("X-Model-ID", f.model)
 	}
 	requestID := fmt.Sprintf("%s-%d", j.Name, j.Status.Attempts)
 	if f.step != "" {

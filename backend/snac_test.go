@@ -63,13 +63,27 @@ func TestSNACBackendRegistrationAndCapabilities(t *testing.T) {
 			t.Errorf("SupportsGPUVendor(%q) = false, want true", vendor)
 		}
 	}
-	if b.SupportsGPUVendor(GPUVendorCPU) {
-		t.Error("SupportsGPUVendor(cpu) = true, want false")
-	}
 	if IsImageGenBackend(NameSNAC) {
 		t.Error("SNAC must not be classified as an image-generation backend")
 	}
 	if b.NeedsVolume() {
 		t.Error("NeedsVolume() = true, want false for the bundled model")
+	}
+}
+
+// A decode lane may run on CPU; its env then carries no ROCm variables.
+func TestSNACBackendSupportsCPU(t *testing.T) {
+	b := &SNACBackend{}
+	for _, v := range []GPUVendor{GPUVendorCPU, GPUVendorAMD, GPUVendorNVIDIA} {
+		if !b.SupportsGPUVendor(v) {
+			t.Errorf("SupportsGPUVendor(%q) = false, want true", v)
+		}
+	}
+	if b.SupportsGPUVendor(GPUVendorIntel) {
+		t.Error("SupportsGPUVendor(intel) = true, want false")
+	}
+	env := envMap(b.Env(&ModelSpec{GPUVendor: GPUVendorCPU}))
+	if len(env) != 2 || env["SNAC_MODEL_ID"] == "" || env["PORT"] == "" {
+		t.Errorf("CPU env = %v, want only SNAC_MODEL_ID and PORT", env)
 	}
 }

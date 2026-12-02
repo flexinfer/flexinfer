@@ -45,12 +45,22 @@ var (
 		Help: "Shared-GPU lanes the runner considered handing back after their last job, by lane and result (released, kept_interactive, not_applicable).",
 	}, []string{"lane", "result"})
 
+	jobsSpoolReservedBytes = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "flexinfer_jobs_spool_reserved_bytes",
+		Help: "Bytes of the job spool reserved for spooled inputs: uploads being submitted and inputs being forwarded (half of FLEXINFER_JOBS_SPOOL_BYTES at most).",
+	})
+	jobsSpoolFullTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "flexinfer_jobs_spool_full_total",
+		Help: "Large job uploads the spool had no room for at submission, by stage; they were read into memory or refused with job_spool_full.",
+	}, []string{"stage"})
+
 	jobMetricsOnce sync.Once
 )
 
 func registerJobMetrics() {
 	jobMetricsOnce.Do(func() {
 		prometheus.MustRegister(jobsSubmittedTotal, jobsFinishedTotal, jobsRunning, jobsQueueWaitSeconds,
-			jobsRunSeconds, jobsRetriesTotal, jobsWebhookDeliveriesTotal, jobsLaneReleasesTotal)
+			jobsRunSeconds, jobsRetriesTotal, jobsWebhookDeliveriesTotal, jobsLaneReleasesTotal,
+			jobsSpoolReservedBytes, jobsSpoolFullTotal)
 	})
 }

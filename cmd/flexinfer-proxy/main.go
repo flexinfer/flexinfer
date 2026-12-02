@@ -13,6 +13,7 @@ import (
 	"github.com/flexinfer/flexinfer/internal/proxy"
 	"github.com/flexinfer/flexinfer/pkg/memlimit"
 	"github.com/flexinfer/flexinfer/pkg/observability"
+	"k8s.io/client-go/kubernetes"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
@@ -95,6 +96,21 @@ func main() {
 	}
 
 	proxyCfg := proxy.ConfigFromEnv(k8sClient, namespace)
+
+	// Name callers from their source pod when they send no
+	// X-FlexInfer-Caller (E1, internal/proxy/caller_workload.go). Needs list
+	// and watch on pods in every namespace; without them, or with
+	// FLEXINFER_PROXY_CALLER_WORKLOAD=false, callers are named as before.
+	if callerWorkloadEnabled() {
+		cs, err := kubernetes.NewForConfig(cfg)
+		if err != nil {
+			slog.Error("caller workload index unavailable", "error", err)
+		} else if idx, err := proxy.NewPodCallerIndex(context.Background(), cs, k8sClient, informerSyncTimeout); err != nil {
+			slog.Warn("caller workload index unavailable; callers are named by header and User-Agent only", "error", err)
+		} else {
+			proxyCfg.CallerIndex = idx
+		}
+	}
 	if err := proxyCfg.Validate(); err != nil {
 		slog.Error("invalid proxy configuration", "error", err)
 		os.Exit(1)
@@ -105,4 +121,13 @@ func main() {
 		slog.Error("server failed", "error", err)
 		os.Exit(1)
 	}
+}
+
+// callerWorkloadEnabled reads FLEXINFER_PROXY_CALLER_WORKLOAD (default on).
+func callerWorkloadEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("FLEXINFER_PROXY_CALLER_WORKLOAD"))) {
+	case "0", "false", "no", "off":
+		return false
+	}
+	return true
 }

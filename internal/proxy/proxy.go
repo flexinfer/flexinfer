@@ -170,6 +170,10 @@ type Config struct {
 	QoSConfigPath string
 	// Jobs enables the async job API and runner (jobs.go).
 	Jobs JobsConfig
+	// CallerIndex names a request's caller from its source pod when it sends
+	// no X-FlexInfer-Caller (caller_workload.go). Nil keeps the User-Agent
+	// product token as the only fallback name.
+	CallerIndex *PodCallerIndex
 	// QoSQueueWait bounds how long a background or batch request waits for
 	// a seat on a lane that enforces classes before a 503 queue_full;
 	// QoSQueueDepth caps the waiters per lane (qos_gate.go).
@@ -401,6 +405,9 @@ type Proxy struct {
 	// struct-literal test proxies, which resolve every request by header,
 	// alias suffix or the interactive default.
 	qos *qosResolver
+	// callerIndex names callers from their source pod (caller_workload.go).
+	// Nil in tests and when the proxy may not watch pods.
+	callerIndex *PodCallerIndex
 
 	// Per-lane QoS seat gates and their queue bounds (qos_gate.go). Zero
 	// bounds fall back to the defaults.
@@ -454,6 +461,9 @@ type Proxy struct {
 	// a1111Dispatch serves the translated image request; nil means
 	// handleRequest. Tests replace it.
 	a1111Dispatch http.HandlerFunc
+	// speechDispatch serves a speech pipeline's lane forwards (speech.go);
+	// nil means handleRequest. Tests replace it.
+	speechDispatch http.HandlerFunc
 
 	// codebaseAnswerUpstream is the base URL of the codebase-answer read-path
 	// sibling service; empty disables the /v1/rag route (returns 503).
@@ -536,6 +546,7 @@ func New(cfg Config) *Proxy {
 			DefaultMaxTokens:    cfg.AdmissionDefaultMaxTokens,
 		},
 		qos:                     newQoSResolver(cfg.QoSConfigPath),
+		callerIndex:             cfg.CallerIndex,
 		qosQueueWait:            cfg.QoSQueueWait,
 		qosQueueDepth:           cfg.QoSQueueDepth,
 		directRuntimeEnabled:    cfg.DirectRuntimeEnabled,
@@ -754,7 +765,7 @@ func (p *Proxy) newServeMux() *http.ServeMux {
 	mux.HandleFunc("DELETE /v1/videos/{id}", p.handleDeleteVideo)
 	mux.HandleFunc("/debug/config", p.handleDebugConfig)
 	mux.HandleFunc("/diarize", p.handleDiarize)
-	mux.HandleFunc("/v1/audio/speech", p.handleSpeech)
+	mux.HandleFunc("/v1/audio/speech", p.handleAudioSpeech)
 	mux.HandleFunc("/v1/rag", p.handleCodebaseAnswer)
 	mux.HandleFunc("GET /sdapi/v1/samplers", p.handleA1111Samplers)
 	mux.HandleFunc("GET /sdapi/v1/schedulers", p.handleA1111Schedulers)
@@ -943,6 +954,13 @@ func (p *Proxy) handleRequest(w http.ResponseWriter, r *http.Request) {
 
 		// If model is ready, serve directly.
 		if m.Status.Phase == aiv1alpha2.ModelPhaseReady {
+			// Class routing (E1): a background or batch request goes to the
+			// lane's flexinfer.ai/background-to lane when that lane can take
+			// it, and comes back here if the target fails before its first
+			// byte. Never for a LoRA adapter. See class_route.go.
+			if !background && lookupName == modelName && p.routeByClass(w, r, m, bodyBytes, start) {
+				return
+			}
 			if p.rejectLane(w, r, lookupName, modelName, m.Annotations) {
 				return
 			}
