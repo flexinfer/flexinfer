@@ -1,0 +1,166 @@
+{
+  "gate": "tool_call_conformance",
+  "row": "gfx1100-5930k-workhorse-structured-outputs-2026-12-01",
+  "started_utc": "2026-12-02T23:05:49Z",
+  "finished_utc": "2026-12-02T23:12:24Z",
+  "url": "http://10.43.62.130:8000",
+  "model": "qwen38-27b-autoround-workhorse",
+  "metrics_url": "http://10.43.62.130:8000/metrics",
+  "command": "flexinfer-bench tool_call_conformance --url http://10.43.62.130:8000 --model qwen38-27b-autoround-workhorse --parity-baseline parity_code=8174a49e --row gfx1100-5930k-workhorse-structured-outputs-2026-12-01 --gpu-class gfx1100/5930k --context-length 65536 --image registry.harbor.lan/flexinfer/runtime@sha256:56367fb1b4db1f11b96dd34402946764da9d3db191e8258498c07ec17971d58e --source HF://biMEMO/Qwen3.8-27B-int4-AutoRound --rollback \"no certificate is set by the run\" --out kt-so-workhorse.json",
+  "modes": [
+    "required",
+    "named",
+    "json_schema",
+    "structured_outputs"
+  ],
+  "turns": 200,
+  "parity": {
+    "before": {
+      "parity_code": "8174a49eefc74a4e",
+      "parity_explain": "f1f04ef3adab13f7",
+      "parity_list": "61ec67b904d56556"
+    },
+    "after": {
+      "parity_code": "8174a49eefc74a4e",
+      "parity_explain": "f1f04ef3adab13f7",
+      "parity_list": "61ec67b904d56556"
+    },
+    "baseline": {
+      "parity_code": "8174a49e"
+    }
+  },
+  "constrained": {
+    "name": "constrained",
+    "turns": 200,
+    "ok": 200,
+    "parse_success": 1,
+    "taxonomy": {
+      "invalid_json": 0,
+      "request_error": 0,
+      "schema_violation": 0,
+      "truncated": 0,
+      "wrong_tool_name": 0
+    },
+    "by_mode": {
+      "json_schema": {
+        "turns": 50,
+        "ok": 50
+      },
+      "named": {
+        "turns": 50,
+        "ok": 50
+      },
+      "required": {
+        "turns": 50,
+        "ok": 50
+      },
+      "structured_outputs": {
+        "turns": 50,
+        "ok": 50
+      }
+    },
+    "expected_tool_accuracy": 1,
+    "completion_tokens": 9773,
+    "latency_p50_ms": 889,
+    "latency_p95_ms": 1370,
+    "engine": {
+      "generation_tokens": 11060,
+      "requests": 205,
+      "decode_seconds": 125.42883096821606,
+      "decode_source": "vllm:request_decode_time_seconds_sum",
+      "decode_tokens_per_s": 86.5431,
+      "spec_drafts": 3707,
+      "spec_draft_tokens": 7363,
+      "spec_accepted_tokens": 7279,
+      "pos0_acceptance": 0.9935,
+      "acceptance_rate": 0.9886,
+      "mean_acceptance_length": 2.9636,
+      "preemptions": 0
+    }
+  },
+  "unguided": {
+    "name": "unguided",
+    "turns": 200,
+    "ok": 200,
+    "parse_success": 1,
+    "taxonomy": {
+      "invalid_json": 0,
+      "request_error": 0,
+      "schema_violation": 0,
+      "truncated": 0,
+      "wrong_tool_name": 0
+    },
+    "by_mode": {
+      "json_schema": {
+        "turns": 50,
+        "ok": 50
+      },
+      "named": {
+        "turns": 50,
+        "ok": 50
+      },
+      "required": {
+        "turns": 50,
+        "ok": 50
+      },
+      "structured_outputs": {
+        "turns": 50,
+        "ok": 50
+      }
+    },
+    "expected_tool_accuracy": 1,
+    "completion_tokens": 9773,
+    "latency_p50_ms": 830,
+    "latency_p95_ms": 1316,
+    "engine": {
+      "generation_tokens": 11644,
+      "requests": 206,
+      "decode_seconds": 144.15034883655608,
+      "decode_source": "vllm:request_decode_time_seconds_sum",
+      "decode_tokens_per_s": 79.3477,
+      "spec_drafts": 3921,
+      "spec_draft_tokens": 7842,
+      "spec_accepted_tokens": 7695,
+      "pos0_acceptance": 0.9883,
+      "acceptance_rate": 0.9813,
+      "mean_acceptance_length": 2.9625,
+      "preemptions": 0
+    }
+  },
+  "checks": [
+    {
+      "name": "parse_success",
+      "status": "pass",
+      "value": "200/200",
+      "threshold": "1.0000 (every constrained turn)"
+    },
+    {
+      "name": "decode_vs_unguided",
+      "status": "pass",
+      "value": "1.091 (86.5 vs 79.3 tok/s)",
+      "threshold": "≥ 0.90"
+    },
+    {
+      "name": "pos0_acceptance",
+      "status": "pass",
+      "value": "0.9935",
+      "threshold": "≥ 0.75",
+      "detail": "unguided 0.9883"
+    },
+    {
+      "name": "greedy_parity",
+      "status": "pass",
+      "value": "parity_code 8174a49e",
+      "threshold": "before = after = baseline"
+    }
+  ],
+  "pass": true,
+  "verdict": "PASS",
+  "matrix_row": "| `gfx1100-5930k-workhorse-structured-outputs-2026-12-01` — KT-SO, feature D4 (structured-output certificate) on `qwen38-27b-autoround-workhorse` via `flexinfer-bench tool_call_conformance` | 65536 | `gfx1100/5930k` | `vllm`; structured outputs backend `auto`; 200 turns per arm, sessions of 5 | `experimental` (canary) | `registry.harbor.lan/flexinfer/runtime@sha256:56367fb1b4db1f11b96dd34402946764da9d3db191e8258498c07ec17971d58e` | `HF://biMEMO/Qwen3.8-27B-int4-AutoRound` | **PASS** (2026-12-02T23:05:49Z → 2026-12-02T23:12:24Z). Constrained 200/200 parse across required/named/json_schema/structured_outputs (no failures) [required 50/50, named 50/50, json_schema 50/50, structured_outputs 50/50], expected tool 100 %, p50/p95 889/1370 ms; unguided 200/200 parse (no failures), expected tool 100 %, p50/p95 830/1316 ms; parse_success pass 200/200; decode_vs_unguided pass 1.091 (86.5 vs 79.3 tok/s); pos0_acceptance pass 0.9935 (unguided 0.9883); greedy_parity pass parity_code 8174a49e; constrained mean acceptance length 2.96, preemptions 0 | none | `flexinfer-bench tool_call_conformance --url http://10.43.62.130:8000 --model qwen38-27b-autoround-workhorse --parity-baseline parity_code=8174a49e --row gfx1100-5930k-workhorse-structured-outputs-2026-12-01 --gpu-class gfx1100/5930k --context-length 65536 --image registry.harbor.lan/flexinfer/runtime@sha256:56367fb1b4db1f11b96dd34402946764da9d3db191e8258498c07ec17971d58e --source HF://biMEMO/Qwen3.8-27B-int4-AutoRound --rollback \"no certificate is set by the run\" --out kt-so-workhorse.json` | no certificate is set by the run | `.loom/10-research-gfx1100-gfx906-next-differentiators-2026-10-31.md` §6.4 and brief D4 | `promote` (set the `vllm/structured-outputs` certificate for this image) |",
+  "pass_rule": {
+    "decode_vs_unguided": "constrained decode tok/s ≥ 0.90 × unguided",
+    "greedy_parity": "unconstrained greedy hashes unchanged (before = after = baseline)",
+    "parse_success": "100 % of constrained turns parse and validate",
+    "pos0_acceptance": "constrained MTP position-0 acceptance ≥ 0.75"
+  }
+}

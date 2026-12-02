@@ -1,0 +1,103 @@
+{
+  "probe": "vllm-structured-outputs",
+  "url": "http://10.43.62.130:8000",
+  "model": "qwen38-27b-autoround-workhorse",
+  "started_utc": "2026-12-02T23:15:14Z",
+  "verdict": "PASS",
+  "results": [
+    {
+      "probe": "unguided",
+      "kind": "control",
+      "status": 200,
+      "satisfied": false,
+      "content": "Hello!",
+      "tool_calls": [],
+      "finish_reason": "stop",
+      "completion_tokens": 3,
+      "seconds": 0.255,
+      "error": null
+    },
+    {
+      "probe": "json_schema_strict",
+      "kind": "forced",
+      "status": 200,
+      "satisfied": true,
+      "content": "{\n  \"code\": \"QUUX-7781\",\n  \"n\": 42\n}",
+      "tool_calls": [],
+      "finish_reason": "stop",
+      "completion_tokens": 29,
+      "seconds": 0.771,
+      "error": null
+    },
+    {
+      "probe": "structured_outputs_choice",
+      "kind": "forced",
+      "status": 200,
+      "satisfied": true,
+      "content": "alpha-zulu",
+      "tool_calls": [],
+      "finish_reason": "stop",
+      "completion_tokens": 8,
+      "seconds": 0.406,
+      "error": null
+    },
+    {
+      "probe": "structured_outputs_regex",
+      "kind": "forced",
+      "status": 200,
+      "satisfied": true,
+      "content": "ZX-0904-QQ",
+      "tool_calls": [],
+      "finish_reason": "stop",
+      "completion_tokens": 10,
+      "seconds": 0.468,
+      "error": null
+    },
+    {
+      "probe": "tool_choice_auto",
+      "kind": "control",
+      "status": 200,
+      "satisfied": false,
+      "content": "Four",
+      "tool_calls": [],
+      "finish_reason": "stop",
+      "completion_tokens": 2,
+      "seconds": 0.363,
+      "error": null
+    },
+    {
+      "probe": "tool_choice_required",
+      "kind": "forced",
+      "status": 200,
+      "satisfied": true,
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "lookup_ticket",
+          "arguments": "{\"ticket_id\": \"2+2\"}"
+        }
+      ],
+      "finish_reason": "tool_calls",
+      "completion_tokens": 30,
+      "seconds": 0.763,
+      "error": null
+    },
+    {
+      "probe": "tool_choice_named",
+      "kind": "forced",
+      "status": 200,
+      "satisfied": true,
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "lookup_ticket",
+          "arguments": "{\"ticket_id\": \"2+2\"}"
+        }
+      ],
+      "finish_reason": "stop",
+      "completion_tokens": 30,
+      "seconds": 0.745,
+      "error": null
+    }
+  ]
+}
