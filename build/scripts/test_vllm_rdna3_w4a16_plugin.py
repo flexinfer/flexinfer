@@ -89,6 +89,9 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(plugin.vllm_release("0.32.0"), "0.32.0")
         self.assertIn("0.33.0", plugin.SUPPORTED_VLLM)
         self.assertIn("0.32.0", plugin.SUPPORTED_VLLM)
+        # E5: 0.34.0's q_gemm_rdna3.cu, qdq_4_rdna3.cuh and op schema equal
+        # 0.33.0's (upstream tag v0.34.0, read 2026-12-02).
+        self.assertIn("0.34.0", plugin.SUPPORTED_VLLM)
 
     def test_active_cuda_kernel(self):
         torch, _ = fake_torch()
@@ -173,9 +176,9 @@ class RegisterTest(unittest.TestCase):
         self.assertIn("is now registered at x:1 [kernel]", text)
 
     def test_unsupported_release_prints_and_skips(self):
-        text, install = self._register(self._fake_vllm(release="0.34.0"))
+        text, install = self._register(self._fake_vllm(release="0.35.0"))
         install.assert_not_called()
-        self.assertIn("ignored: vLLM 0.34.0", text)
+        self.assertIn("ignored: vLLM 0.35.0", text)
 
     def test_not_gfx1100_prints_and_skips(self):
         text, install = self._register(self._fake_vllm(gfx1100=False))

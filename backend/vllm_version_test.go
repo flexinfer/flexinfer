@@ -83,6 +83,11 @@ func TestValidateVLLMConfig(t *testing.T) {
 		{name: "fractional prefill interval", cfg: map[string]any{"vllmVersion": "0.33.0", "prefillScheduleInterval": 2.5}, wantErr: "must be a whole number of 1 or more"},
 		{name: "quoted prefill interval", cfg: map[string]any{"vllmVersion": "0.33.0", "prefillScheduleInterval": "4"}, wantErr: "must be a whole number of 1 or more"},
 		{name: "unreadable release wins over the interval", cfg: map[string]any{"vllmVersion": "latest", "prefillScheduleInterval": 4.0}, wantErr: `spec.config.vllmVersion "latest" is not a vLLM release`},
+		{name: "extensible KV cache off on 0.34", cfg: map[string]any{"vllmVersion": "0.34.0", "extensibleKVCache": false}},
+		{name: "extensible KV cache on a later release", cfg: map[string]any{"vllmVersion": "0.35.0", "extensibleKVCache": true}},
+		{name: "extensible KV cache on 0.33", cfg: map[string]any{"vllmVersion": "0.33.0", "extensibleKVCache": false}, wantErr: `spec.config.extensibleKVCache needs spec.config.vllmVersion "0.34.0" or later`},
+		{name: "extensible KV cache without a release", cfg: map[string]any{"extensibleKVCache": false}, wantErr: "extensibleKVCache needs spec.config.vllmVersion"},
+		{name: "quoted extensible KV cache", cfg: map[string]any{"vllmVersion": "0.34.0", "extensibleKVCache": "false"}, wantErr: "spec.config.extensibleKVCache must be true or false"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -387,6 +392,36 @@ func TestVLLMBackendArgs_PrefillScheduleInterval(t *testing.T) {
 			}
 			if got != tt.want {
 				t.Fatalf("--prefill-schedule-interval = %q, want %q (args %v)", got, tt.want, args)
+			}
+		})
+	}
+}
+
+func TestVLLMBackendArgs_ExtensibleKVCache(t *testing.T) {
+	b := &VLLMBackend{}
+	for _, tt := range []struct {
+		name string
+		cfg  map[string]any
+		want []string // the flags that must render; nil means neither
+	}{
+		{name: "off on 0.34", cfg: map[string]any{"vllmVersion": "0.34.0", "extensibleKVCache": false}, want: []string{"--no-enable-extensible-kv-cache"}},
+		{name: "on on 0.34", cfg: map[string]any{"vllmVersion": "0.34.0", "extensibleKVCache": true}, want: []string{"--enable-extensible-kv-cache"}},
+		{name: "unset on 0.34 leaves vLLM's default", cfg: map[string]any{"vllmVersion": "0.34.0"}},
+		// ValidateVLLMConfig refuses these two; the renderer still must not
+		// emit a flag the server does not have.
+		{name: "0.33 lane", cfg: map[string]any{"vllmVersion": "0.33.0", "extensibleKVCache": false}},
+		{name: "no declared release", cfg: map[string]any{"extensibleKVCache": false}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			args := b.Args(&ModelSpec{Model: "test-model", Config: tt.cfg})
+			for _, flag := range []string{"--enable-extensible-kv-cache", "--no-enable-extensible-kv-cache"} {
+				want := false
+				for _, w := range tt.want {
+					want = want || w == flag
+				}
+				if containsVLLMArg(args, flag) != want {
+					t.Errorf("%s rendered = %v, want %v (args %v)", flag, !want, want, args)
+				}
 			}
 		})
 	}

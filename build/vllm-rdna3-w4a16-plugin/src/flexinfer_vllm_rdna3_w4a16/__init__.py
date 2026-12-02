@@ -33,9 +33,11 @@ ENV = "FLEXINFER_RDNA3_W4A16"
 MODES = {"off": 0, "0": 0, "tickets": 1, "1": 1, "dot2": 2, "2": 2}
 MODE_NAMES = {0: "off", 1: "tickets", 2: "dot2"}
 # vLLM releases whose csrc/rocm/q_gemm_rdna3.cu and qdq_4_rdna3.cuh equal the
-# vendored copy's base (v0.33.0, identical to v0.32.0) and whose
+# vendored copy's base (v0.33.0, identical to v0.32.0 and v0.34.0) and whose
 # gptq_gemm_rdna3 schema matches. Any other release keeps its own kernel.
-SUPPORTED_VLLM = ("0.32.0", "0.33.0")
+# 0.34.0 is built with ROCm 10's compiler: the image build's verifier decides
+# whether the vendored copy still compiles to _rocm_C's exact code there.
+SUPPORTED_VLLM = ("0.32.0", "0.33.0", "0.34.0")
 # The file string csrc/bindings.cpp registers the override under.
 OVERRIDE_MARKER = "flexinfer_rdna3_w4a16_override"
 OP = "_rocm_C::gptq_gemm_rdna3"

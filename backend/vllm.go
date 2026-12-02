@@ -83,6 +83,16 @@ func (b *VLLMBackend) Args(spec *ModelSpec) []string {
 	if memUtil := spec.ConfigString("gpuMemoryUtilization", ""); memUtil != "" {
 		args = append(args, "--gpu-memory-utilization", memUtil)
 	}
+	// The extensible KV cache (vLLM 0.34+, on by default on CUDA and ROCm)
+	// reserves the cache's address range and sizes it from the memory free
+	// after graph capture; unset, it also moves gpu_memory_utilization's
+	// default to 1.0. extensibleKVCache: false keeps 0.33's estimate-based
+	// sizing, so a lane's certified KV pool does not move with the image.
+	// ValidateVLLMConfig refuses the key below vllmVersion 0.34.0, where the
+	// flag does not exist and the server would refuse to start.
+	if vllmVersionAtLeast(spec, vllmExtensibleKVCacheSince) {
+		args = appendVLLMBooleanOptionalArg(args, spec, "extensibleKVCache", "--enable-extensible-kv-cache", "--no-enable-extensible-kv-cache")
+	}
 
 	// Attention backend override. kvCacheCodec=turboquant promotes the managed
 	// intent into the vLLM CUSTOM path unless the manifest explicitly overrides it.
@@ -570,6 +580,11 @@ var vllmMambaCacheModeIgnoredSince = vllmRelease{0, 33, 0}
 // 0.32 images were not checked).
 var vllmPrefillScheduleIntervalSince = vllmRelease{0, 33, 0}
 
+// vllmExtensibleKVCacheSince is the first release with
+// --enable-extensible-kv-cache / --no-enable-extensible-kv-cache (read from
+// upstream tag v0.34.0, vllm/config/cache.py and vllm/engine/arg_utils.py).
+var vllmExtensibleKVCacheSince = vllmRelease{0, 34, 0}
+
 // vllmEnvRemovedSince maps VLLM_* variables the backend renders to the first
 // release whose vllm/envs.py does not define them. With
 // --fail-on-environ-validation, Platform.validate_environ refuses to start on
@@ -663,7 +678,28 @@ func ValidateVLLMConfig(cfg map[string]any) error {
 	if err := validateDeclaredVLLMVersion(cfg); err != nil {
 		return err
 	}
+	if err := validateExtensibleKVCache(cfg); err != nil {
+		return err
+	}
 	return validatePrefillScheduleInterval(cfg)
+}
+
+// validateExtensibleKVCache refuses an extensibleKVCache that is not a bool
+// and one on a lane whose declared release predates the flag.
+func validateExtensibleKVCache(cfg map[string]any) error {
+	raw, ok := cfg["extensibleKVCache"]
+	if !ok {
+		return nil
+	}
+	if _, isBool := raw.(bool); !isBool {
+		return fmt.Errorf("spec.config.extensibleKVCache must be true or false (got %v)", raw)
+	}
+	since := vllmExtensibleKVCacheSince
+	declared, _ := cfg["vllmVersion"].(string)
+	if v, err := parseVLLMVersion(declared); declared == "" || err != nil || !v.atLeast(since) {
+		return fmt.Errorf("spec.config.extensibleKVCache needs spec.config.vllmVersion \"%s\" or later: --enable-extensible-kv-cache first exists there, and an older server would refuse the flag", since)
+	}
+	return nil
 }
 
 // validatePrefillScheduleInterval refuses a prefillScheduleInterval that is
