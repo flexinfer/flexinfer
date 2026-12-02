@@ -86,7 +86,7 @@
         "gfx1100",
         "gfx906"
       ],
-      "latest_evidence_date": "2026-11-25",
+      "latest_evidence_date": "2026-12-01",
       "evidence": [
         "gemma4-26b-a4b-gptq",
         "gemma4-26b-a4b-gptq-22k",
@@ -275,11 +275,11 @@
       "gpu_class": "gfx1100",
       "decision": "pass",
       "evidenced": true,
-      "evidence": ".loom/60-validation-matrix.md#gfx1100-xtx-fp8-upcast-gfx11-only-revalidation-2026-11-29",
+      "evidence": ".loom/60-validation-matrix.md#gfx1100-5930k-workhorse-structured-outputs-2026-12-01",
       "validation_rows": [
-        "gfx1100-xtx-fp8-upcast-gfx11-only-revalidation-2026-11-29"
+        "gfx1100-5930k-workhorse-structured-outputs-2026-12-01"
       ],
-      "date": "2026-11-29",
+      "date": "2026-12-01",
       "source": "deploy/gpuprofiles/gfx1100.yaml"
     },
     {
@@ -1370,7 +1370,7 @@
       "modality": "chat",
       "decision": "pass",
       "evidenced": true,
-      "evidence": ".loom/60-validation-matrix.md#gfx1100-5930k-workhorse-prefill-sched-2026-11-25",
+      "evidence": ".loom/60-validation-matrix.md#gfx1100-5930k-workhorse-structured-outputs-2026-12-01",
       "validation_rows": [
         "gfx1100-class-routing-2026-12-01",
         "gfx1100-5930k-workhorse-structured-outputs-2026-12-01",
@@ -1383,7 +1383,7 @@
         "xtx-workhorse-v033-promotion-2026-11-05",
         "workhorse-vllm-v032-2026-10-25"
       ],
-      "date": "2026-11-25",
+      "date": "2026-12-01",
       "source": "deploy/models/qwen38-27b-autoround-workhorse.yaml"
     },
     {
@@ -1953,9 +1953,9 @@
       "nodes": [
         "5930k"
       ],
-      "decision": "pending",
+      "decision": "pass",
       "title": "KT-SO re-run on the image the workhorse runs: phase S of row xtx-workhorse-v033-promotion-2026-11-05, which never ran (December round brief E0). Question: do KT-SO's four bars and its seven forced…",
-      "evidenced": false,
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx1100-5930k-workhorse-structured-outputs-2026-12-01",
       "date": "2026-12-01",
       "source": ".loom/60-validation-matrix.md"
