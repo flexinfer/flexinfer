@@ -132,6 +132,14 @@ if want 0; then
 		-d "{\"model\":\"$SPEECH_MODEL\",\"input\":\"x\",\"voice\":\"kt-preflight\"}" |
 		python3 -I -c 'import json,sys; print((json.load(sys.stdin).get("error") or {}).get("code", ""))' 2>/dev/null || true)
 	[ "$code" = voice_not_found ] || { echo "ABORT: the proxy does not serve $SPEECH_MODEL as a speech lane (expected 400 voice_not_found, got ${code:-another answer})"; exit 2; }
+	# GitLab CI job pods run on this node and take its CPUs in bursts (load average 10-15 on
+	# 2026-12-02); the decoder runs on the same CPUs. ALLOW_CI=1 runs anyway.
+	CI_PODS=$($KUBECTL -n ci-jobs get pods --field-selector "spec.nodeName=$(hostname)" --no-headers 2>/dev/null | grep -c Running || true)
+	LOAD1=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null || echo 0)
+	if [ "$CI_PODS" -gt 0 ] && [ -z "${ALLOW_CI:-}" ]; then
+		echo "ABORT: $CI_PODS CI job pod(s) running on this node (1-minute load $LOAD1); wait for the pipelines to finish"; exit 2
+	fi
+	echo "CI job pods on the node: $CI_PODS, 1-minute load $LOAD1"
 	echo "speech lane $SPEECH_MODEL, decode lane $DECODE_MODEL, compute queues $Q0, oversubscribed lines $O0"
 	[ "$Q0" -le 21 ] || { echo "ABORT: the card holds $Q0 compute queues before the run; expected 18 with every on-demand lane idle"; exit 2; }
 	python3 -I - "$OUT/meta.json" "$SPEECH_MODEL" "$DECODE_MODEL" "$O0" "$Q0" $TOLERATED <<'PY'

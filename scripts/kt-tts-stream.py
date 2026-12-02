@@ -61,6 +61,13 @@ def _queues():
         return None
 
 
+def _load1():
+    try:
+        return float(open("/proc/loadavg").read().split()[0])
+    except Exception:
+        return None
+
+
 def _requests(proxy):
     counts = {}
     with urllib.request.urlopen(proxy + "/metrics", timeout=5) as resp:
@@ -77,7 +84,7 @@ def cmd_context(a):
     with open(a.out, "a", buffering=1) as out:
         while not _stop:
             c = time.perf_counter()
-            row = {"t": round(time.time(), 3), "queues": _queues()}
+            row = {"t": round(time.time(), 3), "queues": _queues(), "load1": _load1()}
             if time.time() - last_scrape >= a.scrape:
                 last_scrape = time.time()
                 try:
@@ -248,6 +255,10 @@ def cmd_verdict(a):
         v["b4_oversubscribed_new_lines"] = meta["oversubscribed_after"] - meta["oversubscribed_before"]
         v["b4_pass"] = v["b4_queues_max"] <= 24 and v["b4_oversubscribed_new_lines"] == 0
         v["b4_queue_count_changed"] = v["b4_queues_max"] != v["b4_queues_min"]
+    loads = [r["load1"] for r in context if r.get("load1") is not None]
+    if loads:
+        # The decoder runs on this node's CPU, beside whatever else the node is doing.
+        v["node_load1_max"], v["node_load1_median"] = max(loads), statistics.median(loads)
     bars = [v.get(k) for k in ("b1_pass", "b2_pass", "b3_pass", "b4_pass")]
     valid = v.get("b2_valid") and v.get("b3_valid") and not v.get("b4_queue_count_changed")
     v["verdict"] = "skip (validity)" if not valid else ("pass" if all(bars) else "fail")
