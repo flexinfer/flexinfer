@@ -86,7 +86,7 @@
         "gfx1100",
         "gfx906"
       ],
-      "latest_evidence_date": "2026-11-25",
+      "latest_evidence_date": "2026-12-01",
       "evidence": [
         "gemma4-26b-a4b-gptq",
         "gemma4-26b-a4b-gptq-22k",
@@ -275,11 +275,11 @@
       "gpu_class": "gfx1100",
       "decision": "pass",
       "evidenced": true,
-      "evidence": ".loom/60-validation-matrix.md#gfx1100-xtx-fp8-upcast-gfx11-only-revalidation-2026-11-29",
+      "evidence": ".loom/60-validation-matrix.md#gfx1100-5930k-workhorse-structured-outputs-2026-12-01",
       "validation_rows": [
-        "gfx1100-xtx-fp8-upcast-gfx11-only-revalidation-2026-11-29"
+        "gfx1100-5930k-workhorse-structured-outputs-2026-12-01"
       ],
-      "date": "2026-11-29",
+      "date": "2026-12-01",
       "source": "deploy/gpuprofiles/gfx1100.yaml"
     },
     {
@@ -1370,7 +1370,7 @@
       "modality": "chat",
       "decision": "pass",
       "evidenced": true,
-      "evidence": ".loom/60-validation-matrix.md#gfx1100-5930k-workhorse-prefill-sched-2026-11-25",
+      "evidence": ".loom/60-validation-matrix.md#gfx1100-5930k-workhorse-structured-outputs-2026-12-01",
       "validation_rows": [
         "gfx1100-class-routing-2026-12-01",
         "gfx1100-5930k-workhorse-structured-outputs-2026-12-01",
@@ -1383,7 +1383,7 @@
         "xtx-workhorse-v033-promotion-2026-11-05",
         "workhorse-vllm-v032-2026-10-25"
       ],
-      "date": "2026-11-25",
+      "date": "2026-12-01",
       "source": "deploy/models/qwen38-27b-autoround-workhorse.yaml"
     },
     {
@@ -1880,6 +1880,22 @@
       "source": "deploy/models/embeddings.yaml"
     },
     {
+      "id": "xtx-vllm-v034-rocm10-2026-12-02",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "vllm",
+      "gpu_class": "gfx1100",
+      "nodes": [
+        "7900xtx"
+      ],
+      "decision": "pending",
+      "title": "KT-ROCM10, feature E5 (ROCm 10 canary) of the December round (design .loom/local/flexinfer/10-research-gfx1100-gfx906-december-round-2026-12-01.md §4.1, §6.7, §7.2; owner decision Q5 on…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#xtx-vllm-v034-rocm10-2026-12-02",
+      "date": "2026-12-02",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
       "id": "proxy-jobs-large-2026-12-xx@2026-12-01",
       "kind": "validation",
       "support_level": "experimental",
@@ -1937,9 +1953,9 @@
       "nodes": [
         "5930k"
       ],
-      "decision": "pending",
+      "decision": "pass",
       "title": "KT-SO re-run on the image the workhorse runs: phase S of row xtx-workhorse-v033-promotion-2026-11-05, which never ran (December round brief E0). Question: do KT-SO's four bars and its seven forced…",
-      "evidenced": false,
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx1100-5930k-workhorse-structured-outputs-2026-12-01",
       "date": "2026-12-01",
       "source": ".loom/60-validation-matrix.md"
@@ -2606,7 +2622,7 @@
       "nodes": [
         "7900xtx"
       ],
-      "decision": "pending",
+      "decision": "skip",
       "title": "S9, optional: does a diffusers cache hook on the Wan transformer (First Block Cache or TaylorSeer; research §3.3) cut T2V denoise by ≥ 25 % inside a quality bar? Opt-in WAN_DENOISE_CACHE in…",
       "evidenced": false,
       "evidence": ".loom/60-validation-matrix.md#gfx1100-wan-denoise-cache-2026-11-05",
@@ -2638,7 +2654,7 @@
       "nodes": [
         "7900xtx"
       ],
-      "decision": "pending",
+      "decision": "skip",
       "title": "KT-QOS2, the re-plan of KT-QOS (row workhorse-qos-priority-2026-10-31, feature D3 of .loom/10-research-gfx1100-gfx906-next-differentiators-2026-10-31.md §6.3) the owner chose on 2026-11-05: with the…",
       "evidenced": false,
       "evidence": ".loom/60-validation-matrix.md#workhorse-qos-prefill-budget-2026-11-05",

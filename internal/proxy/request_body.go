@@ -87,6 +87,21 @@ func (*spooledBody) Close() error { return nil }
 // the forward sends from.
 func (b *spooledBody) section() *io.SectionReader { return io.NewSectionReader(b.file, 0, b.size) }
 
+// fields reads the body's form fields without moving the position the
+// forward sends from, then drops the file from the page cache. The field
+// check reads the whole file (the multipart reader scans the file part to
+// reach the fields after it) and the forward reads it again; on real audio
+// both passes read unaligned, so each marks every page accessed, and the
+// second marking moved the whole input to the active list, which a pod's
+// working set counts: 203 MiB of a 240 MiB input for the length of its
+// whisper.cpp forward on 2026-12-02 (KT-JOBS-LARGE). Dropped here, the
+// forward is the pages' only read and they stay inactive.
+func (b *spooledBody) fields(boundary string) (map[string][]string, error) {
+	fields, err := multipartFields(b.section(), boundary)
+	dropSpoolCache(b.file)
+	return fields, err
+}
+
 // streamedBody returns r's body when it is a job's spooled input.
 func streamedBody(r *http.Request) (*spooledBody, bool) {
 	b, ok := r.Body.(*spooledBody)
