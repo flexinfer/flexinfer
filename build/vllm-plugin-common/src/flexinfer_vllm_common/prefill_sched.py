@@ -80,6 +80,12 @@ KNOWN_SOURCES = {
     "d76cc22257550972137df9c893505d0bd0f5d482374691e6eca4372772de501a": (
         "vLLM 0.33.0+rocm72 (runtime@1a2dd85c and runtime@4e337e5e)"
     ),
+    # Read from upstream tag v0.34.0 (0c57b419) on 2026-12-02, the release
+    # the ROCm 10 serving image installs; the image build reports whether its
+    # wheel ships the same file.
+    "8f5bd5d0a4ee344d23466fdb842716042673f6c9a081d5c80bae565a9d514b41": (
+        "vLLM 0.34.0 (upstream tag v0.34.0)"
+    ),
 }
 # The largest value either variable accepts. Anything above the step budget
 # behaves like "no cap"; this only catches a value in the wrong unit.
@@ -92,6 +98,29 @@ _SOLO_SITE = (
     "            if num_eligible_reqs > 1\n"
     "            else 0\n"
     "        )\n"
+)
+# 0.34.0 also leaves the threshold off when chunked prefill is off. The solo
+# cap keeps that guard: without chunked prefill a prompt cannot be split, so
+# no cap may apply to it.
+_SOLO_SITE_V034 = (
+    "        long_prefill_token_threshold = (\n"
+    "            self.scheduler_config.long_prefill_token_threshold\n"
+    "            if self.scheduler_config.enable_chunked_prefill and num_eligible_reqs > 1\n"
+    "            else 0\n"
+    "        )\n"
+)
+# Each solo site this module knows, with the ``else`` branch the rewrite puts
+# in place of ``else 0``.
+_SOLO_SITES = (
+    (_SOLO_SITE, f"            else {SOLO_CAP_NAME}\n"),
+    (
+        _SOLO_SITE_V034,
+        "            else (\n"
+        f"                {SOLO_CAP_NAME}\n"
+        "                if self.scheduler_config.enable_chunked_prefill\n"
+        "                else 0\n"
+        "            )\n",
+    ),
 )
 _RUNNING_SITE = (
     "            if 0 < long_prefill_token_threshold < num_new_tokens:\n"
@@ -201,12 +230,17 @@ def rewrite_source(source: str, solo_cap: int, cap_exempt: int) -> str:
             raise ValueError(f"{name} must be a non-negative int, got {value!r}")
         if name in source:
             raise RewriteError(f"scheduler.py already defines {name}")
+    present = [(site, branch) for site, branch in _SOLO_SITES if site in source]
+    if len(present) != 1:
+        raise RewriteError(
+            f"solo threshold: expected exactly one of {len(_SOLO_SITES)} known "
+            f"forms, found {len(present)}; this vLLM's scheduler.py changed shape"
+        )
+    site, branch = present[0]
     out = _replace(
         source,
-        _SOLO_SITE,
-        _SOLO_SITE.replace(
-            "            else 0\n", f"            else {SOLO_CAP_NAME}\n"
-        ),
+        site,
+        site.replace("            else 0\n", branch),
         "solo threshold",
     )
     out = _replace(

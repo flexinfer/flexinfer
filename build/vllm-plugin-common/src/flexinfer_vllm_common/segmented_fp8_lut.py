@@ -64,8 +64,12 @@ IDENTITY_KEY = "flexinfer_fp8_convert"
 # been read against. The anchors alone would accept a file that kept those
 # lines and changed what surrounds them, so the hash decides.
 KNOWN_SOURCES = {
+    # vLLM 0.34.0 ships this file byte for byte (upstream tag v0.34.0, read
+    # 2026-12-02); the table's speed under that image's Triton is KT-ROCM10's
+    # to measure, not assumed from 3.8.0.
     "e84a6dddfbf2eac7595dc99a5781880834a7afd8d7d598faeaaf3ee812f40689": (
-        "vLLM 0.33.0+rocm72, Triton 3.8.0 (runtime@1a2dd85c and runtime@51afd0d3)"
+        "vLLM 0.33.0+rocm72, Triton 3.8.0 (runtime@1a2dd85c and runtime@51afd0d3); "
+        "unchanged in vLLM 0.34.0"
     ),
 }
 # Everything the patch replaces, calls or reads. A vLLM that renamed any of

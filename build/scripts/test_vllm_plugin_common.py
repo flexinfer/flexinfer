@@ -1900,12 +1900,128 @@ class PrefillSchedTest(unittest.TestCase):
             prefill_sched.load_variant_module("def broken(:\n")
         self.assertNotIn(prefill_sched.VARIANT_MODULE, sys.modules)
 
-    def test_the_shipped_source_hash_is_the_one_both_lanes_run(self) -> None:
-        """Read from both live serving images on 2026-11-25."""
+    def test_the_shipped_source_hashes_are_the_known_releases(self) -> None:
+        """0.33.0: read from both live serving images on 2026-11-25.
+        0.34.0: read from upstream tag v0.34.0 on 2026-12-02 (E5)."""
         self.assertEqual(
             sorted(SHIPPED_PREFILL_KNOWN_SOURCES),
-            ["d76cc22257550972137df9c893505d0bd0f5d482374691e6eca4372772de501a"],
+            [
+                "8f5bd5d0a4ee344d23466fdb842716042673f6c9a081d5c80bae565a9d514b41",
+                "d76cc22257550972137df9c893505d0bd0f5d482374691e6eca4372772de501a",
+            ],
         )
+
+    # --- vLLM 0.34's solo site ----------------------------------------------
+
+    def test_v034_rewrite_with_both_off_decides_like_stock(self) -> None:
+        rewritten = prefill_sched.rewrite_source(FAKE_SCHEDULER_V034, 0, 0)
+        for chunked in (True, False):
+            source = _chunked(FAKE_SCHEDULER_V034, chunked)
+            patched = _chunked(rewritten, chunked)
+            for case in (
+                {"threshold": 416, "running": [_req("long", 56000)]},
+                {
+                    "threshold": 416,
+                    "running": [_req("long", 56000)],
+                    "waiting": [_req("s", 2000)],
+                },
+            ):
+                with self.subTest(chunked=chunked, case=case):
+                    self.assertEqual(
+                        _schedule_with(patched, **case),
+                        _schedule_with(source, **case),
+                    )
+
+    def test_v034_solo_cap_applies_only_with_chunked_prefill(self) -> None:
+        rewritten = prefill_sched.rewrite_source(FAKE_SCHEDULER_V034, 832, 0)
+        solo = {"threshold": 416, "running": [_req("long", 56000)]}
+        self.assertEqual(
+            _schedule_with(_chunked(rewritten, True), **solo), {"long": 832}
+        )
+        # Without chunked prefill 0.34 never caps, and neither does the patch.
+        self.assertEqual(
+            _schedule_with(_chunked(rewritten, False), **solo), {"long": 4096}
+        )
+
+    def test_v034_exemption_works_as_on_v033(self) -> None:
+        both = {
+            "threshold": 416,
+            "budget": 2496,
+            "running": [_req("long", 56000)],
+            "waiting": [_req("s", 2000)],
+        }
+        rewritten = prefill_sched.rewrite_source(FAKE_SCHEDULER_V034, 832, 2080)
+        self.assertEqual(
+            _schedule_with(_chunked(rewritten, True), **both),
+            _schedule_with(prefill_sched.rewrite_source(FAKE_SCHEDULER, 832, 2080), **both),
+        )
+
+    def test_a_source_with_both_solo_forms_is_refused(self) -> None:
+        both = FAKE_SCHEDULER.replace(
+            "    def get_request_counts(self):\n",
+            "    def other(self):\n"
+            + prefill_sched._SOLO_SITE_V034
+            + "\n    def get_request_counts(self):\n",
+        )
+        with self.assertRaises(prefill_sched.RewriteError) as ctx:
+            prefill_sched.rewrite_source(both, 832, 2080)
+        self.assertIn("solo threshold", str(ctx.exception))
+
+    def test_v033_rewrite_text_is_unchanged_by_the_v034_support(self) -> None:
+        rewritten = prefill_sched.rewrite_source(FAKE_SCHEDULER, 832, 2080)
+        self.assertIn(
+            f"            else {prefill_sched.SOLO_CAP_NAME}\n", rewritten
+        )
+        self.assertNotIn("enable_chunked_prefill", rewritten)
+
+
+# vLLM 0.34.0's scheduler differs at the solo site only: the threshold is also
+# off with chunked prefill off. CHUNKED stands in for the config value.
+FAKE_SCHEDULER_V034 = FAKE_SCHEDULER.replace(
+    '{"long_prefill_token_threshold": threshold}',
+    '{"long_prefill_token_threshold": threshold, "enable_chunked_prefill": CHUNKED}',
+).replace(
+    "            if num_eligible_reqs > 1\n",
+    "            if self.scheduler_config.enable_chunked_prefill and num_eligible_reqs > 1\n",
+).replace("SchedulerInterface = object\n", "SchedulerInterface = object\nCHUNKED = True\n")
+assert FAKE_SCHEDULER_V034.count("enable_chunked_prefill") == 2
+
+
+def _chunked(source, chunked):
+    return source.replace("CHUNKED = True\n", f"CHUNKED = {chunked}\n")
+
+
+class UpstreamSourceTest(unittest.TestCase):
+    """The two sha-keyed rewrites against real vLLM sources (opt-in).
+
+    Set FLEXINFER_TEST_VLLM_SOURCES to one or more vLLM checkouts' ``vllm``
+    package directories, separated by ``os.pathsep``. CI's bare image has no
+    vLLM, so the test skips there; the image build runs the same rewrites
+    through verify_vllm_gfx1100_native_w4a16.py.
+    """
+
+    def _roots(self):
+        raw = os.environ.get("FLEXINFER_TEST_VLLM_SOURCES", "")
+        roots = [Path(p) for p in raw.split(os.pathsep) if p]
+        if not roots:
+            self.skipTest("FLEXINFER_TEST_VLLM_SOURCES is not set")
+        return roots
+
+    def test_known_sources_rewrite_and_stay_portable(self) -> None:
+        for root in self._roots():
+            with self.subTest(root=str(root)):
+                sched = (root / "v1/core/sched/scheduler.py").read_text()
+                self.assertIn(
+                    prefill_sched.source_sha256(sched), prefill_sched.KNOWN_SOURCES
+                )
+                for values in ((0, 0), (832, 2080)):
+                    rewritten = prefill_sched.rewrite_source(sched, *values)
+                    compile(rewritten, "scheduler_rewritten", "exec")
+                ops = (root / "v1/attention/ops/segmented_attention.py").read_text()
+                self.assertIn(
+                    segmented_fp8_lut.source_sha256(ops), segmented_fp8_lut.KNOWN_SOURCES
+                )
+                compile(segmented_fp8_lut.rewrite_source(ops), "lut_rewritten", "exec")
 
 
 SHIPPED_PREFILL_KNOWN_SOURCES = dict(prefill_sched.KNOWN_SOURCES)
