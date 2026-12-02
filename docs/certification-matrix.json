@@ -2622,7 +2622,7 @@
       "nodes": [
         "7900xtx"
       ],
-      "decision": "pending",
+      "decision": "skip",
       "title": "S9, optional: does a diffusers cache hook on the Wan transformer (First Block Cache or TaylorSeer; research §3.3) cut T2V denoise by ≥ 25 % inside a quality bar? Opt-in WAN_DENOISE_CACHE in…",
       "evidenced": false,
       "evidence": ".loom/60-validation-matrix.md#gfx1100-wan-denoise-cache-2026-11-05",
@@ -2654,7 +2654,7 @@
       "nodes": [
         "7900xtx"
       ],
-      "decision": "pending",
+      "decision": "skip",
       "title": "KT-QOS2, the re-plan of KT-QOS (row workhorse-qos-priority-2026-10-31, feature D3 of .loom/10-research-gfx1100-gfx906-next-differentiators-2026-10-31.md §6.3) the owner chose on 2026-11-05: with the…",
       "evidenced": false,
       "evidence": ".loom/60-validation-matrix.md#workhorse-qos-prefill-budget-2026-11-05",
