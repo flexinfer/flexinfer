@@ -1880,6 +1880,22 @@
       "source": "deploy/models/embeddings.yaml"
     },
     {
+      "id": "xtx-vllm-v034-rocm10-2026-12-02",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "vllm",
+      "gpu_class": "gfx1100",
+      "nodes": [
+        "7900xtx"
+      ],
+      "decision": "pending",
+      "title": "KT-ROCM10, feature E5 (ROCm 10 canary) of the December round (design .loom/local/flexinfer/10-research-gfx1100-gfx906-december-round-2026-12-01.md §4.1, §6.7, §7.2; owner decision Q5 on…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#xtx-vllm-v034-rocm10-2026-12-02",
+      "date": "2026-12-02",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
       "id": "proxy-jobs-large-2026-12-xx@2026-12-01",
       "kind": "validation",
       "support_level": "experimental",
