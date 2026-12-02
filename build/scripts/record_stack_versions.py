@@ -26,7 +26,7 @@ DISTRIBUTIONS = (
     ("transformers", ("transformers",)),
     ("rocm_sdk", ("rocm", "rocm-sdk", "rocm-sdk-core")),
     ("diffusers", ("diffusers",)),
-    ("flexinfer-vllm-common", ("flexinfer-vllm-common",)),
+    ("flexinfer-vllm-plugin-common", ("flexinfer-vllm-plugin-common",)),
     ("flexinfer-vllm-qwen35-text", ("flexinfer-vllm-qwen35-text",)),
     ("flexinfer-vllm-qwen35-seqcls", ("flexinfer-vllm-qwen35-seqcls",)),
     ("flexinfer-vllm-rdna3-w4a16", ("flexinfer-vllm-rdna3-w4a16",)),
