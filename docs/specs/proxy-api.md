@@ -697,10 +697,18 @@ defaults to 512 and is capped by a smaller `batchSize`. Special tokens count. Th
 slots over one KV pool of `contextSize` tokens. The limit holds for an input alone, but inputs in
 flight together must fit the pool together: past it the server fails every request it is
 processing with HTTP 500 `Context size has been exceeded.`, which the proxy passes on as the lane
-error it is. `gte-qwen2-1p5b-radeonvii` is deployed this way. Such a lane's descriptor carries no
-`truncate`, because inputs cut to exactly the limit are the ones that cannot be held together.
-Giving the lane a context per slot (`parallel: 4` with four times the `contextSize`) removes the
-shared pool and turns `truncate` on.
+error it is. Such a lane's descriptor carries no `truncate`, because inputs cut to exactly the
+limit are the ones that cannot be held together. Giving the lane a context per slot (`parallel: 4`
+with four times the `contextSize`) removes the shared pool and turns `truncate` on.
+`gte-qwen2-1p5b-radeonvii` and its CPU twin were deployed with a shared pool until 2026-12-02;
+since then no deployed embedding lane is.
+
+**Batch composition on gte.** On `gte-qwen2-1p5b-radeonvii` the embedding of an input moves by
+about 1e-4 in cosine (2.5e-4 at worst in the 2026-12-02 replay) with what else is in the same
+request: an input sent alone twice gives the same vector (cosine 1.0 to six decimals), the same
+input inside a batch does not quite. It is a property of the engine, measured at the lane Service with no truncation and no
+proxy. bge-large moves less (within 1e-4) and qwen3-embedding-4b not at all. A caller that
+compares vectors bit for bit across batch shapes should embed one input per request on gte.
 
 **Over-window input.** The engine decides what is too long: the request is forwarded as it is, so
 a request that fits costs no extra call and the proxy never refuses an input the lane would have
