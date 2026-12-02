@@ -66,6 +66,14 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 // real client's is.
 func streamedUpload(t *testing.T, fields [][2]string, size int64) *http.Request {
 	t.Helper()
+	return streamedUploadOf(t, fields, size, func() io.Reader { return zeros{} })
+}
+
+// streamedUploadOf is streamedUpload with the file's bytes from source, which
+// must give the same bytes each time it is called (the length is counted on
+// a first pass).
+func streamedUploadOf(t *testing.T, fields [][2]string, size int64, source func() io.Reader) *http.Request {
+	t.Helper()
 	write := func(w io.Writer, boundary string) (string, error) {
 		mw := multipart.NewWriter(w)
 		if boundary != "" {
@@ -82,7 +90,7 @@ func streamedUpload(t *testing.T, fields [][2]string, size int64) *http.Request 
 		if err != nil {
 			return "", err
 		}
-		if _, err := io.CopyN(fw, zeros{}, size); err != nil {
+		if _, err := io.CopyN(fw, source(), size); err != nil {
 			return "", err
 		}
 		return mw.Boundary(), mw.Close()

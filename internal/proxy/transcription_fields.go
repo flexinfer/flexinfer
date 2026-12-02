@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"bytes"
-	"io"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -64,7 +63,8 @@ func (p *Proxy) refuseTranscriptionFields(w http.ResponseWriter, m *aiv1alpha2.M
 // not whispercpp and a body that is not a parseable form are left to the
 // lane. The upload is read into the request's shared buffer (request_body.go),
 // which the forward then takes as is; a job's input streamed from the spool
-// is read from its file and left to be sent from its start.
+// is read from its file, dropped from the page cache, and left to be sent from
+// its start (spooledBody.fields).
 func (p *Proxy) refuseTranscriptionRequest(w http.ResponseWriter, r *http.Request, m *aiv1alpha2.Model) bool {
 	if r.Method != http.MethodPost || r.URL.Path != pathAudioTranscriptions || !isWhisperCppLane(m) ||
 		r.Body == nil || r.Body == http.NoBody {
@@ -74,17 +74,17 @@ func (p *Proxy) refuseTranscriptionRequest(w http.ResponseWriter, r *http.Reques
 	if mediaType != "multipart/form-data" || params["boundary"] == "" {
 		return false
 	}
-	var form io.Reader
+	var fields map[string][]string
+	var err error
 	if streamed, ok := streamedBody(r); ok {
-		form = streamed.section()
+		fields, err = streamed.fields(params["boundary"])
 	} else {
-		body, err := bufferRequestBody(r)
-		if err != nil {
+		var body []byte
+		if body, err = bufferRequestBody(r); err != nil {
 			return false
 		}
-		form = bytes.NewReader(body)
+		fields, err = multipartFields(bytes.NewReader(body), params["boundary"])
 	}
-	fields, err := multipartFields(form, params["boundary"])
 	if err != nil {
 		return false
 	}
