@@ -1,5 +1,15 @@
+# The package index is fetched into its own stage and bind-mounted into the
+# upgrade step. BuildKit checksums an HTTP ADD source on every build, so the
+# `apk upgrade` layer's cache key changes whenever Alpine publishes new
+# packages. Without it the layer is reused from whichever buildkitd-central
+# pod serves the build, and the image keeps the packages of the day that pod
+# first ran the step (fixed CVEs included). Publish builds linux/amd64 only.
+FROM scratch AS apk-index
+ADD https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/APKINDEX.tar.gz /APKINDEX.tar.gz
+
 FROM alpine:3.23
-RUN apk upgrade --no-cache && apk add --no-cache ca-certificates
+RUN --mount=type=bind,from=apk-index,target=/run/apk-index \
+    apk upgrade --no-cache && apk add --no-cache ca-certificates
 WORKDIR /
 COPY bin/scheduler /sched
 USER 65532:65532
