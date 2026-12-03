@@ -251,8 +251,25 @@ controller:
     # identical on 04d41663 and eaa84073, so no pod restarts at the roll.
     # Rollback = the 04d41663 build above (tag 20261201-045721,
     # sha256:852244a2fa982fc1a1dd9ffa990b49578136ff3d1ef0784a469c921ac8f7fcbf).
-    digest: "sha256:f6884ee6014cc23f6cf468e1db3d84e87e6732c51fc94f1bd24fc88c4d8b4c5a"
-    tag: "20261201-163659"
+    # 2026-12-03 (in place of the eaa84073 pin, [WINDOW-GATED]): master
+    # e5322d12 (tag 20261203-005428, master pipeline 42365: every job green,
+    # race_test, govulncheck and the four trivy image scans included; the
+    # digest was first pushed for 7dfa5133, pipeline 42352). Two things
+    # differ from the eaa84073 build. The image's Alpine packages are current
+    # (!1514: the `apk upgrade` layer is keyed on the package index, so it no
+    # longer comes stale from a builder's cache; the eaa84073 image fails
+    # today's trivy scan). And one source file the controller compiles
+    # changed, backend/vllm.go (!1518, E5): a vLLM lane whose
+    # spec.config.vllmVersion is 0.34.0 or later may set extensibleKVCache
+    # (rendered as --enable-extensible-kv-cache or its --no- form); the key on
+    # an older or undeclared version is refused. No live Model carries the
+    # key. Render check on a fresh snapshot (2026-12-03 01:02Z; 29 Models,
+    # 3 GPUProfiles, 2 LoRAAdapters, the live controller env): 116 files,
+    # identical on eaa84073 and e5322d12, so no pod restarts at the roll.
+    # Rollback = the eaa84073 build (tag 20261201-163659,
+    # sha256:f6884ee6014cc23f6cf468e1db3d84e87e6732c51fc94f1bd24fc88c4d8b4c5a).
+    digest: "sha256:b0d82c64f7b2c32d98c7987c0ea04ddb5db1abc0891658af6309d8808a342233"
+    tag: "20261203-005428"
   resources:
     limits:
       cpu: 1000m
@@ -615,7 +632,27 @@ proxy:
     # Rollback = the 04d41663 digest
     # sha256:20a797738218d96b1dbbe530f3179a7705dd148068ec763290d6f900153637f5,
     # which undoes every roll described since it.
-    digest: "sha256:731d88c464f6725c8b0f79908e9824735e631f9b88c1ee14d3bc4fda5b840c4f"
+    # 2026-12-03 (in place of the eaa84073 pin, [WINDOW-GATED]): master
+    # e5322d12 (tag 20261203-005428, master pipeline 42365, race_test and
+    # trivy_scan_proxy included). The eaa84073 build described above plus:
+    #   !1515 (E6, spool page cache). A spooled job input (an upload over
+    #   16 MiB) is dropped from the page cache after the whisper.cpp field
+    #   check, so the forward is its only read and its pages stay inactive.
+    #   On the eaa84073 build the 240 MiB job of KT-JOBS-LARGE put 203 MiB
+    #   of page cache into the pod's working set (peak 235 MiB against the
+    #   160 MiB bar; row proxy-jobs-large-2026-12-xx is `fail`). Harness
+    #   under MemoryMax=256M: 232-240 MiB unfixed, 33-41 MiB fixed. No
+    #   caller sees a difference. Not proven: the live pod, which is the
+    #   KT-JOBS-LARGE re-run after this roll.
+    #   !1514: current Alpine packages in the image (the eaa84073 image
+    #   fails today's trivy scan).
+    #   !1518 (E5): backend/vllm.go knows extensibleKVCache for vLLM 0.34+;
+    #   the proxy links the file and does not act on the key.
+    # The roll restarts the proxy pod once (the 2026-12-02 roll: Ready in
+    # about a minute); a job in progress is claimed again by the new pod.
+    # Rollback = the eaa84073 digest
+    # sha256:731d88c464f6725c8b0f79908e9824735e631f9b88c1ee14d3bc4fda5b840c4f.
+    digest: "sha256:07964cdd4ba970b7ddc6dd7bd98f755a97aaa36d4ec171ec27b9707edcd9e7ca"
     pullPolicy: Always
   service:
     type: ClusterIP
