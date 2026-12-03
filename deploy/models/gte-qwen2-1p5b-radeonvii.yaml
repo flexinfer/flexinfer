@@ -81,9 +81,21 @@ spec:
     # 4x: about 117 MiB in place of 29 (28 layers, 2 KV heads of 128, f16).
     # maxInputTokens keeps the LiteLLM annotation at the per-input window
     # now that contextSize is the sum over slots.
+    #
+    # A/B ARM K (row gfx906-gte-pyannote-ab-2026-12-02): one unified KV pool
+    # of 4,096 tokens with a 1,024-token cap per slot, in place of four
+    # separate contexts. No `parallel`, so llama-server runs its 4 default
+    # slots over the one pool (one KV stream: sequences share a GPU pass and
+    # the compute graph is reused, as before 2026-12-02); the cap keeps any
+    # slot at 1,024 tokens, so four full slots fit the pool and the overflow
+    # of the old 1,024-token pool cannot happen. The per-input window stays
+    # 1,023 tokens. The proxy does not read the variable: while this arm is
+    # live GET /v1/models/{id} reports max_input_tokens 4095 and no truncate
+    # for the lane. Restore = revert this commit (parallel: 4).
     contextSize: 4096
-    parallel: 4
     maxInputTokens: 1023
+    env:
+      LLAMA_ARG_KV_UNIFIED_PER_SLOT: "1024"
     nGPULayers: 999
     batchSize: 2048
     ubatchSize: 512
