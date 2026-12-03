@@ -11,11 +11,23 @@ splits it by phase.
       --baseline 2026-12-02T23:04:35Z,2026-12-02T23:08:39Z \
       --window pyannote=2026-12-02T23:09:38Z,2026-12-02T23:10:27Z
 
-Prints, per window: n, median, p90, p95, max and the deltas against the
-baseline median. `--max-tokens` keeps only short inputs (the probe's), so live
-traffic of other sizes does not blur the figure. `--pyannote-windows` lists
-the diarization lane's requests from the proxy's log instead, as ready-made
-`--window` arguments.
+Prints, per window: n, median, p90, p95, max, the deltas against the baseline
+median and how many requests ran over `--over` ms.
+
+Judge a probe with `--tokens N`, its exact input size (`kt-diar.py` sends 29
+tokens to gte and 31 to bge-large). That keeps the probe's tasks only and
+drops any that ran within `--clear` seconds of a task of another size: live
+traffic in the other slots shares the engine with the probe and can add
+100 ms to it, which is not the effect under test. Each line then also says
+how many probe tasks were dropped and how many other tasks the window held.
+`--max-tokens` (the default, 32) only removes long inputs: short live inputs
+and probe tasks that ran beside live traffic stay in, so use it to look at a
+lane, not to judge a probe.
+
+`--from-json FILE` reads the records an earlier `--json FILE` wrote, so a
+window can be read again after Loki has dropped it. `--pyannote-windows`
+lists the diarization lane's requests from the proxy's log instead, as
+ready-made `--window` arguments.
 
 Reads Loki through the Kubernetes API service proxy (`kubectl get --raw`), so
 it needs a kubeconfig and nothing on the node. Standard library only. Loki
@@ -120,9 +132,28 @@ def pct(values, p):
     return values[lo] + (values[hi] - values[lo]) * (k - lo)
 
 
-def describe(name, values, base_median=None):
+def select(records, tokens, clear, max_tokens):
+    """Split the records into the ones to judge, the probe tasks set aside
+    because other traffic ran beside them, and that other traffic."""
+    if tokens is None:
+        kept = [
+            r for r in records if not max_tokens or (r["n_tokens"] or 0) <= max_tokens
+        ]
+        return kept, [], []
+    probe = [r for r in records if r["n_tokens"] == tokens]
+    other = [r for r in records if r["n_tokens"] != tokens]
+    spans = [(r["wall"] - clear, r["wall"] + r["ms"] / 1e3 + clear) for r in other]
+    kept, beside = [], []
+    for r in probe:
+        end = r["wall"] + r["ms"] / 1e3
+        shared = any(start < end and r["wall"] < stop for start, stop in spans)
+        (beside if shared else kept).append(r)
+    return kept, beside, other
+
+
+def describe(name, values, base_median=None, over=None, note=""):
     if not values:
-        print(f"{name:14s} n=0")
+        print(f"{name:14s} n=0{note}")
         return None
     med = statistics.median(values)
     line = (
@@ -131,7 +162,9 @@ def describe(name, values, base_median=None):
     )
     if base_median is not None:
         line += f"   median {med - base_median:+5.1f}  p95 {pct(values, 0.95) - base_median:+5.1f} vs baseline"
-    print(line)
+    if over:
+        line += f"   over {over:g} ms: {sum(1 for v in values if v > over)}"
+    print(line + note)
     return med
 
 
@@ -169,10 +202,30 @@ def main():
     ap.add_argument("--baseline", metavar="START,END", help="RFC 3339 times")
     ap.add_argument("--window", action="append", default=[], metavar="NAME=START,END")
     ap.add_argument(
+        "--tokens",
+        type=int,
+        help="the probe's exact input size: keep those tasks only, and drop the "
+        "ones that ran beside a task of another size (see --clear)",
+    )
+    ap.add_argument(
+        "--clear",
+        type=float,
+        default=1.5,
+        help="with --tokens: seconds a probe task must keep from any task of another size",
+    )
+    ap.add_argument(
         "--max-tokens",
         type=int,
         default=32,
-        help="keep inputs up to this many tokens (0: all)",
+        help="without --tokens: keep inputs up to this many tokens (0: all)",
+    )
+    ap.add_argument(
+        "--over", type=float, default=60.0, help="also count requests over this many ms"
+    )
+    ap.add_argument(
+        "--from-json",
+        metavar="FILE",
+        help="read the records an earlier --json wrote, not Loki",
     )
     ap.add_argument(
         "--json", metavar="FILE", help="also write the per-task records here"
@@ -194,6 +247,8 @@ def main():
         return 0
     if not (args.lane and args.baseline and args.window):
         ap.error("--lane, --baseline and at least one --window are required")
+    if args.tokens is not None and args.tokens <= 0:
+        ap.error("--tokens is the probe's input size, a positive number")
 
     base_start, base_end = (ts(t) for t in args.baseline.split(","))
     windows = []
@@ -203,30 +258,57 @@ def main():
         windows.append((name, start, end))
     first = min([base_start] + [w[1] for w in windows])
     last = max([base_end] + [w[2] for w in windows])
-    records = tasks(
-        args.kubeconfig,
-        args.namespace,
-        args.pod,
-        args.lane,
-        iso(first - 2),
-        iso(last + 2),
-    )
+    if args.from_json:
+        with open(args.from_json) as fh:
+            records = json.load(fh)
+    else:
+        records = tasks(
+            args.kubeconfig,
+            args.namespace,
+            args.pod,
+            args.lane,
+            iso(first - 2),
+            iso(last + 2),
+        )
     if args.json:
         with open(args.json, "w") as fh:
             json.dump(records, fh)
-    kept = [
-        r
-        for r in records
-        if not args.max_tokens or (r["n_tokens"] or 0) <= args.max_tokens
-    ]
-    print(
-        f"{args.lane}: {len(records)} tasks, {len(kept)} of at most {args.max_tokens} tokens"
-    )
+    kept, beside, other = select(records, args.tokens, args.clear, args.max_tokens)
+    if args.tokens is None:
+        print(
+            f"{args.lane}: {len(records)} tasks, {len(kept)} of at most {args.max_tokens} tokens"
+        )
+    else:
+        print(
+            f"{args.lane}: {len(records)} tasks, {len(kept) + len(beside)} of {args.tokens} tokens, "
+            f"{len(beside)} of them dropped (within {args.clear:g} s of another size)"
+        )
+
+    def inside(rows, start, end):
+        return [r for r in rows if start <= r["wall"] < end]
+
+    def note(start, end):
+        if args.tokens is None:
+            return ""
+        return (
+            f"   dropped {len(inside(beside, start, end))}, "
+            f"other sizes {len(inside(other, start, end))}"
+        )
+
     base = describe(
-        "baseline", [r["ms"] for r in kept if base_start <= r["wall"] < base_end]
+        "baseline",
+        [r["ms"] for r in inside(kept, base_start, base_end)],
+        over=args.over,
+        note=note(base_start, base_end),
     )
     for name, start, end in windows:
-        describe(name, [r["ms"] for r in kept if start <= r["wall"] < end], base)
+        describe(
+            name,
+            [r["ms"] for r in inside(kept, start, end)],
+            base,
+            args.over,
+            note(start, end),
+        )
     return 0
 
 
