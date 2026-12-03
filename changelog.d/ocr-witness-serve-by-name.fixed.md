@@ -1,0 +1,1 @@
+Lane `ocr-witness-cpu-5930k` now sets `litellm.enabled: true`. With `false` the proxy treated the scale-to-zero lane as parked and answered every request `404 model_parked`, so the lane as first merged could not be called.
