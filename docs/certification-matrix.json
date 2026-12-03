@@ -1880,6 +1880,22 @@
       "source": "deploy/models/embeddings.yaml"
     },
     {
+      "id": "gfx906-gte-pyannote-ab2-2026-12-03",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "n/a",
+      "gpu_class": "gfx906",
+      "nodes": [
+        "radeonvii"
+      ],
+      "decision": "pending",
+      "title": "diagnostic A/B, not a promotion, successor of row gfx906-gte-pyannote-ab-2026-12-02: with the pyannote lane's process started after gte's (the order the lane normally runs in), does one KV pool…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#gfx906-gte-pyannote-ab2-2026-12-03",
+      "date": "2026-12-03",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
       "id": "xtx-vllm-v034-rocm10-2026-12-02",
       "kind": "validation",
       "support_level": "experimental",
@@ -1899,14 +1915,14 @@
       "id": "gfx906-gte-pyannote-ab-2026-12-02",
       "kind": "validation",
       "support_level": "experimental",
-      "backend": "llamacpp",
+      "backend": "n/a",
       "gpu_class": "gfx906",
       "nodes": [
         "radeonvii"
       ],
-      "decision": "pending",
+      "decision": "block",
       "title": "diagnostic A/B, not a promotion: why does a gte embedding wait longer behind the pyannote lane since 2026-12-02? Asked after the KT-DIAR gate's gte_p95 check went from 1.11x (12-01) to 1.41–1.45x…",
-      "evidenced": false,
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx906-gte-pyannote-ab-2026-12-02",
       "date": "2026-12-02",
       "source": ".loom/60-validation-matrix.md"
