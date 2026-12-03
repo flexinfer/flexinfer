@@ -113,8 +113,10 @@ spec:
       memory: 6Gi
   # Its own name is the only label: no routing group picks it up, and no
   # LiteLLM alias points at it. Callers address it by name through the proxy.
+  # litellm.enabled must be true: the proxy treats enabled=false as parked
+  # and answers a scale-to-zero lane 404 model_parked instead of starting it.
   serviceLabels:
     - ocr-witness-cpu-5930k
   litellm:
-    enabled: false
+    enabled: true
     servedModelName: ocr-witness-cpu-5930k
