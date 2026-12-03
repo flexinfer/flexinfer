@@ -186,8 +186,8 @@
     {
       "modality": "vision",
       "level": "unverified",
-      "lanes": 4,
-      "evidenced_lanes": 0,
+      "lanes": 5,
+      "evidenced_lanes": 1,
       "gpu_classes": [],
       "latest_evidence_date": null
     }
@@ -548,6 +548,26 @@
       "evidence": "",
       "date": null,
       "source": "deploy/models/gte-qwen2-1p5b-cpu-5930k.yaml"
+    },
+    {
+      "id": "ocr-witness-cpu-5930k",
+      "kind": "lane",
+      "support_level": "experimental",
+      "backend": "llamacpp",
+      "gpu_class": "cpu",
+      "nodes": [
+        "cblevins-5930k"
+      ],
+      "model": "ocr-witness-cpu-5930k",
+      "modality": "vision",
+      "decision": "conditional",
+      "evidenced": true,
+      "evidence": ".loom/60-validation-matrix.md#cpu-ocr-witness-2026-12-03",
+      "validation_rows": [
+        "cpu-ocr-witness-2026-12-03"
+      ],
+      "date": "2026-12-03",
+      "source": "deploy/models/ocr-witness-cpu-5930k.yaml"
     },
     {
       "id": "qwen3-1p7b-tools-radeonvii",
@@ -1892,6 +1912,19 @@
       "title": "diagnostic A/B, not a promotion, successor of row gfx906-gte-pyannote-ab-2026-12-02: with the pyannote lane's process started after gte's (the order the lane normally runs in), does one KV pool…",
       "evidenced": false,
       "evidence": ".loom/60-validation-matrix.md#gfx906-gte-pyannote-ab2-2026-12-03",
+      "date": "2026-12-03",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
+      "id": "cpu-ocr-witness-2026-12-03",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "llamacpp",
+      "gpu_class": "n/a",
+      "decision": "conditional",
+      "title": "an OCR witness for news-analyzer's civic OCR: a second reader beside Tesseract, never a replacement, for a subset of pages (pages Tesseract reads badly, pages carrying figures a gate uses). CPU kill…",
+      "evidenced": true,
+      "evidence": ".loom/60-validation-matrix.md#cpu-ocr-witness-2026-12-03",
       "date": "2026-12-03",
       "source": ".loom/60-validation-matrix.md"
     },

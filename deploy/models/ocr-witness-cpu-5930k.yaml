@@ -1,0 +1,120 @@
+# OCR witness on the 5930k, CPU backend: OvisOCR3 (ATH-MaaS, Apache-2.0,
+# 0.85B) on llama.cpp, one page image in, plain text out.
+#
+# Consumer: news-analyzer's civic OCR (Shiremoot), as a second reader beside
+# Tesseract. It never replaces Tesseract's reading. It is batch work on a
+# subset of pages (pages Tesseract reads badly, pages carrying figures a gate
+# uses): about 60 s a page on 12 threads against Tesseract's 3-4 s.
+#
+# Evidence: row `cpu-ocr-witness-2026-12-03` of .loom/60-validation-matrix.md.
+# On ten county pages it read clean pages as well as Tesseract (recall 0.997
+# against 0.996 of the file's own text) and invented no word or figure there.
+# It failed the test's bar for agreement with Tesseract on scans (median word
+# F1 0.731 against 0.80): on three low-confidence scans it produced 13 figures
+# that no other reading has, and nobody has checked those against the pages.
+#
+# Condition of use (the two-reading rule): the consumer counts a figure as
+# witnessed only when two readings have it, either this lane's readings of the
+# page at two resolutions, or this lane's reading and Tesseract's. A single
+# reading from this lane is never evidence for a figure.
+#
+# Image: the CPU llama.cpp build the gte CPU twin runs (build 12004, commit
+# 3c809f443), already on the node.
+#
+# Source: mradermacher's GGUF at a pinned revision. Its projector is
+# byte-identical to our own b12004 conversion of the publisher's weights
+# (ATH-MaaS/OvisOCR3 @ 5b252386), its text model differs by float rounding in
+# 13 16-value tensors, and both read the test pages character for character
+# the same.
+#   OvisOCR3.Q8_0.gguf        811,844,128 B  sha256 858b61f2ea49526fd513a3e0e58d54d909a24c50fed19f1e59f7b40281410c32
+#   OvisOCR3.mmproj-f16.gguf  204,987,136 B  sha256 698d199cf44ff10f99825bbd71ad9715e03a6cf7ad041c8ec1db979bfce905cd
+#
+# Known gaps: the pod gets the default serving priority class like every lane
+# (Model has no priorityClassName), so "yields to interactive work" rests on
+# the one-core CPU request (cgroup weight) and the 12-thread cap, not on pod
+# priority; /v1/models does not list image input for the lane.
+apiVersion: ai.flexinfer/v1alpha2
+kind: Model
+metadata:
+  name: ocr-witness-cpu-5930k
+  namespace: flexinfer-system
+  annotations:
+    # A non-streamed reading's first body byte is the whole answer. The worst
+    # page of the test took 68 s on an idle node; the lane yields CPU to
+    # everything else on the node, so the budget is about four times that.
+    flexinfer.ai/lane-first-byte-budget: "300s"
+    flexinfer.ai/artifact-source: HF://mradermacher/OvisOCR3-GGUF@041e883c46e3fe2bbe0a8d7d9bdc73571f6f769a (from ATH-MaaS/OvisOCR3@5b252386ba615bd464a5a26597560eaba87dae5c)
+spec:
+  backend: llamacpp
+  image: ghcr.io/ggml-org/llama.cpp:server@sha256:b32890309c1a33a534a01b0b461e953dc2c5a6bac20213abcf48e22847a19c85
+  source: HF://mradermacher/OvisOCR3-GGUF
+  cache:
+    size: 3Gi
+    storageClass: nvme-1r
+    strategy: SharedPVC
+  gpu:
+    vendor: cpu
+  serverless:
+    enabled: true
+    minReplicas: 0
+    idleTimeout: 10m
+    coldStartTimeout: 5m
+  capabilities:
+    vision: true
+  config:
+    hfRevision: 041e883c46e3fe2bbe0a8d7d9bdc73571f6f769a
+    ggufFile: OvisOCR3.Q8_0.gguf
+    # Absolute path, as vision-ocr-radeonvii.yaml does: the backend passes
+    # mmproj as written, and hfAllowPatterns makes the stage job fetch it.
+    mmproj: /models/ocr-witness-cpu-5930k/OvisOCR3.mmproj-f16.gguf
+    hfAllowPatterns: OvisOCR3.mmproj-f16.gguf
+    # Up to 4,096 image tokens (a 200 dpi letter page is about 3,660) + about
+    # 90 of prompt + up to 4,096 of output.
+    contextSize: 12288
+    parallel: 1
+    nGPULayers: 0
+    batchSize: 2048
+    ubatchSize: 512
+    threads: 12
+    # Thinking off (Qwen3.5 template); the request also sends
+    # chat_template_kwargs.enable_thinking=false.
+    jinja: true
+    reasoningBudget: 0
+    fitOff: true
+    metrics: true
+    hipVisibleDevices: "-1"
+    rocrVisibleDevices: "-1"
+    env:
+      # Flash attention keeps the vision tower's attention over 14.6K patches
+      # out of a score matrix of about 10 GB on CPU (mtmd takes the server's
+      # setting). The test ran with it on and peaked at 1.9 GB for one page.
+      # Set here because the backend renders flashAttention: true for GPU
+      # lanes only and leaves a CPU lane on llama.cpp's "auto".
+      LLAMA_ARG_FLASH_ATTN: "on"
+      # The projector's cap, written out so a llama.cpp roll cannot change the
+      # resolution the evidence was taken at.
+      LLAMA_ARG_IMAGE_MAX_TOKENS: 4096
+      # The server keeps each finished prompt's state in memory to reuse it
+      # (default cap 8 GiB, above this lane's limit). Every page is a new
+      # image, so nothing is reused; in the test the process grew from 1.9 GB
+      # to 2.8 GB over 11 pages with it on.
+      LLAMA_ARG_CACHE_RAM: 0
+  nodeSelector:
+    kubernetes.io/hostname: cblevins-5930k
+  # One slot, 12 of the node's 28 threads at most, and a one-core request so
+  # that under contention the workhorse's serving process and the gte CPU twin
+  # win. Memory: 1.9 GB measured for one page.
+  resources:
+    requests:
+      cpu: "1"
+      memory: 3Gi
+    limits:
+      cpu: "12"
+      memory: 6Gi
+  # Its own name is the only label: no routing group picks it up, and no
+  # LiteLLM alias points at it. Callers address it by name through the proxy.
+  serviceLabels:
+    - ocr-witness-cpu-5930k
+  litellm:
+    enabled: false
+    servedModelName: ocr-witness-cpu-5930k
