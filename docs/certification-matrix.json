@@ -1896,6 +1896,22 @@
       "source": ".loom/60-validation-matrix.md"
     },
     {
+      "id": "gfx906-gte-pyannote-ab-2026-12-02",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "llamacpp",
+      "gpu_class": "gfx906",
+      "nodes": [
+        "radeonvii"
+      ],
+      "decision": "pending",
+      "title": "diagnostic A/B, not a promotion: why does a gte embedding wait longer behind the pyannote lane since 2026-12-02? Asked after the KT-DIAR gate's gte_p95 check went from 1.11x (12-01) to 1.41–1.45x…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#gfx906-gte-pyannote-ab-2026-12-02",
+      "date": "2026-12-02",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
       "id": "proxy-jobs-large-2026-12-xx@2026-12-01",
       "kind": "validation",
       "support_level": "experimental",
