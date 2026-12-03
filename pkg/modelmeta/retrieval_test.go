@@ -99,11 +99,8 @@ func TestCapabilitiesOfARetrievalLane(t *testing.T) {
 // context per slot, which is what lets it truncate.
 func TestDeployedEmbeddingLanes(t *testing.T) {
 	for file, want := range map[string]RetrievalLimits{
-		"bge-radeonvii.yaml": {MaxInputTokens: 512, MaxBatch: 2048, Truncate: true},
-		// A/B arm K (row gfx906-gte-pyannote-ab-2026-12-02): a unified pool
-		// capped per slot through LLAMA_ARG_KV_UNIFIED_PER_SLOT, which this
-		// derivation does not read. The engine's limit is still 1,023.
-		"gte-qwen2-1p5b-radeonvii.yaml":     {MaxInputTokens: 4095, MaxBatch: 2048, SharedContext: true},
+		"bge-radeonvii.yaml":                {MaxInputTokens: 512, MaxBatch: 2048, Truncate: true},
+		"gte-qwen2-1p5b-radeonvii.yaml":     {MaxInputTokens: 1023, MaxBatch: 2048, Truncate: true},
 		"gte-qwen2-1p5b-cpu-5930k.yaml":     {MaxInputTokens: 1023, MaxBatch: 2048, Truncate: true},
 		"qwen3-embedding-4b-radeonvii.yaml": {MaxInputTokens: 4095, MaxBatch: 2048, Truncate: true},
 	} {
