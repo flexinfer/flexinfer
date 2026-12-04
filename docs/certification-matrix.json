@@ -1924,6 +1924,22 @@
       "source": "deploy/models/embeddings.yaml"
     },
     {
+      "id": "gfx906-gte-reranker-order-2026-12-04",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "n/a",
+      "gpu_class": "gfx906",
+      "nodes": [
+        "radeonvii"
+      ],
+      "decision": "pending",
+      "title": "diagnostic test, not a promotion, successor of rows gfx906-gte-pyannote-ab-2026-12-02 and gfx906-gte-pyannote-ab2-2026-12-03: with the bge reranker's process newer than gte's and the pyannote lane's…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#gfx906-gte-reranker-order-2026-12-04",
+      "date": "2026-12-04",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
       "id": "gtx980ti-ocr-witness-2026-12-04",
       "kind": "validation",
       "support_level": "experimental",
