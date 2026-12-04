@@ -1,0 +1,1 @@
+`dreamshaper8-imagegen-gtx980ti` requests 4Gi of memory instead of 6Gi, so the OCR witness's 1Gi stage job can be scheduled on `cblevins-gtx980ti` beside the warm image lane. The image lane's largest working set in 30 days was 618 Mi, in a pod that rendered. The 12Gi limit is unchanged.

@@ -85,7 +85,16 @@ spec:
   resources:
     requests:
       cpu: "2"
-      memory: 6Gi
+      # 2026-12-04: 6Gi -> 4Gi so the OCR witness's stage job (1Gi, the
+      # controller's fixed request) schedules on this node beside the warm
+      # image lane. The node has 8,778 Mi allocatable; the other pods request
+      # 1,744 Mi; at 6Gi the stage pod stayed Unschedulable ("Insufficient
+      # memory", 889 Mi free). At 4Gi: 1,744 + 4,096 + 1,024 = 6,864 Mi.
+      # Evidence: the largest working set of this container in 30 days was
+      # 618 Mi (container_memory_working_set_bytes, pod -7rwcr), in a pod
+      # whose card memory reached 4,203 MiB, so it covers at least one render.
+      # The limit stays 12Gi. Rollback: 6Gi.
+      memory: 4Gi
     limits:
       cpu: "4"
       memory: 12Gi
