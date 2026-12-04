@@ -1,0 +1,1 @@
+`dreamshaper8-imagegen-gtx980ti` joins the shared group `gtx980ti-models` at priority 100 so the OCR witness can take the 980 Ti between renders. The image lane stays warm otherwise. Its pod template gains the `flexinfer.ai/gpu-group` label, so the merge restarts the image lane once.

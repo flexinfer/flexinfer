@@ -42,7 +42,16 @@ spec:
   gpu:
     vendor: nvidia
     count: 1
-    # Sole GPU tenant on this node — no shared group, no contention.
+    # 2026-12-04: shares the card with the OCR witness (ocr-witness-gtx980ti),
+    # one lane at a time, at the same priority, so neither preempts the other
+    # while it is busy. The witness takes the card only after this lane has
+    # had no request for 2 minutes; this lane comes back when the witness
+    # scales to zero (5 min idle). minReplicas 1 keeps it the card's warm
+    # tenant otherwise. The flashLoader block above is explicit, so group
+    # membership changes nothing in this lane's pod.
+    # Rollback: drop shared and priority (the witness then stays Pending).
+    shared: gtx980ti-models
+    priority: 100
     vramEstimateMB: 4000
   serverless:
     enabled: true

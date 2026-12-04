@@ -1,0 +1,145 @@
+# OCR witness on the GTX 980 Ti (sm_52, CUDA 11.8): OvisOCR3 (ATH-MaaS,
+# Apache-2.0, 0.85B) on llama.cpp, one page image in, plain text out.
+#
+# Another reader, not a faster copy of ocr-witness-cpu-5930k. It runs a
+# different llama.cpp build (b8778 here, b12004 on the CPU lane) with CUDA
+# arithmetic, so its reading of a page can differ from the CPU lane's. The
+# consumer keeps each reading under the lane's own name.
+#
+# Consumer: news-analyzer's civic OCR (Shiremoot), as a second reader beside
+# Tesseract. It never replaces Tesseract's reading. It is batch work.
+#
+# Evidence: row `gtx980ti-ocr-witness-2026-12-04` of
+# .loom/60-validation-matrix.md, decision `pending`, bars written before any
+# run. It does not inherit the CPU lane's row `cpu-ocr-witness-2026-12-03`.
+#
+# Condition of use (the two-reading rule, as on the CPU lane): a figure counts
+# as witnessed only when two readings have it, either this lane's readings of
+# the page at two resolutions, or this lane's reading and Tesseract's. A single
+# reading from this lane is never evidence for a figure.
+#
+# Why this card (owner, 2026-12-04: "option A for the gpu, or if a model small
+# enough we could use the gtx980ti"): the model is about 1.0 GB, the card has
+# 6 GB, and taking the card costs the image lane, not a 27B lane.
+#
+# The card holds one lane at a time. The node has one nvidia.com/gpu, the sm-52
+# GPUProfile has no multiModel, and Dreamshaper's 4,000 MB estimate plus this
+# lane's exceed the 6,144 MB budget. So both lanes are in shared group
+# gtx980ti-models at the same priority (100): this lane takes the card only
+# after the image lane has had no request for 2 minutes, never in the middle
+# of a render. An image request during a batch waits until this lane has been
+# idle 2 minutes; when this lane scales to zero (5 min idle) the warm image
+# lane comes back. Over the 7 days to 2026-12-04 the image lane took 47 proxy
+# requests, against a baseline of about 46 that every lane shows.
+#
+# Image: the sm-52 GPUProfile's llama.cpp image (b8778, commit aa00911d,
+# 2026-04-13; CUDA 11.8; sm_50/sm_52; AVX2/FMA/BMI2 off for the Ivy Bridge
+# host; build/Dockerfile.llamacpp-cuda-maxwell, CI publish_llamacpp_cuda_maxwell),
+# present in Harbor. No lane has run it since 2026-06-20. Upstream at b8778:
+# the `qwen35` text arch (src/llama-arch.cpp:42), the `qwen3vl_merger`
+# projector (tools/mtmd/clip-impl.h:307) with deepstack tensors optional
+# (clip.cpp:1672-1680), the converter mapping Qwen3_5ForConditionalGeneration
+# to it (convert_hf_to_gguf.py:4832), and a flash-attention tile kernel for
+# GPUs without tensor cores (ggml-cuda/fattn.cu:491-514). That b8778 loads these
+# GGUFs and reads a page is not shown: the measurement's first step.
+#
+# Source: the CPU lane's files at the same pinned revision.
+#   OvisOCR3.Q8_0.gguf        811,844,128 B  sha256 858b61f2ea49526fd513a3e0e58d54d909a24c50fed19f1e59f7b40281410c32
+#   OvisOCR3.mmproj-f16.gguf  204,987,136 B  sha256 698d199cf44ff10f99825bbd71ad9715e03a6cf7ad041c8ec1db979bfce905cd
+#
+# Known gaps: vramEstimateMB is an estimate until the measurement; seconds a
+# page on this card are unknown; Maxwell has no fast fp16, so the f16
+# projector runs slower than on a newer card; /v1/models does not list image
+# input for the lane.
+apiVersion: ai.flexinfer/v1alpha2
+kind: Model
+metadata:
+  name: ocr-witness-gtx980ti
+  namespace: flexinfer-system
+  annotations:
+    # Unmeasured on this card. The CPU lane read a page in about 65 s; a GPU
+    # page should be well under that. The budget is generous until measured.
+    flexinfer.ai/lane-first-byte-budget: "300s"
+    flexinfer.ai/artifact-source: HF://mradermacher/OvisOCR3-GGUF@041e883c46e3fe2bbe0a8d7d9bdc73571f6f769a (from ATH-MaaS/OvisOCR3@5b252386ba615bd464a5a26597560eaba87dae5c)
+spec:
+  backend: llamacpp
+  image: registry.harbor.lan/flexinfer/llamacpp@sha256:18e8cb0868346b273b1cd22b4c3ed0fb5c63d0bb74e72dd0dae10f8786d81cc5
+  source: HF://mradermacher/OvisOCR3-GGUF
+  cache:
+    size: 3Gi
+    # Node-local, as the removed Maxwell llama.cpp lane did: tensor loading
+    # stalled on the Longhorn-backed cache PVC on this node.
+    strategy: Local
+    hostPath: /var/lib/flexinfer/models
+    flashLoader:
+      enabled: false
+  gpu:
+    vendor: nvidia
+    count: 1
+    shared: gtx980ti-models
+    # Equal to dreamshaper8-imagegen-gtx980ti: neither preempts the other
+    # while it is busy.
+    priority: 100
+    # Estimate (weights 1.0 GB, vision tower at 4,096 image tokens with flash
+    # attention, 12,288 context, CUDA context); the measurement replaces it.
+    vramEstimateMB: 3000
+  serverless:
+    enabled: true
+    minReplicas: 0
+    idleTimeout: 5m
+    coldStartTimeout: 10m
+  capabilities:
+    vision: true
+  config:
+    hfRevision: 041e883c46e3fe2bbe0a8d7d9bdc73571f6f769a
+    ggufFile: OvisOCR3.Q8_0.gguf
+    # Absolute path, as the CPU lane: the backend passes mmproj as written,
+    # and hfAllowPatterns makes the stage job fetch it.
+    mmproj: /models/OvisOCR3.mmproj-f16.gguf
+    hfAllowPatterns: OvisOCR3.mmproj-f16.gguf
+    # Up to 4,096 image tokens (a 200 dpi letter page is about 3,660) + about
+    # 90 of prompt + up to 4,096 of output.
+    contextSize: 12288
+    parallel: 1
+    nGPULayers: 999
+    batchSize: 2048
+    ubatchSize: 512
+    threads: 4
+    # Rendered as --flash-attn on for a GPU lane (backend/llamacpp.go). The
+    # vision tower takes the server's setting; without it the attention over
+    # 14.6K patches needs a score matrix far larger than this card.
+    flashAttention: true
+    # Thinking off (Qwen3.5 template); the request also sends
+    # chat_template_kwargs.enable_thinking=false.
+    jinja: true
+    reasoningBudget: 0
+    metrics: true
+    env:
+      # The projector's cap written out (env name present at b8778,
+      # common/arg.cpp:2202).
+      LLAMA_ARG_IMAGE_MAX_TOKENS: 4096
+      # Every page is a new image, so the server's prompt cache is never
+      # reused (env name present at b8778, common/arg.cpp:1308).
+      LLAMA_ARG_CACHE_RAM: 0
+  nodeSelector:
+    kubernetes.io/hostname: cblevins-gtx980ti
+  resources:
+    requests:
+      cpu: "1"
+      memory: 3Gi
+    limits:
+      cpu: "4"
+      memory: 6Gi
+  # Its own name is the only label: no routing group picks it up, and no
+  # LiteLLM alias points at it. litellm.enabled must be true: the proxy treats
+  # enabled=false as parked and answers 404 model_parked (!1531).
+  serviceLabels:
+    - ocr-witness-gtx980ti
+  litellm:
+    enabled: true
+    servedModelName: ocr-witness-gtx980ti
+  tolerations:
+    - key: "dedicated"
+      operator: "Equal"
+      value: "gpu"
+      effect: "NoSchedule"

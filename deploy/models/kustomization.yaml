@@ -165,12 +165,13 @@ resources:
   - qwen3-reranker-0p6b-radeonvii.yaml  # llamacpp Qwen3-Reranker-0.6B Q8_0 /v1/rerank on gfx906; cold additive lane (priority 88, minReplicas 0, ~1.5 GiB), label rerank-qwen3, opt-in by name (bge-reranker keeps `rerank`).
   - orpheus-3b-7900xtx.yaml        # llamacpp Orpheus-3B Q4 on the 7900xtx; 2026-09-13 PARKED (minReplicas 0, prio 460) behind the warm Mills text lane — voice runs on the VII twin alone. Restorable (see manifest header).
 
-  # === cblevins-gtx980ti (6 GB sm_52) — image-gen lane (sole GPU tenant) ===
+  # === cblevins-gtx980ti (6 GB sm_52) — image-gen lane, and the OCR witness by turns ===
   # 2026-06-20: re-dedicated to image generation. SD 1.5 class models fit the
   # 6 GiB Maxwell card via the CUDA 11.8 diffusers-api build; SDXL does not.
   # The gemma4-e4b-gguf textgen lane and the nomic-embed cold fallback were
   # removed (radeonvii owns embeddings/rerank now). Kill-test PASS 2026-06-20:
   # coherent 512x512 generation on the live 980 Ti.
-  - dreamshaper8-imagegen-gtx980ti.yaml  # diffusers SD 1.5 (Dreamshaper 8) on CUDA Maxwell image; warm (minReplicas 1).
+  - dreamshaper8-imagegen-gtx980ti.yaml  # diffusers SD 1.5 (Dreamshaper 8) on CUDA Maxwell image; warm (minReplicas 1). Since 2026-12-04 in shared group gtx980ti-models (priority 100) with the OCR witness, one lane on the card at a time.
+  - ocr-witness-gtx980ti.yaml        # llamacpp b8778 (CUDA 11.8) OvisOCR3 Q8_0 + projector on the 980 Ti: one page image in, plain text out, for news-analyzer's civic OCR as a second reader beside Tesseract, another reader than the CPU lane. Scale-to-zero (5 min), one slot, own name as its only label, no LiteLLM alias. Shared group gtx980ti-models at Dreamshaper's priority: takes the card only after 2 idle minutes of the image lane. Row gtx980ti-ocr-witness-2026-12-04 `pending`.
   # - gemma4-e4b-gguf-gtx980ti.yaml   # REMOVED 2026-06-20: 980ti re-dedicated to image-gen (sole occupant). Manifest kept on disk for restore.
   # - embeddings.yaml                  # REMOVED 2026-06-20: nomic cold fallback retired; radeonvii bge-large is the embeddings lane.
