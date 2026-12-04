@@ -1948,9 +1948,9 @@
       "nodes": [
         "radeonvii"
       ],
-      "decision": "pending",
+      "decision": "pass",
       "title": "diagnostic A/B, not a promotion, successor of row gfx906-gte-pyannote-ab-2026-12-02: with the pyannote lane's process started after gte's (the order the lane normally runs in), does one KV pool…",
-      "evidenced": false,
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx906-gte-pyannote-ab2-2026-12-03",
       "date": "2026-12-03",
       "source": ".loom/60-validation-matrix.md"
