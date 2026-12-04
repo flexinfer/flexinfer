@@ -186,7 +186,7 @@
     {
       "modality": "vision",
       "level": "unverified",
-      "lanes": 5,
+      "lanes": 6,
       "evidenced_lanes": 1,
       "gpu_classes": [],
       "latest_evidence_date": null
@@ -414,9 +414,13 @@
       "support_level": "supported",
       "backend": "llamacpp",
       "gpu_class": "sm_52",
+      "decision": "pending",
       "evidenced": false,
-      "evidence": "deploy/gpuprofiles/sm_52.yaml",
-      "date": null,
+      "evidence": ".loom/60-validation-matrix.md#gtx980ti-ocr-witness-2026-12-04",
+      "validation_rows": [
+        "gtx980ti-ocr-witness-2026-12-04"
+      ],
+      "date": "2026-12-04",
       "source": "deploy/gpuprofiles/sm_52.yaml"
     },
     {
@@ -1884,6 +1888,26 @@
       "source": "deploy/models/gemma4-e4b-gguf-gtx980ti.yaml"
     },
     {
+      "id": "ocr-witness-gtx980ti",
+      "kind": "lane",
+      "support_level": "unverified",
+      "backend": "llamacpp",
+      "gpu_class": "sm_52",
+      "nodes": [
+        "cblevins-gtx980ti"
+      ],
+      "model": "ocr-witness-gtx980ti",
+      "modality": "vision",
+      "decision": "pending",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#gtx980ti-ocr-witness-2026-12-04",
+      "validation_rows": [
+        "gtx980ti-ocr-witness-2026-12-04"
+      ],
+      "date": "2026-12-04",
+      "source": "deploy/models/ocr-witness-gtx980ti.yaml"
+    },
+    {
       "id": "nomic-embed-text",
       "kind": "lane",
       "support_level": "unverified",
@@ -1898,6 +1922,22 @@
       "evidence": "",
       "date": null,
       "source": "deploy/models/embeddings.yaml"
+    },
+    {
+      "id": "gtx980ti-ocr-witness-2026-12-04",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "llamacpp",
+      "gpu_class": "sm_52",
+      "nodes": [
+        "gtx980ti"
+      ],
+      "decision": "pending",
+      "title": "the OCR witness for news-analyzer's civic OCR on the GTX 980 Ti: OvisOCR3 (ATH-MaaS, 0.85B, Apache-2.0) on llama.cpp b8778 with CUDA 11.8, lane ocr-witness-gtx980ti. Another reader, not a copy of the…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#gtx980ti-ocr-witness-2026-12-04",
+      "date": "2026-12-04",
+      "source": ".loom/60-validation-matrix.md"
     },
     {
       "id": "gfx906-gte-pyannote-ab2-2026-12-03",
