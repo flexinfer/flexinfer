@@ -30,7 +30,8 @@
 # The base is pinned by digest. Moving it means reading the new nightly's
 # commit (it must descend from 937ab3837) and letting the build's own checks
 # run; the nightly tags are mutable upstream and old ones are pruned.
-ARG BASE_IMAGE=vllm/vllm-openai-rocm:nightly-9bf3920799299413edbed2e23ad1f216dc5e0e91@sha256:bb3c4f055eafb95b1b181e93f4b7ffed69cf572b2c4720fe3d8be21d246befa7
+# f8d35134 (2026-12-05) is the first ROCm nightly after that commit.
+ARG BASE_IMAGE=vllm/vllm-openai-rocm:nightly-f8d35134050854e7f3fabae9d16a070d98132e05@sha256:c40921967f66545036055bf682274aad0928fc5fc95dc1fb1c56a18da1b4fb2a
 
 FROM ${BASE_IMAGE}
 
