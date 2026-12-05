@@ -1,0 +1,77 @@
+# gfx1100 kill-test image for Qwen4-35B-A3B: an upstream vLLM nightly, as built.
+#
+# Qwen4's released architecture (`qwen4_moe`, Qwen4MoeForConditionalGeneration)
+# reached vLLM main in vllm#71659 (commit 937ab3837, 2026-12-04). No release
+# has it: v0.34.0 and v0.35.0rc1 register only the pre-release Qwen4Exp*
+# classes. Until a release does, the only published ROCm build is a nightly,
+# and nightlies are ROCm 10.1 with Python 3.14. This image pins one by commit
+# and digest so a W4 checkpoint can be load-tested on the 7900 XTX before any
+# quantization work is spent on the model.
+#
+# It is not a serving persona. Nothing here is FlexInfer's: no vLLM plugin, no
+# runtime supervisor, no diffusers or snac server. The reasons are the
+# nightly's version, not a choice of scope:
+#
+# * vllm-rdna3-w4a16-plugin refuses any vLLM outside 0.32.0 / 0.33.0 / 0.34.0.
+#   Qwen4's routed experts go through upstream's own MoE GPTQ kernel, so the
+#   dense-layer plugin is not on the path the kill test measures.
+# * The fp8 table and prefill-scheduler patches key on source hashes of the
+#   files they replace, and the nightly's hashes are not in their tables.
+# * The Qwen3.5 text and seq-cls plugins register on the nightly, but they add
+#   nothing a Qwen4 checkpoint uses.
+#
+# So a result from this image is upstream vLLM on gfx1100, with nothing of
+# ours to rule out. It has its own tag (runtime:rocm-gfx1100-qwen4-nightly
+# [-<sha>]); no lane, GPUProfile or build/runtime.yaml profile names it, and
+# it cannot be promoted to a runtime DaemonSet (no supervisor binary). When a
+# vLLM release carries Qwen4 MoE, a stacked persona on that release replaces
+# this file.
+#
+# The base is pinned by digest. Moving it means reading the new nightly's
+# commit (it must descend from 937ab3837) and letting the build's own checks
+# run; the nightly tags are mutable upstream and old ones are pruned.
+ARG BASE_IMAGE=vllm/vllm-openai-rocm:nightly-9bf3920799299413edbed2e23ad1f216dc5e0e91@sha256:bb3c4f055eafb95b1b181e93f4b7ffed69cf572b2c4720fe3d8be21d246befa7
+
+FROM ${BASE_IMAGE}
+
+ARG GPU_ARCH=gfx1100
+# The model class the base must register. An argument only so the build's
+# positive path can be exercised against an older nightly; CI never sets it.
+ARG REQUIRE_ARCHITECTURE=Qwen4MoeForConditionalGeneration
+
+ENV GPU_VENDOR=amd \
+    GPU_ARCH=${GPU_ARCH} \
+    HSA_OVERRIDE_GFX_VERSION=11.0.0 \
+    PYTORCH_ROCM_ARCH=${GPU_ARCH} \
+    TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1 \
+    VLLM_ROCM_USE_AITER=0
+
+USER root
+
+# Fail here, not at the first boot, if the base stopped being a ROCm image
+# with the LLVM tools the verifier calls on PATH.
+RUN python3 -c 'import sys, torch; assert torch.version.hip, "not a ROCm torch"; print("python", sys.version.split()[0], "torch", torch.__version__, "HIP", torch.version.hip)' \
+    && test -d "${ROCM_PATH}" && echo "ROCM_PATH=${ROCM_PATH}" \
+    && command -v clang-offload-bundler && command -v llvm-objdump
+
+# The upstream wheel is used as built. The verifier asserts what a gfx1100
+# card needs from it: the RDNA3 kernel source and compiled operator, gfx1100
+# device code in every bundle not compiled for another GPU family only, and
+# the Qwen4 MoE class in the model registry. The second script is the shared
+# verifier it reads the ELF and offload-bundle parsers from.
+COPY build/scripts/verify_vllm_gfx1100_native_w4a16.py /opt/flexinfer/verify_vllm_gfx1100_native_w4a16.py
+COPY build/scripts/verify_vllm_upstream_image.py /opt/flexinfer/verify_vllm_upstream_image.py
+RUN python3 /opt/flexinfer/verify_vllm_upstream_image.py --require-architecture "${REQUIRE_ARCHITECTURE}"
+
+# Qwen4's tokenizer is repository code (trust_remote_code) over tiktoken, and
+# the checkpoint's shards are safetensors. Both come with the base; a nightly
+# that drops either fails here.
+RUN python3 -c 'import safetensors, tiktoken, transformers; print("tiktoken", tiktoken.__version__, "transformers", transformers.__version__, "safetensors", safetensors.__version__)'
+
+# What is in the image, for the matrix row of the kill test.
+COPY build/scripts/record_stack_versions.py /opt/flexinfer/record_stack_versions.py
+RUN python3 /opt/flexinfer/record_stack_versions.py --out /opt/flexinfer/stack-versions.txt
+
+# The kill test runs it as a plain `vllm serve` container with its own flags
+# (--engram-config for the n-gram table among them).
+ENTRYPOINT ["vllm", "serve"]
