@@ -273,13 +273,13 @@
       "support_level": "supported",
       "backend": "vllm",
       "gpu_class": "gfx1100",
-      "decision": "pass",
+      "decision": "fail",
       "evidenced": true,
-      "evidence": ".loom/60-validation-matrix.md#gfx1100-5930k-workhorse-structured-outputs-2026-12-01",
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-w4-killtest-2026-12-05",
       "validation_rows": [
-        "gfx1100-5930k-workhorse-structured-outputs-2026-12-01"
+        "xtx-qwen4-35b-a3b-w4-killtest-2026-12-05"
       ],
-      "date": "2026-12-01",
+      "date": "2026-12-05",
       "source": "deploy/gpuprofiles/gfx1100.yaml"
     },
     {
@@ -1932,9 +1932,9 @@
       "nodes": [
         "7900xtx"
       ],
-      "decision": "pending",
+      "decision": "fail",
       "title": "KT-QWEN4, a kill test of Qwen4-35B-A3B on one 7900 XTX (owner's go on 2026-12-05: \"Yes, pre-register\", with the bars as proposed). Written 2026-12-05, before the image existed and before anything…",
-      "evidenced": false,
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-w4-killtest-2026-12-05",
       "date": "2026-12-05",
       "source": ".loom/60-validation-matrix.md"
