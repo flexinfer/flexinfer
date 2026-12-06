@@ -275,9 +275,9 @@
       "gpu_class": "gfx1100",
       "decision": "fail",
       "evidenced": true,
-      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-w4-killtest-2026-12-05",
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-w4g128-killtest-2026-12-05",
       "validation_rows": [
-        "xtx-qwen4-35b-a3b-w4-killtest-2026-12-05"
+        "xtx-qwen4-35b-a3b-w4g128-killtest-2026-12-05"
       ],
       "date": "2026-12-05",
       "source": "deploy/gpuprofiles/gfx1100.yaml"
@@ -1932,9 +1932,9 @@
       "nodes": [
         "7900xtx"
       ],
-      "decision": "pending",
+      "decision": "fail",
       "title": "KT-QWEN4-G128, a second kill test of Qwen4-35B-A3B on one 7900 XTX (owner's go on 2026-12-05, after row xtx-qwen4-35b-a3b-w4-killtest-2026-12-05 failed on fit: \"try the group-128 repack\"). Written…",
-      "evidenced": false,
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-w4g128-killtest-2026-12-05",
       "date": "2026-12-05",
       "source": ".loom/60-validation-matrix.md"
