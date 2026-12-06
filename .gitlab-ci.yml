@@ -2,6 +2,7 @@ include:
   - local: /.gitlab/ci/runtime-publish.yml
   - local: /.gitlab/ci/runtime-publish-rocm10.yml
   - local: /.gitlab/ci/runtime-publish-qwen4.yml
+  - local: /.gitlab/ci/llamacpp-publish-qwen4.yml
 
   - project: platform/gitops
     ref: main
