@@ -1,0 +1,81 @@
+# The Qwen4-35B-A3B GGUF kill-test image: llama.cpp b13034 for gfx1100.
+#
+# Kept in its own file for the reason runtime-publish-qwen4.yml is: it must
+# not move anything a live lane uses. build/Dockerfile.llamacpp-rocm-gfx1100
+# is built unchanged, with one build argument, and pushed under tags of its
+# own. The Dockerfile's default pin (b11847), the `llamacpp:rocm-gfx1100` tag
+# and the digest the gfx1100 GPUProfile certifies for draft-mtp stay as they
+# are. No lane, GPUProfile or build/runtime.yaml profile names this image.
+#
+# Why b13034: llama.cpp took the Qwen4 architecture on 2026-12-03 (upstream
+# pull 33626, commit 74e7f4465), after the fleet's b11847. b13034 (commit
+# 04a0341f2, 2026-12-06) is the newest release tag at the time of writing and
+# carries the three days of Qwen4 fixes that followed.
+#
+# The build is a cold compile (about an hour, see the note on
+# publish_llamacpp_rocm_gfx1100 in .gitlab-ci.yml): the builder stage is not
+# in the inline cache of the live tag, so only the runtime stage's base and
+# apt layers can be reused from it.
+publish_llamacpp_rocm_gfx1100_qwen4:
+  stage: publish
+  interruptible: false
+  image: registry.harbor.lan/library/buildkit:v0.12.5
+  timeout: 2h
+  needs: []
+  resource_group: buildkit-llamacpp
+  variables:
+    QWEN4_LLAMACPP_VERSION: "b13034"
+  retry:
+    max: 1
+    when: [runner_system_failure, stuck_or_timeout_failure]
+  script:
+    - |
+      echo "Waiting for BuildKit..."
+      for i in $(seq 1 30); do
+        if buildctl --addr "${BUILDKIT_HOST}" debug info >/dev/null 2>&1; then
+          echo "BuildKit is ready"; break
+        fi
+        echo "[$i/30] not ready yet"; sleep 2
+      done
+    - |
+      echo "Building llama.cpp ${QWEN4_LLAMACPP_VERSION} for gfx1100 (Qwen4 GGUF kill test)..."
+      tag="${REGISTRY}/llamacpp:rocm-gfx1100-qwen4-${QWEN4_LLAMACPP_VERSION}"
+      attempts=3
+      delay=5
+      for i in $(seq 1 "${attempts}"); do
+        if buildctl --addr "${BUILDKIT_HOST}" build \
+          --frontend dockerfile.v0 \
+          --local context=. \
+          --local dockerfile=build \
+          --opt filename="Dockerfile.llamacpp-rocm-gfx1100" \
+          --opt platform=linux/amd64 \
+          --opt build-arg:LLAMACPP_VERSION="${QWEN4_LLAMACPP_VERSION}" \
+          --import-cache "type=registry,ref=${tag}" \
+          --import-cache "type=registry,ref=${REGISTRY}/llamacpp:rocm-gfx1100" \
+          --export-cache "type=inline" \
+          --output "type=image,\"name=${tag},${tag}-${CI_COMMIT_SHORT_SHA}\",push=true" \
+          --metadata-file build-metadata.json; then
+          break
+        fi
+        if [ "${i}" -eq "${attempts}" ]; then
+          echo "ERROR: llama.cpp ${QWEN4_LLAMACPP_VERSION} gfx1100 build/push failed after ${attempts} attempts"
+          exit 1
+        fi
+        echo "WARN: build/push failed (${i}/${attempts}); retrying in ${delay}s..."
+        sleep "${delay}"
+        delay=$((delay * 2))
+      done
+    - |
+      grep -o '"containerimage.digest": *"[^"]*"' build-metadata.json || true
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - build-metadata.json
+  rules:
+    - if: $CI_COMMIT_BRANCH == "master"
+      changes:
+        - .gitlab/ci/llamacpp-publish-qwen4.yml
+    - if: $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api"
+      when: manual
+    - when: never

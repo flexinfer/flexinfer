@@ -1924,6 +1924,38 @@
       "source": "deploy/models/embeddings.yaml"
     },
     {
+      "id": "xtx-qwen4-35b-a3b-gguf-killtest-2026-12-06",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "llamacpp",
+      "gpu_class": "gfx1100",
+      "nodes": [
+        "7900xtx"
+      ],
+      "decision": "pending",
+      "title": "KT-QWEN4-GGUF, a kill test of Qwen4-35B-A3B on one 7900 XTX under llama.cpp (owner's go on 2026-12-06, after both vLLM rows failed on fit: \"Let's see what we can find now to get this working\", then…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-gguf-killtest-2026-12-06",
+      "date": "2026-12-06",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
+      "id": "xtx-qwen4-35b-a3b-w4g128-lmhead-killtest-2026-12-06",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "vllm",
+      "gpu_class": "gfx1100",
+      "nodes": [
+        "7900xtx"
+      ],
+      "decision": "pending",
+      "title": "KT-QWEN4-G128-HEAD, a third vLLM kill test of Qwen4-35B-A3B on one 7900 XTX (owner's go on 2026-12-06: \"also b1\", the one-flag route of that day's survey). Written 2026-12-06, before anything ran on…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-w4g128-lmhead-killtest-2026-12-06",
+      "date": "2026-12-06",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
       "id": "xtx-qwen4-35b-a3b-w4g128-killtest-2026-12-05",
       "kind": "validation",
       "support_level": "experimental",
