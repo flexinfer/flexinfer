@@ -55,7 +55,7 @@ publish_serving_rocm_gfx1100_v034:
         --opt filename="Dockerfile.runtime-serving-v034" \
         --opt platform=linux/amd64 \
         --opt build-arg:BASE_IMAGE="vllm/vllm-openai-rocm:v0.34.0@sha256:3cb773d23f063afa86291ef75773cdd486154ddea94c213300f4ed7cc42b7af1" \
-        --opt build-arg:GO_VERSION="1.26.11" \
+        --opt build-arg:GO_VERSION="1.26.12" \
         --opt build-arg:GPU_ARCH="gfx1100" \
         --import-cache "type=registry,ref=${REGISTRY}/runtime:rocm-gfx1100-serving-v034" \
         --export-cache "type=inline" \

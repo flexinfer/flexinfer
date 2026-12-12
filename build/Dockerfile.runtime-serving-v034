@@ -30,7 +30,7 @@
 # * /opt/flexinfer/stack-versions.txt records vLLM, torch, Triton, the ROCm
 #   SDK, MIOpen, hipBLASLt and each plugin's version, for the matrix row.
 ARG BASE_IMAGE=vllm/vllm-openai-rocm:v0.34.0@sha256:3cb773d23f063afa86291ef75773cdd486154ddea94c213300f4ed7cc42b7af1
-ARG GO_VERSION=1.26.11
+ARG GO_VERSION=1.26.12
 
 FROM golang:${GO_VERSION} AS go-builder
 
