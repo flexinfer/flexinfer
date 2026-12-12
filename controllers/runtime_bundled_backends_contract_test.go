@@ -30,6 +30,9 @@ var gfx1100RuntimeBundledBackends = map[string][]string{
 	"sha256:527e2714c163f3c284bcba7e168590e8cb8960e2b1cf247b00976bb7b8f30d0b": {backend.NameVLLM, backend.NameDiffusers, backend.NameSNAC},
 	"sha256:a8d525e02c2106856a20768349b6708334eff1f5f53ecd849170fa134564a409": {backend.NameVLLM, backend.NameDiffusers, backend.NameSNAC},
 	"sha256:c54cad123fd667bd82413e102e785348347148856b144d1fff1ef894901ab0c7": {backend.NameVLLM, backend.NameDiffusers, backend.NameSNAC},
+	// c54cad12 plus llama.cpp b11847 in /opt/llamacpp/bin, on PATH
+	// (build/Dockerfile.runtime-serving-v032-llamacpp-overlay).
+	"sha256:8ec55bfa08e36c242b9ff765e0c40cec1c8106ee9ba99323dbc8d72fcc89560b": {backend.NameVLLM, backend.NameDiffusers, backend.NameSNAC, backend.NameLlamaCpp},
 }
 
 // TestGfx1100CertifiedRuntimesDeclareBundledBackends: every certified gfx1100
