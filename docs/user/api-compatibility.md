@@ -326,6 +326,7 @@ The proxy exports Prometheus metrics at `/metrics`:
 |--------|------|--------|-------------|
 | `flexinfer_proxy_label_group_route_decisions_total` | counter | label, strategy, outcome | Shared-label selection decisions |
 | `flexinfer_proxy_label_group_route_target_hits_total` | counter | label, strategy, model | Shared-label selections by target Model |
+| `flexinfer_proxy_standby_wake_total` | counter | label, standby, outcome | Standby wake decisions of a saturated shared label |
 | `flexinfer_proxy_endpoint_changes_total` | counter | model, change_type | Endpoint additions/removals (change_type: added, removed) |
 | `flexinfer_proxy_endpoint_count` | gauge | model | Current number of endpoints per model |
 | `flexinfer_proxy_endpoint_refresh_duration_seconds` | histogram | - | Time spent refreshing endpoints |

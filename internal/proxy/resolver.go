@@ -282,6 +282,8 @@ func (p *Proxy) pickLeastLoaded(label string, candidates []string) string {
 //   - fallback_no_ready: zero Ready candidates; deterministic cold-start path
 //   - fallback_no_key: mode was non-default but no key was extractable
 //   - hashed_prefix | hashed_session: consistent-hash pin took effect
+//   - seat_free | seat_spill | saturated: the label has a standby copy and
+//     was picked by free seats (standby.go)
 //
 // Route-priority tiers (flexinfer.ai/route-priority) narrow the Ready set to
 // its highest tier before the strategy runs, so least-loaded and hash pinning
@@ -297,6 +299,17 @@ func (p *Proxy) pickReadyMemberRouted(
 	bodyBytes []byte,
 ) string {
 	strategy := p.labelGroupRouting
+
+	// A label with a standby copy is picked by free seats, whatever the
+	// configured strategy; every other label falls through unchanged.
+	if name, outcome, ok := p.pickElastic(ctx, label, members); ok {
+		observed := strategy
+		if observed == labelGroupRoutingRR {
+			observed = "round-robin"
+		}
+		return observeLabelGroupPick(label, observed, outcome, name)
+	}
+
 	if strategy == labelGroupRoutingRR {
 		return observeLabelGroupPick(label, "round-robin", "default_rr", p.pickReadyMember(ctx, label, members))
 	}

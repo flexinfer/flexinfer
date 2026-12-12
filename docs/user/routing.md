@@ -275,6 +275,7 @@ Monitor routing effectiveness with these metrics:
 | `flexinfer_proxy_active_connections{model}` | Current connections per model |
 | `flexinfer_proxy_label_group_route_decisions_total{label,strategy,outcome}` | Shared-label decisions; `least_loaded` confirms active-load selection |
 | `flexinfer_proxy_label_group_route_target_hits_total{label,strategy,model}` | Shared-label traffic distribution by selected Model |
+| `flexinfer_proxy_standby_wake_total{label,standby,outcome}` | What a saturated label group did about its standby copies |
 | `flexinfer_proxy_least_loaded_reservations_total{model}` | Least-loaded pick reservations recorded per model (burst-spread placeholders ahead of the connection gauge) |
 | `flexinfer_proxy_least_loaded_reservations_expired_total{model}` | Reservations that expired before a real connection consumed them (dropped callers, rejected queue slots, cold-start timeouts) |
 | `flexinfer_proxy_routing_decisions_total{model,strategy,key_source,outcome}` | Routing decisions by strategy and key source (`outcome`: `pod` or `service-fallback`) |
@@ -322,6 +323,84 @@ shared-GPU election.
 Example: the `orpheus-tts` TTS group prefers its gfx1100 twin (realtime
 generation) and falls back to the warm gfx906 twin only when a gaming lease
 evicts the primary.
+
+#### Standby copies (standby-for, lane-seats)
+
+A group can keep a copy of its model parked and have the proxy wake it under
+load. Annotate the parked copy with the label it stands by for, and give every
+member the number of requests it serves at once at full speed:
+
+```yaml
+# the warm copy
+metadata:
+  name: orpheus-3b-radeonvii
+  annotations:
+    flexinfer.ai/lane-seats: "1"
+spec:
+  serviceLabels: [orpheus-tts]
+---
+# the standby: same weights on another card, parked until it is needed
+metadata:
+  name: orpheus-3b-7900xtx
+  annotations:
+    flexinfer.ai/standby-for: orpheus-tts
+    flexinfer.ai/lane-seats: "1"
+spec:
+  serviceLabels: [orpheus-tts]
+  serverless:
+    minReplicas: 0
+    idleTimeout: 10m
+```
+
+`lane-seats` falls back to `spec.config.maxNumSeqs` (vLLM) and then
+`spec.config.parallel` (llama.cpp). A member that declares none of the three
+never counts as full.
+
+For a label with at least one standby, the proxy picks by free seats, whatever
+`labelGroupMode` is set:
+
+- A Ready member has a free seat while its in-flight requests are below its
+  seats.
+- The request goes to a member with a free seat in the highest
+  `route-priority` tier that has one, least-loaded first. A lower tier takes
+  the overflow of a full preferred tier (decision outcome `seat_spill`)
+  instead of being shadowed by it.
+- When no Ready member has a free seat (outcome `saturated`), the request is
+  still served, on the member least over its seats, and the proxy stamps
+  demand on one standby that is not Ready.
+
+The stamp is a request, not a guarantee. The shared-GPU election on the
+standby's card decides:
+
+- The standby joins the card only if it fits the VRAM and hardware-queue
+  budget beside the lanes already there.
+- A standby whose `spec.gpu.priority` is below the card's Ready lanes never
+  takes the card from them. One at equal priority can take it from an idle
+  lane, so keep a standby below every lane it must not evict.
+
+One standby is woken at a time. A standby that has not started loading 30 s
+after its stamp was refused by its card, and the next standby (by
+`route-priority`, then name) is tried. Once it is Ready the standby is an
+ordinary member with seats. It is released by its own `idleTimeout`: when the
+preferred members have free seats again it gets no requests.
+
+What does not wake a standby: a request that names a member directly instead
+of the label, the proxy's own background workload (jobs and prewarm), and a
+group whose Ready members do not all declare seats. A group with no Ready
+member cold-starts as before. Seats are counted per proxy replica.
+
+The annotation is the opt-in to demand on a parked lane, so a standby with
+`spec.litellm.enabled: false` is woken too, although a request that names it
+would never cold-start it.
+
+A standby that runs in its node's runtime pod is loaded there as a process, so
+waking it creates no pod. A standby whose backend the runtime image does not
+bundle gets its own Deployment, with the pod start that implies.
+
+Watch `flexinfer_proxy_standby_wake_total{label,standby,outcome}`: `requested`
+(demand stamped), `throttled` (the standby already carries a fresh stamp),
+`failed` (the stamp could not be written), `none_wakeable` (every standby is
+Ready, Failed, unstaged or was refused by its card) and `background`.
 
 #### Context overflow (context-overflow-to)
 
