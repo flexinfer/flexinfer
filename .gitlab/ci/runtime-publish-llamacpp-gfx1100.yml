@@ -1,0 +1,86 @@
+# The gfx1100 runtime with llama.cpp: build/Dockerfile.runtime-serving-v032-llamacpp-overlay.
+#
+# Kept in its own file for the reason runtime-publish-qwen4.yml is: every job
+# in runtime-publish.yml rebuilds when that file changes. This file triggers
+# only its own job.
+#
+# The image is the live XTX runtime digest (the Dockerfile's BASE) plus
+# /opt/llamacpp. It does not change the serving persona CI republishes on every
+# master merge, and nothing pins its tags: serving llama.cpp lanes in-pod on
+# gfx1100 needs a runtime repin to the pushed digest plus llamacpp in the
+# gfx1100 GPUProfile's bundledBackends, a window-gated change of its own.
+#
+# The time is a cold llama.cpp HIP compile for one target and the base pull
+# (the runtime is ~20 GiB) when the BuildKit pod that takes the job has not
+# seen it. MR pipelines offer the job as manual, so a recipe change can be
+# proven before it merges; it pushes only the -<short sha> tag there.
+publish_runtime_rocm_gfx1100_llamacpp_overlay:
+  stage: publish
+  interruptible: false
+  image: registry.harbor.lan/library/buildkit:v0.12.5
+  timeout: 3h
+  needs: []
+  resource_group: buildkit-llamacpp
+  variables:
+    OVERLAY_TAG: "rocm-gfx1100-serving-v032-c54cad12-llamacpp-b11847"
+  retry:
+    max: 1
+    when: [runner_system_failure, stuck_or_timeout_failure]
+  script:
+    - |
+      echo "Waiting for BuildKit..."
+      for i in $(seq 1 30); do
+        if buildctl --addr "${BUILDKIT_HOST}" debug info >/dev/null 2>&1; then
+          echo "BuildKit is ready"; break
+        fi
+        echo "[$i/30] not ready yet"; sleep 2
+      done
+    - |
+      tag="${REGISTRY}/runtime:${OVERLAY_TAG}"
+      names="${tag}-${CI_COMMIT_SHORT_SHA}"
+      if [ "${CI_COMMIT_BRANCH}" = "master" ]; then
+        names="${tag},${names}"
+      fi
+      echo "Building the gfx1100 runtime llama.cpp overlay as ${names}..."
+      attempts=3
+      delay=5
+      for i in $(seq 1 "${attempts}"); do
+        if buildctl --addr "${BUILDKIT_HOST}" build \
+          --frontend dockerfile.v0 \
+          --local context=. \
+          --local dockerfile=build \
+          --opt filename="Dockerfile.runtime-serving-v032-llamacpp-overlay" \
+          --opt platform=linux/amd64 \
+          --import-cache "type=registry,ref=${tag}" \
+          --export-cache "type=inline" \
+          --output "type=image,\"name=${names}\",push=true" \
+          --metadata-file build-metadata.json; then
+          break
+        fi
+        if [ "${i}" -eq "${attempts}" ]; then
+          echo "ERROR: gfx1100 llama.cpp runtime overlay build/push failed after ${attempts} attempts"
+          exit 1
+        fi
+        echo "WARN: build/push failed (${i}/${attempts}); retrying in ${delay}s..."
+        sleep "${delay}"
+        delay=$((delay * 2))
+      done
+    - |
+      grep -o '"containerimage.digest": *"[^"]*"' build-metadata.json || true
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - build-metadata.json
+  rules:
+    - if: $CI_COMMIT_BRANCH == "master"
+      changes: &runtime-llamacpp-gfx1100-changes
+        - .gitlab/ci/runtime-publish-llamacpp-gfx1100.yml
+        - build/Dockerfile.runtime-serving-v032-llamacpp-overlay
+    - if: $CI_MERGE_REQUEST_ID
+      changes: *runtime-llamacpp-gfx1100-changes
+      when: manual
+      allow_failure: true
+    - if: $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api"
+      when: manual
+    - when: never

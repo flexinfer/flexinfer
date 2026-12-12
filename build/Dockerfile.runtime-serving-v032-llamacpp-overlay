@@ -1,0 +1,137 @@
+# syntax=docker/dockerfile:1
+#
+# The live XTX runtime plus a gfx1100 llama.cpp, so a llama.cpp lane on a
+# gfx1100 node can load inside the runtime pod as a process (as llama.cpp
+# lanes already do on the gfx906 runtime) instead of in a Deployment of its
+# own that starts a pod on every wake.
+#
+# Why an overlay and not the per-master serving build: the stacked serving
+# persona (build/Dockerfile.runtime-serving-v032) is what CI republishes on
+# every master merge, and the live runtime is three overlay builds past its
+# CI source. Adding llama.cpp there would change the image every master build
+# publishes and would also move the vLLM stack and the supervisor under the
+# XTX warm text lane. This file adds one directory to the digest the XTX runs
+# (or is about to run), so the node pulls only the new layer and every other
+# file stays byte-identical to that base, supervisor included.
+#
+# What it adds:
+#   - /opt/llamacpp/bin: llama.cpp at LLAMACPP_VERSION built for gfx1100
+#     (b11847, the build the gfx906 runtime and the standalone gfx1100 image
+#     build/Dockerfile.llamacpp-rocm-gfx1100 already run);
+#   - /opt/llamacpp/BUILD: "<tag> <commit>", which a --depth 1 llama-server
+#     no longer reports;
+#   - /opt/llamacpp/bin appended to PATH. LlamaCppBackend.Command() names
+#     /opt/src/llama.cpp/build/bin/llama-server, which this image does not
+#     have, so the runtime supervisor resolves `llama-server` from PATH
+#     (resolveExecutable in internal/runtime/manager.go), as on gfx906.
+#     Appended, not prepended, so no llama.cpp binary shadows a base binary.
+#
+# What it does not touch: LD_LIBRARY_PATH. The binaries carry an $ORIGIN
+# RUNPATH (CMAKE_BUILD_RPATH_USE_ORIGIN) and find libllama/libggml* next to
+# themselves, so vLLM, diffusers and snac processes never see those
+# libraries. ROCm comes from the base: the builder is rocm/dev-ubuntu-22.04
+# at the base's own ROCm (the vLLM 0.32 base is that image, ROCm 7.2.3 on
+# Ubuntu 22.04, with rocm-libs), so glibc and the hipBLAS/rocBLAS sonames
+# match and nothing else is installed into the runtime.
+#
+# Build (CI: publish_runtime_rocm_gfx1100_llamacpp_overlay in
+# .gitlab/ci/runtime-publish-llamacpp-gfx1100.yml; off-CI on the cluster
+# BuildKit):
+#   cluster-buildkit build -f build/Dockerfile.runtime-serving-v032-llamacpp-overlay \
+#     -t registry.harbor.lan/flexinfer/runtime:rocm-gfx1100-serving-v032-c54cad12-llamacpp-b11847 --push .
+# Serving it in-pod also needs llamacpp in the gfx1100 GPUProfile's
+# spec.runtime.bundledBackends and the runtime repinned to the pushed digest
+# (with the gfx1100CertifiedRuntimes entry, listing llamacpp, in
+# controllers/runtime_pin_contract_test.go).
+
+ARG BASE=registry.harbor.lan/flexinfer/runtime@sha256:c54cad123fd667bd82413e102e785348347148856b144d1fff1ef894901ab0c7
+ARG LLAMACPP_VERSION=b11847
+ARG LLAMACPP_BUILD_IMAGE=rocm/dev-ubuntu-22.04:7.2.3
+ARG GPU_TARGETS=gfx1100
+
+# ── Stage 1: llama.cpp (HIP, gfx1100) on the base's ROCm and Ubuntu ─────
+FROM ${LLAMACPP_BUILD_IMAGE} AS llamacpp-builder
+
+ARG LLAMACPP_VERSION
+ARG GPU_TARGETS
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git cmake ninja-build build-essential curl \
+    hipblas-dev rocblas-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/src
+RUN git clone --depth 1 --branch ${LLAMACPP_VERSION} https://github.com/ggml-org/llama.cpp.git
+
+# GGML_NATIVE=OFF: no -march=native from the build node. Tests are skipped.
+# LLAMA_USE_PREBUILT_UI=OFF: the runtime serves the API, not the web UI; left
+# ON, a --depth 1 clone (build number 1) asks Hugging Face for UI bundle `b1`,
+# falls back to `latest`, and fails when that no longer matches the tag.
+# CMAKE_BUILD_RPATH_USE_ORIGIN=ON: the build-tree RUNPATH becomes $ORIGIN, so
+# the copied binaries resolve their own libraries without LD_LIBRARY_PATH.
+WORKDIR /opt/src/llama.cpp
+RUN HIPCXX="$(hipconfig -l)/clang" HIP_PATH="$(hipconfig -R)" \
+    cmake -B build -G Ninja \
+    -DGGML_HIP=ON \
+    -DGGML_NATIVE=OFF \
+    -DGPU_TARGETS=${GPU_TARGETS} \
+    -DLLAMA_BUILD_TESTS=OFF \
+    -DLLAMA_USE_PREBUILT_UI=OFF \
+    -DCMAKE_BUILD_RPATH_USE_ORIGIN=ON \
+    -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build build --config Release -j$(nproc)
+
+RUN printf '%s %s\n' "$(git describe --tags --exact-match HEAD)" "$(git rev-parse HEAD)" > /opt/src/llamacpp-build.txt \
+    && cat /opt/src/llamacpp-build.txt \
+    && test "$(cut -d' ' -f1 /opt/src/llamacpp-build.txt)" = "${LLAMACPP_VERSION}"
+
+# ── Stage 2: the runtime with llama.cpp added ──────────────────────────
+FROM ${BASE} AS runtime
+
+ARG LLAMACPP_VERSION
+
+COPY --from=llamacpp-builder /opt/src/llama.cpp/build/bin/ /opt/llamacpp/bin/
+COPY --from=llamacpp-builder /opt/src/llamacpp-build.txt /opt/llamacpp/BUILD
+ENV PATH="${PATH}:/opt/llamacpp/bin"
+
+# Build-time gates (no GPU at build time; HSA_OVERRIDE_GFX_VERSION unset):
+#   - `llama-server` on PATH is the one in /opt/llamacpp/bin and reports the
+#     commit /opt/llamacpp/BUILD records for LLAMACPP_VERSION;
+#   - llama-server and libggml-hip resolve every shared library with the
+#     image's own environment (no LD_LIBRARY_PATH added), and libggml-hip
+#     links the base's hipBLAS, rocBLAS and HIP runtime;
+#   - the base's own verifier passes unchanged: the frozen vLLM stack, both
+#     Python servers, the supervisor, tini and the creative-lane modules.
+RUN set -e; \
+    cat /opt/llamacpp/BUILD; \
+    tag="$(cut -d' ' -f1 /opt/llamacpp/BUILD)"; commit="$(cut -d' ' -f2 /opt/llamacpp/BUILD | cut -c1-7)"; \
+    test "$tag" = "${LLAMACPP_VERSION}" || { echo "BUILD says $tag, want ${LLAMACPP_VERSION}"; exit 1; }; \
+    test "$(command -v llama-server)" = /opt/llamacpp/bin/llama-server || { echo "llama-server on PATH is $(command -v llama-server)"; exit 1; }; \
+    out="$(env -u HSA_OVERRIDE_GFX_VERSION llama-server --version 2>&1 || true)"; \
+    echo "$out"; \
+    echo "$out" | grep -q "commit ${commit})" || { echo "llama-server is not ${LLAMACPP_VERSION} (${commit})"; exit 1; }; \
+    for f in /opt/llamacpp/bin/llama-server /opt/llamacpp/bin/libggml-hip.so; do \
+      test -e "$f" || { echo "missing $f"; exit 1; }; \
+      if ldd "$f" | grep "not found"; then echo "unresolved libraries in $f"; exit 1; fi; \
+    done; \
+    ldd /opt/llamacpp/bin/libggml-hip.so | grep -E "hipblas|rocblas|amdhip64"; \
+    sha256sum /opt/llamacpp/bin/llama-server /usr/local/bin/flexinfer-runtime
+
+RUN python3 /opt/flexinfer/verify_runtime_serving_stack.py \
+      --snapshot /opt/flexinfer/vllm-stack.txt \
+      --pip-check-baseline /opt/flexinfer/vllm-stack-pip-check.txt \
+      --server /opt/flexinfer/server-diffusers.py \
+      --server /opt/flexinfer/server-snac.py \
+      --executable /usr/local/bin/flexinfer-runtime \
+      --executable /usr/local/bin/runtime-entrypoint.sh \
+      --executable /usr/bin/tini \
+      --executable /opt/llamacpp/bin/llama-server \
+      --require-module bitsandbytes \
+      --require-module torchsde \
+      --require-module imageio \
+      --require-module imageio_ffmpeg \
+      --require-module ftfy
+
+LABEL org.flexinfer.gfx1100.llamacpp-version="${LLAMACPP_VERSION}"
