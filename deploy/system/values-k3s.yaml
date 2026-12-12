@@ -652,7 +652,32 @@ proxy:
     # about a minute); a job in progress is claimed again by the new pod.
     # Rollback = the eaa84073 digest
     # sha256:731d88c464f6725c8b0f79908e9824735e631f9b88c1ee14d3bc4fda5b840c4f.
-    digest: "sha256:07964cdd4ba970b7ddc6dd7bd98f755a97aaa36d4ec171ec27b9707edcd9e7ca"
+    # 2026-12-12 (in place of the e5322d12 pin, [WINDOW-GATED]): master
+    # 55193392 (tag 20261212-164609, master pipeline 43620: proxy_test,
+    # race_test and trivy_scan_proxy green; govulncheck red on five Go
+    # standard-library advisories fixed in Go 1.26.12, which the e5322d12
+    # build carries too since both are built with 1.26.11). Proxy only; the
+    # controller pin does not move. Six files in the proxy's dependency tree
+    # changed since e5322d12, all in internal/proxy, from two MRs:
+    #   !1550 (standby copies). A parked Model annotated
+    #   flexinfer.ai/standby-for: <label> is woken when every Ready member
+    #   of that label is at its seats (flexinfer.ai/lane-seats, else
+    #   maxNumSeqs, then parallel), and such a label is picked by free seats.
+    #   !1551 (overflow by name). A Model annotated flexinfer.ai/overflow-to
+    #   hands a request to a listed lane with a free seat while the Model
+    #   itself is at its seats; class routing (background-to) now shares its
+    #   target check and serve path with it.
+    # No live Model carries standby-for, lane-seats or overflow-to, so every
+    # label and lane is routed as on the e5322d12 build. What does change at
+    # the roll: two counters appear (flexinfer_proxy_standby_wake_total,
+    # flexinfer_proxy_overflow_route_total), and the proxy keeps a
+    # label -> standby index that it rebuilds from its Model cache at most
+    # every 5 s while label requests arrive.
+    # The roll restarts the proxy pod once (the 2026-12-02 roll: Ready in
+    # about a minute); a job in progress is claimed again by the new pod.
+    # Rollback = the e5322d12 digest
+    # sha256:07964cdd4ba970b7ddc6dd7bd98f755a97aaa36d4ec171ec27b9707edcd9e7ca.
+    digest: "sha256:dfa3e3b746db169ef1908d6fb046e49398694223726984067f98737971e5da13"
     pullPolicy: Always
   service:
     type: ClusterIP
