@@ -652,7 +652,53 @@ proxy:
     # about a minute); a job in progress is claimed again by the new pod.
     # Rollback = the eaa84073 digest
     # sha256:731d88c464f6725c8b0f79908e9824735e631f9b88c1ee14d3bc4fda5b840c4f.
-    digest: "sha256:07964cdd4ba970b7ddc6dd7bd98f755a97aaa36d4ec171ec27b9707edcd9e7ca"
+    # 2026-12-12 (in place of the e5322d12 pin, [WINDOW-GATED]): master
+    # e80eac71 (tag 20261212-184509, master pipeline 43675: proxy_test,
+    # race_test, govulncheck, publish and trivy_scan_proxy green). Proxy
+    # only; the controller pin does not move. Since e5322d12 the proxy's
+    # dependency tree changed in eleven source files, all in internal/proxy,
+    # from four MRs, and in its toolchain:
+    #   !1550 (standby copies). A parked Model annotated
+    #   flexinfer.ai/standby-for: <label> is woken when every Ready member
+    #   of that label is at its seats (flexinfer.ai/lane-seats, else
+    #   maxNumSeqs, then parallel), and such a label is picked by free seats.
+    #   !1551 (overflow by name). A Model annotated flexinfer.ai/overflow-to
+    #   hands a request to a listed lane with a free seat while the Model
+    #   itself is at its seats; class routing (background-to) now shares its
+    #   target check and serve path with it.
+    #   !1555 (lane saturation metrics). For every lane:
+    #   flexinfer_proxy_lane_seats, flexinfer_proxy_lane_arrivals_total
+    #   {model,class,seat}, flexinfer_proxy_lane_full_seconds_total and
+    #   flexinfer_proxy_lane_full_episodes_total. No routing decision reads
+    #   them.
+    #   !1556 (speech segment spread). On a label with a standby copy the
+    #   speech pipeline places each segment by free seats and tries a
+    #   segment that failed before its first frame once on another copy. It
+    #   also makes the seat-aware pick of !1550 reserve a seat when a single
+    #   member is free.
+    #   !1553: built with Go 1.26.12 (was 1.26.11) and golang.org/x/net
+    #   v0.64.0 (was v0.62.0), with x/sync, x/sys and x/text moved along.
+    #   This clears the five standard-library advisories govulncheck
+    #   reports for the e5322d12 build (GO-2026-7049, GO-2026-7039 and
+    #   GO-2026-7037 among them).
+    # Live read 2026-12-12: none of the 32 Models carries standby-for,
+    # lane-seats, overflow-to, background-to or a speech-pipeline
+    # annotation, so every label and lane is routed as on the e5322d12
+    # build and the speech pipeline stays unused. What does change at the
+    # roll:
+    #   - The saturation metrics start for every lane; the 19 Models that
+    #     declare maxNumSeqs or parallel also report full time and episodes.
+    #   - Every request to a Ready lane (not jobs or prewarm) counts an
+    #     arrival and keeps the Model index fresh: one list from the proxy's
+    #     Model cache at most every 5 s, off the API server. Each start and
+    #     end of a forward takes one map lookup and one per-lane lock.
+    #   - Two more counters appear (flexinfer_proxy_standby_wake_total,
+    #     flexinfer_proxy_overflow_route_total).
+    # The roll restarts the proxy pod once (the 2026-12-02 roll: Ready in
+    # about a minute); a job in progress is claimed again by the new pod.
+    # Rollback = the e5322d12 digest
+    # sha256:07964cdd4ba970b7ddc6dd7bd98f755a97aaa36d4ec171ec27b9707edcd9e7ca.
+    digest: "sha256:609c91793692d7289a1af0496e326e455a78992bb1ec369a2a9ac71fd6b98f5e"
     pullPolicy: Always
   service:
     type: ClusterIP
