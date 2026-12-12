@@ -442,6 +442,14 @@ type Proxy struct {
 	// Proxy reconstruction (every proxyTTL).
 	labelRRCounters TypedSyncMap[string, *atomic.Uint64]
 
+	// Standby copies of a label group (standby.go): the label -> standbys
+	// index, the last demand stamp per standby, and the stamp itself (nil
+	// means activator.TriggerScaleUp; tests replace it).
+	standbyIndex     atomic.Pointer[standbySnapshot]
+	standbyIndexBusy atomic.Bool
+	standbyWakes     TypedSyncMap[string, *atomic.Int64]
+	standbyWake      func(ctx context.Context, modelName string) error
+
 	// Configured label-group routing mode. Validated at startup. Default
 	// empty = legacy per-label round-robin. See F4-proxy-prefix-pinning in
 	// `.loom/brainstorm-f4-long-context-agent-2026-05-25.md`.
@@ -855,7 +863,12 @@ func (p *Proxy) handleRequest(w http.ResponseWriter, r *http.Request) {
 	// among Ready members in round-robin; for single-claimant labels this
 	// reduces to the same behavior as the legacy ResolveServiceLabel path.
 	if members, isLabel := p.resolver.ResolveServiceLabelGroup(ctx, modelName); isLabel && len(members) > 0 {
-		chosen := p.pickReadyMemberRouted(ctx, modelName, members, r, bodyBytes)
+		pickCtx := ctx
+		if background {
+			// Jobs and prewarm never create demand, a standby's included.
+			pickCtx = withoutStandbyWake(ctx)
+		}
+		chosen := p.pickReadyMemberRouted(pickCtx, modelName, members, r, bodyBytes)
 		if chosen != modelName {
 			slog.Debug("resolved service label",
 				"label", modelName, "model", chosen,

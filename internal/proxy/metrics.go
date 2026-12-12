@@ -405,7 +405,8 @@ var (
 	// but no key extractable), fallback_single (only one Ready candidate so no
 	// choice to make), priority_pick (route-priority narrowed multiple Ready
 	// members to a single preferred one), or default_rr (mode was round-robin
-	// or empty).
+	// or empty). A label with a standby copy reports seat_free, seat_spill or
+	// saturated instead (standby.go).
 	labelGroupRouteDecisionsTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "flexinfer_proxy_label_group_route_decisions_total",
@@ -480,6 +481,21 @@ var (
 			Help: "Background/batch class routing by class, source lane, target lane, outcome and reason.",
 		},
 		[]string{"class", "source", "target", "outcome", "reason"},
+	)
+
+	// standbyWakeTotal counts what a saturated label group did about its
+	// standby copies (standby.go). outcome is requested (demand stamped on
+	// the standby), throttled (the standby already carries a fresh stamp),
+	// failed (the stamp could not be written), none_wakeable (every standby
+	// is Ready, Failed, unstaged or was refused by its card) or background
+	// (a proxy-internal request, which never creates demand). standby is
+	// empty for the last two.
+	standbyWakeTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "flexinfer_proxy_standby_wake_total",
+			Help: "Standby wake decisions of a saturated label group by label, standby lane and outcome.",
+		},
+		[]string{"label", "standby", "outcome"},
 	)
 
 	// qosTTFT is time from the proxy receiving a streaming completion to the
@@ -575,5 +591,6 @@ func RegisterMetrics() {
 		prometheus.MustRegister(leastLoadedReservationsExpiredTotal)
 		prometheus.MustRegister(qosDecisionsTotal, qosTTFT, qosRequestDuration)
 		prometheus.MustRegister(callerWorkloadLookupsTotal, classRouteTotal)
+		prometheus.MustRegister(standbyWakeTotal)
 	})
 }

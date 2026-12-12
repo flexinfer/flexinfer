@@ -99,6 +99,28 @@ metadata:
     flexinfer.ai/background-to: qwen38-27b-xtx-warm-canary
 ```
 
+### `flexinfer.ai/standby-for` and `flexinfer.ai/lane-seats`
+
+Standby copies of a service-label group (`internal/proxy/standby.go`, `docs/user/routing.md`
+"Standby copies"). `standby-for` names the label or labels (comma-separated) a normally parked
+Model stands by for; the Model must also list the label in `spec.serviceLabels`. A label with a
+standby is picked by free seats, and when every Ready member is at its seats the proxy stamps
+demand on one standby that is not Ready. The shared-GPU election still decides whether it runs.
+Absent: no effect on any label.
+
+| Annotation | Value | Effect |
+|---|---|---|
+| `flexinfer.ai/standby-for` | service label, or a comma list | this Model is woken when that label's Ready members are all full |
+| `flexinfer.ai/lane-seats` | integer ≥ 1 | requests the lane serves at once at full speed; default `spec.config.maxNumSeqs`, then `spec.config.parallel`; undeclared = never full |
+
+```yaml
+metadata:
+  name: orpheus-3b-7900xtx
+  annotations:
+    flexinfer.ai/standby-for: orpheus-tts
+    flexinfer.ai/lane-seats: "1"
+```
+
 ### `flexinfer.ai/qos` and `flexinfer.ai/qos-interactive-reserve`
 
 Caller QoS enforcement on a lane (`internal/proxy/qos_gate.go`, `docs/specs/proxy-api.md` "Caller
