@@ -167,7 +167,8 @@ When `FlexInferProxyGracefulShutdownTimeout` fires:
 | `flexinfer_proxy_shutdown_duration_seconds` | histogram | — | Drain duration per shutdown (buckets to 600s). |
 | `flexinfer_proxy_label_group_route_decisions_total` | counter | `label`, `strategy`, `outcome` | One increment per label-group routing decision. |
 | `flexinfer_proxy_label_group_route_target_hits_total` | counter | `label`, `strategy`, `model` | Selected member per label-group decision. |
-| `flexinfer_proxy_standby_wake_total` | counter | `label`, `standby`, `outcome` | What a saturated label group did about its standby copies (`requested`, `throttled`, `failed`, `none_wakeable`, `background`). |
+| `flexinfer_proxy_standby_wake_total` | counter | `label`, `standby`, `outcome` | What a saturated label group did about its standby copies (`requested`, `throttled`, `failed`, `none_wakeable`, `background`). For a full lane with `flexinfer.ai/overflow-to`, `label` is the lane and `standby` its parked target. |
+| `flexinfer_proxy_overflow_route_total` | counter | `source`, `target`, `outcome`, `reason` | Requests that found a lane with `flexinfer.ai/overflow-to` at its seats: `rerouted` (served on the target), `skipped` (one per target that could not take it; `reason` says why) or `fallback` (the target failed before the first byte; `reason` is its status). |
 | `flexinfer_proxy_active_connections` | gauge | `model` | Current active proxy connections per model. |
 
 Metric definitions: `internal/proxy/metrics.go`. Shutdown emission:

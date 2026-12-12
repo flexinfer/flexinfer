@@ -974,6 +974,12 @@ func (p *Proxy) handleRequest(w http.ResponseWriter, r *http.Request) {
 			if !background && lookupName == modelName && p.routeByClass(w, r, m, bodyBytes, start) {
 				return
 			}
+			// Overflow: a request that finds the lane at its seats goes to
+			// one of its flexinfer.ai/overflow-to lanes when that lane can
+			// take it, under the same fallback. See overflow_route.go.
+			if !background && lookupName == modelName && p.routeOverflow(w, r, m, bodyBytes, start) {
+				return
+			}
 			if p.rejectLane(w, r, lookupName, modelName, m.Annotations) {
 				return
 			}

@@ -275,7 +275,8 @@ Monitor routing effectiveness with these metrics:
 | `flexinfer_proxy_active_connections{model}` | Current connections per model |
 | `flexinfer_proxy_label_group_route_decisions_total{label,strategy,outcome}` | Shared-label decisions; `least_loaded` confirms active-load selection |
 | `flexinfer_proxy_label_group_route_target_hits_total{label,strategy,model}` | Shared-label traffic distribution by selected Model |
-| `flexinfer_proxy_standby_wake_total{label,standby,outcome}` | What a saturated label group did about its standby copies |
+| `flexinfer_proxy_standby_wake_total{label,standby,outcome}` | What a saturated label group, or a full lane with `overflow-to`, did about its parked copies |
+| `flexinfer_proxy_overflow_route_total{source,target,outcome,reason}` | Where a request went that found a lane with `overflow-to` at its seats |
 | `flexinfer_proxy_least_loaded_reservations_total{model}` | Least-loaded pick reservations recorded per model (burst-spread placeholders ahead of the connection gauge) |
 | `flexinfer_proxy_least_loaded_reservations_expired_total{model}` | Reservations that expired before a real connection consumed them (dropped callers, rejected queue slots, cold-start timeouts) |
 | `flexinfer_proxy_routing_decisions_total{model,strategy,key_source,outcome}` | Routing decisions by strategy and key source (`outcome`: `pod` or `service-fallback`) |
@@ -401,6 +402,55 @@ Watch `flexinfer_proxy_standby_wake_total{label,standby,outcome}`: `requested`
 (demand stamped), `throttled` (the standby already carries a fresh stamp),
 `failed` (the stamp could not be written), `none_wakeable` (every standby is
 Ready, Failed, unstaged or was refused by its card) and `background`.
+
+#### Overflow for a named lane (overflow-to)
+
+Standby copies act on requests for a service label. A request that names a
+lane is served on that lane however full it is, and the extra request waits
+in the engine's queue. To let it use a copy of the same weights on another
+card, annotate the lane with the lanes that may take its overflow, in order:
+
+```yaml
+metadata:
+  name: qwen38-27b-autoround-workhorse
+  annotations:
+    flexinfer.ai/overflow-to: qwen38-27b-xtx-warm-canary
+```
+
+While the lane has a free seat nothing changes. Once its in-flight requests
+reach its seats (`flexinfer.ai/lane-seats`, else `spec.config.maxNumSeqs`,
+then `spec.config.parallel`), the next request goes to the first listed lane
+that can take it. That lane must be Ready with its breaker closed, serve the
+request's path, have a context window at least as large as the source's, and
+have a free seat of its own. A lane that declares no seats is never full and
+never overflows.
+
+- **Every caller class overflows.** On a lane that enforces QoS classes a
+  background or batch request is out of seats once the seats left after the
+  interactive reserve are taken, so it overflows before it would wait at the
+  gate.
+- **A failing target does not fail the request.** If the target answers 5xx
+  or 429 before the first byte, the answer is held back and the source serves
+  the request. A request is moved at most once.
+- **A parked target is woken by interactive requests only.** When the lane is
+  full and a listed target is parked, an interactive request stamps demand on
+  it, throttled and one target at a time, as for a standby copy. The
+  shared-GPU election decides whether it runs, so a target with a lower
+  `gpu.priority` than its card's Ready leader never takes the card. Background
+  and batch requests create no demand.
+- **Not moved:** jobs and prewarm, requests for a LoRA adapter, and requests
+  whose body is not JSON (audio uploads).
+
+The response carries `X-FlexInfer-Overflow-Route` only when the lane was full:
+`<source>-><target>`, `<source>-><target>;fallback=<status>` or
+`<source>;stayed=<reason>`. `X-FlexInfer-Served-By` names the lane that
+answered. `flexinfer_proxy_overflow_route_total{source,target,outcome,reason}`
+counts `rerouted`, `fallback` and `skipped`; `skipped` is counted once per
+target that could not take the request, with the same reasons as class
+routing (`target_not_ready`, `target_no_seat`, `target_window`, ...).
+
+List only lanes that serve the same model: the request body is forwarded
+unchanged apart from the served name.
 
 #### Context overflow (context-overflow-to)
 

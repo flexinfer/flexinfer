@@ -888,6 +888,28 @@ Every forwarded response carries `X-FlexInfer-Served-By: <lane>`, and the `reque
 `target_breaker_open`, `target_no_seat`, `target_window`, `target_path`) or `fallback` (`reason` the
 target's status, or `client_gone` when the caller left first).
 
+### Overflow routing for a full lane
+
+A Model annotated `flexinfer.ai/overflow-to: <lane>[,<lane>...]` hands a request to the first
+listed lane that can take it while the Model itself has no free seat. Seats are
+`flexinfer.ai/lane-seats`, else `spec.config.maxNumSeqs`, then `spec.config.parallel`; for a
+background or batch request on a lane that enforces classes they are the seats left after the
+interactive reserve. A target can take the request under the conditions of class routing above,
+with its own seats counted the same way, and it is served the same way: once, under its own lane,
+with a 5xx or 429 before the first byte held back and the request served on the source instead.
+
+Unlike class routing it applies to every class and to every request with a JSON body. The
+proxy-internal background workload and LoRA adapters are never moved, and a request class routing
+moved or brought back is not moved again. When no target can take the request it is served on the
+source; if a listed target is parked, an interactive request also stamps demand on it (throttled,
+one target at a time), and the shared-GPU election decides whether it runs.
+
+`X-FlexInfer-Overflow-Route` is set only when the source was full, with the three forms of
+`X-FlexInfer-Class-Route`; `stayed` carries the first target's reason. The counter
+`flexinfer_proxy_overflow_route_total{source,target,outcome,reason}` has `outcome` `rerouted`
+(`reason="none"`), `skipped` (one count per target that could not take the request, `reason` as
+for class routing's `stayed`) or `fallback` (`reason` the target's status, or `client_gone`).
+
 ### Enforcement
 
 A lane enforces classes only when it opts in (`docs/specs/labels-and-annotations.md`,

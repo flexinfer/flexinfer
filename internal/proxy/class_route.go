@@ -119,6 +119,15 @@ func classRouteEligible(r *http.Request, d *qosDecision, body []byte) bool {
 // It never cold-starts the target: on a shared GPU that could preempt its
 // leader, and a background request must not create demand on a parked lane.
 func (p *Proxy) classTargetStayReason(ctx context.Context, src *aiv1alpha2.Model, target, path string) (string, *aiv1alpha2.Model) {
+	return p.detourStayReason(ctx, src, target, path, func(tm *aiv1alpha2.Model) bool {
+		return p.classTargetHasSeat(ctx, tm)
+	})
+}
+
+// detourStayReason is the check class routing and overflow routing
+// (overflow_route.go) share: why target cannot take a request for src now,
+// or "". hasSeat is the caller's seat rule for the target.
+func (p *Proxy) detourStayReason(ctx context.Context, src *aiv1alpha2.Model, target, path string, hasSeat func(*aiv1alpha2.Model) bool) (string, *aiv1alpha2.Model) {
 	tm, err := p.getModel(ctx, target)
 	if err != nil || tm == nil {
 		return classStayMissing, nil
@@ -137,7 +146,7 @@ func (p *Proxy) classTargetStayReason(ctx context.Context, src *aiv1alpha2.Model
 	if srcWindow > 0 && tgtWindow < srcWindow {
 		return classStayWindow, tm
 	}
-	if !p.classTargetHasSeat(ctx, tm) {
+	if !hasSeat(tm) {
 		return classStayNoSeat, tm
 	}
 	if p.laneConfig.LaneBreakerThreshold > 0 {
@@ -201,18 +210,7 @@ func (p *Proxy) routeByClass(w http.ResponseWriter, r *http.Request, m *aiv1alph
 			"path", r.URL.Path,
 		}, callerIdentityFrom(r).logAttrs()...)...)
 
-	// The target's seat gate and metrics see the request under the target.
-	td := *d
-	td.lane = target
-	tctx := withQoSDecision(withClassRouted(ctx, m.Name), &td)
-	tr := r.Clone(tctx)
-	tr.Body = io.NopCloser(bytes.NewReader(body))
-	tr.ContentLength = int64(len(body))
-
-	cw := newSwapCaptureWriter(w)
-	cw.hold = classRouteHold
-	cw.Header().Set(headerClassRoute, m.Name+"->"+target)
-	p.trackAndServe(cw, tr, target, start)
+	cw := p.serveDetour(w, r, m.Name, target, headerClassRoute, body, start)
 
 	if !cw.captured() {
 		classRouteTotal.WithLabelValues(class, m.Name, target, classRouteRerouted, "none").Inc()
@@ -238,6 +236,30 @@ func (p *Proxy) routeByClass(w http.ResponseWriter, r *http.Request, m *aiv1alph
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	r.ContentLength = int64(len(body))
 	return false
+}
+
+// serveDetour serves r once on target instead of source and returns the
+// writer that holds back a failure source can still answer (classRouteHold).
+// The request is marked as moved, so nothing routes it again, and header
+// carries "<source>-><target>" on the target's response.
+func (p *Proxy) serveDetour(w http.ResponseWriter, r *http.Request, source, target, header string, body []byte, start time.Time) *swapCaptureWriter {
+	ctx := r.Context()
+	tctx := withClassRouted(ctx, source)
+	if d := qosDecisionFrom(ctx); d != nil {
+		// The target's seat gate and metrics see the request under the target.
+		td := *d
+		td.lane = target
+		tctx = withQoSDecision(tctx, &td)
+	}
+	tr := r.Clone(tctx)
+	tr.Body = io.NopCloser(bytes.NewReader(body))
+	tr.ContentLength = int64(len(body))
+
+	cw := newSwapCaptureWriter(w)
+	cw.hold = classRouteHold
+	cw.Header().Set(header, source+"->"+target)
+	p.trackAndServe(cw, tr, target, start)
+	return cw
 }
 
 // classRouteHold holds back a target answer the source can still serve

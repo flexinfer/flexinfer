@@ -304,7 +304,7 @@ func (p *Proxy) wakeStandby(ctx context.Context, label string, standbys []string
 		}
 		wake = p.activator.TriggerScaleUp
 	}
-	slog.Info("label group saturated: waking standby", "label", label, "standby", target)
+	slog.Info("no free seat: waking standby", "label", label, "standby", target)
 	go func() {
 		wakeCtx, cancel := context.WithTimeout(context.Background(), standbyWakeTimeout)
 		defer cancel()

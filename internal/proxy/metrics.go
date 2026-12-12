@@ -483,17 +483,33 @@ var (
 		[]string{"class", "source", "target", "outcome", "reason"},
 	)
 
+	// overflowRouteTotal counts requests that found a lane with a
+	// flexinfer.ai/overflow-to annotation at its seats (overflow_route.go).
+	// outcome is rerouted (served on the target), skipped (the target could
+	// not take it; reason says why, one count per target tried) or fallback
+	// (the target failed before the first byte and the source served it;
+	// reason is the target's status).
+	overflowRouteTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "flexinfer_proxy_overflow_route_total",
+			Help: "Overflow routing of a full lane by source lane, target lane, outcome and reason.",
+		},
+		[]string{"source", "target", "outcome", "reason"},
+	)
+
 	// standbyWakeTotal counts what a saturated label group did about its
 	// standby copies (standby.go). outcome is requested (demand stamped on
 	// the standby), throttled (the standby already carries a fresh stamp),
 	// failed (the stamp could not be written), none_wakeable (every standby
 	// is Ready, Failed, unstaged or was refused by its card) or background
 	// (a proxy-internal request, which never creates demand). standby is
-	// empty for the last two.
+	// empty for the last two. A full lane with flexinfer.ai/overflow-to
+	// (overflow_route.go) wakes its parked targets the same way; label is
+	// then the lane's name.
 	standbyWakeTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "flexinfer_proxy_standby_wake_total",
-			Help: "Standby wake decisions of a saturated label group by label, standby lane and outcome.",
+			Help: "Standby wake decisions of a saturated label group or full lane by label, standby lane and outcome.",
 		},
 		[]string{"label", "standby", "outcome"},
 	)
@@ -591,6 +607,6 @@ func RegisterMetrics() {
 		prometheus.MustRegister(leastLoadedReservationsExpiredTotal)
 		prometheus.MustRegister(qosDecisionsTotal, qosTTFT, qosRequestDuration)
 		prometheus.MustRegister(callerWorkloadLookupsTotal, classRouteTotal)
-		prometheus.MustRegister(standbyWakeTotal)
+		prometheus.MustRegister(standbyWakeTotal, overflowRouteTotal)
 	})
 }
