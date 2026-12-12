@@ -260,7 +260,13 @@ func (p *Proxy) pickElastic(ctx context.Context, label string, members []string)
 		if bestTier != top {
 			outcome = elasticOutcomeSpill
 		}
-		return p.pickLeastLoaded(label, candidates), outcome, true
+		picked := p.pickLeastLoaded(label, candidates)
+		if len(candidates) == 1 {
+			// pickLeastLoaded reserves only a choice among several; the seat
+			// count of the next pick must see this one too.
+			ledger.reserve(picked)
+		}
+		return picked, outcome, true
 	}
 
 	// Every Ready member is full. Serve on the one least over its seats (the

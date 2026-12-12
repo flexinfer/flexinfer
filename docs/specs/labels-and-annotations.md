@@ -106,7 +106,8 @@ Standby copies of a service-label group (`internal/proxy/standby.go`, `docs/user
 Model stands by for; the Model must also list the label in `spec.serviceLabels`. A label with a
 standby is picked by free seats, and when every Ready member is at its seats the proxy stamps
 demand on one standby that is not Ready. The shared-GPU election still decides whether it runs.
-Absent: no effect on any label.
+A streamed speech request for such a label places each of its segments the same way
+(`docs/specs/proxy-api.md` "Segment placement"). Absent: no effect on any label.
 
 | Annotation | Value | Effect |
 |---|---|---|

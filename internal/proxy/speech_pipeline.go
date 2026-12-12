@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -61,11 +62,15 @@ const (
 	trailerSpeechMinLeadMs    = "X-FlexInfer-Speech-Min-Lead-Ms"
 	trailerSpeechUnderruns    = "X-FlexInfer-Speech-Underruns"
 	trailerSpeechDecodeMs     = "X-FlexInfer-Speech-Decode-Ms"
+	// trailerSpeechModels lists the token lanes whose audio was written, in
+	// the order they were first played (more than one only when the
+	// segments were placed over a label's copies, speech_spread.go).
+	trailerSpeechModels = "X-FlexInfer-Speech-Models"
 )
 
 var speechTrailers = []string{
 	trailerSpeechAudioSeconds, trailerSpeechRTF, trailerSpeechFirstAudioMs,
-	trailerSpeechMinLeadMs, trailerSpeechUnderruns, trailerSpeechDecodeMs,
+	trailerSpeechMinLeadMs, trailerSpeechUnderruns, trailerSpeechDecodeMs, trailerSpeechModels,
 }
 
 // Sampling of the Orpheus reference; a repeat penalty of at least 1.1 is what
@@ -101,7 +106,9 @@ type speechQueue struct {
 	done       bool
 	fail       *speechFailure
 	activation string
-	changed    chan struct{}
+	// lane is the token lane generating the segment.
+	lane    string
+	changed chan struct{}
 }
 
 func newSpeechQueue() *speechQueue {
@@ -113,6 +120,27 @@ func (q *speechQueue) signal() {
 	case q.changed <- struct{}{}:
 	default:
 	}
+}
+
+// begin records the lane a generation of the segment is sent to. A segment
+// tried again on another lane has no frames, and the first lane's activation
+// is not the one that served it.
+func (q *speechQueue) begin(lane string) {
+	q.mu.Lock()
+	q.lane, q.activation = lane, ""
+	q.mu.Unlock()
+}
+
+func (q *speechQueue) generatedBy() string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.lane
+}
+
+func (q *speechQueue) frameCount() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.frames)
 }
 
 func (q *speechQueue) push(frames []orpheusFrame) {
@@ -247,29 +275,30 @@ func (k *speechTokenSink) event(line []byte) {
 	}
 }
 
-// close ends the segment once its forward has returned.
-func (k *speechTokenSink) close(ctx context.Context, panicked bool) {
+// result reads the end of the stream once the forward has returned: nil for
+// a stream that ended normally, else why the segment failed.
+func (k *speechTokenSink) result(ctx context.Context, panicked bool) *speechFailure {
 	if len(k.line) > 0 {
 		k.event(bytes.TrimSpace(k.line))
 		k.line = nil
 	}
 	switch {
 	case k.status == http.StatusOK && k.streamErr != "":
-		k.q.finish(&speechFailure{status: http.StatusBadGateway, code: codeSpeechBadLaneResponse,
-			message: "speech lane reported an error while generating: " + k.streamErr})
+		return &speechFailure{status: http.StatusBadGateway, code: codeSpeechBadLaneResponse,
+			message: "speech lane reported an error while generating: " + k.streamErr}
 	case k.status == http.StatusOK && panicked:
-		k.q.finish(&speechFailure{status: http.StatusBadGateway, code: codeSpeechBadLaneResponse,
-			message: "speech lane's token stream was cut short"})
+		return &speechFailure{status: http.StatusBadGateway, code: codeSpeechBadLaneResponse,
+			message: "speech lane's token stream was cut short"}
 	case k.status == http.StatusOK:
-		k.q.finish(nil)
+		return nil
 	case k.status == 0:
 		msg := "the proxy wrote no response for the speech lane"
 		if err := ctx.Err(); err != nil {
 			msg = "speech request ended: " + err.Error()
 		}
-		k.q.finish(&speechFailure{status: http.StatusBadGateway, code: "no_response", message: msg})
+		return &speechFailure{status: http.StatusBadGateway, code: "no_response", message: msg}
 	default:
-		k.q.finish(&speechFailure{status: k.status, header: k.header, body: bytes.Clone(k.errBody.Bytes())})
+		return &speechFailure{status: k.status, header: k.header, body: bytes.Clone(k.errBody.Bytes())}
 	}
 }
 
@@ -286,6 +315,9 @@ type speechRun struct {
 	segments  []string
 	parallel  int
 	dispatch  http.HandlerFunc
+	// spread is where segments after the first may go; nil keeps them all on
+	// lane (speech_spread.go).
+	spread *speechPlacement
 
 	began        time.Time
 	started      bool
@@ -297,6 +329,8 @@ type speechRun struct {
 	decodeCalls  int
 	decodeTime   time.Duration
 	framesPlayed int
+	// lanes are the token lanes whose audio was written, in first-played order.
+	lanes []string
 }
 
 // serve runs the pipeline and writes the response.
@@ -336,36 +370,62 @@ func (s *speechRun) generateAll(ctx context.Context, queues []*speechQueue) {
 			}
 			return
 		}
+		// A segment is placed once its slot is free, so the pick sees the
+		// segments still generating on their lanes.
+		lane := s.segmentLane(ctx, i)
 		running.Add(1)
 		go func() {
 			defer running.Done()
 			defer func() { <-slots }()
-			s.generate(ctx, i, q)
+			s.generate(ctx, i, q, lane)
 		}()
 	}
 }
 
-// generate runs one segment's completion and feeds q.
-func (s *speechRun) generate(ctx context.Context, index int, q *speechQueue) {
+// generate runs one segment's completion on lane and feeds q. When the
+// segments are spread and lane fails before the segment's first frame, the
+// segment is tried once more on another member (speech_spread.go).
+func (s *speechRun) generate(ctx context.Context, index int, q *speechQueue, lane string) {
 	text := s.segments[index]
-	body, err := json.Marshal(map[string]any{
-		"model":          s.lane,
-		"prompt":         orpheusPrompt(s.voice, text),
-		"max_tokens":     orpheusMaxTokens(text),
-		"temperature":    orpheusTemperature,
-		"top_p":          orpheusTopP,
-		"repeat_penalty": orpheusRepeatPenalty,
-		"stop":           []string{orpheusEndOfSpeechStr},
-		"stream":         true,
-	})
-	if err != nil {
-		q.finish(&speechFailure{status: http.StatusInternalServerError, code: validation.CodeServerError,
-			message: "encoding the speech lane request: " + err.Error()})
+	var tried []string
+	for attempt := 0; ; attempt++ {
+		tried = append(tried, lane)
+		// Only the lane differs between attempts: the prompt and sampling are
+		// the same on every copy.
+		body, err := json.Marshal(map[string]any{
+			"model":          lane,
+			"prompt":         orpheusPrompt(s.voice, text),
+			"max_tokens":     orpheusMaxTokens(text),
+			"temperature":    orpheusTemperature,
+			"top_p":          orpheusTopP,
+			"repeat_penalty": orpheusRepeatPenalty,
+			"stop":           []string{orpheusEndOfSpeechStr},
+			"stream":         true,
+		})
+		if err != nil {
+			q.finish(&speechFailure{status: http.StatusInternalServerError, code: validation.CodeServerError,
+				message: "encoding the speech lane request: " + err.Error()})
+			return
+		}
+		q.begin(lane)
+		step := "tts" + strconv.Itoa(index)
+		if attempt > 0 {
+			step += "r" + strconv.Itoa(attempt)
+		}
+		sink := &speechTokenSink{header: http.Header{}, q: q}
+		panicked := s.forward(ctx, pathCompletions, body, sink, step)
+		fail := sink.result(ctx, panicked)
+		if fail != nil && attempt+1 < speechSegmentAttempts && s.spread != nil && sink.retryable(ctx, panicked) {
+			if next, ok := s.place(ctx, tried); ok {
+				slog.Info("speech segment failed before its first frame: trying another lane",
+					"request_id", s.requestID, "segment", index, "lane", lane, "next", next, "error", fail.Error())
+				lane = next
+				continue
+			}
+		}
+		q.finish(fail)
 		return
 	}
-	sink := &speechTokenSink{header: http.Header{}, q: q}
-	panicked := s.forward(ctx, pathCompletions, body, sink, "tts"+strconv.Itoa(index))
-	sink.close(ctx, panicked)
 }
 
 // forward sends one request through the proxy's own handler as the caller:
@@ -439,6 +499,11 @@ func (s *speechRun) play(ctx context.Context, w http.ResponseWriter, queues []*s
 			decoded += take
 		}
 		s.framesPlayed += decoded
+		if decoded > 0 {
+			if lane := q.generatedBy(); !containsString(s.lanes, lane) {
+				s.lanes = append(s.lanes, lane)
+			}
+		}
 		if fail := q.failure(); fail != nil {
 			return fail
 		}
@@ -508,7 +573,9 @@ func (s *speechRun) write(w http.ResponseWriter, q *speechQueue, pcm []byte) err
 			contentType = "audio/pcm;rate=" + strconv.Itoa(speechSampleRate) + ";channels=1"
 		}
 		h.Set("Content-Type", contentType)
-		h.Set(headerSpeechModel, s.lane)
+		// The lane that generated the first audio: the request's lane unless
+		// its first segment was tried again elsewhere.
+		h.Set(headerSpeechModel, q.generatedBy())
 		h.Set(headerSpeechDecodeModel, s.decoder)
 		h.Set(headerSpeechSampleRate, strconv.Itoa(speechSampleRate))
 		q.mu.Lock()
@@ -554,7 +621,7 @@ func (s *speechRun) finish(w http.ResponseWriter, err error) {
 		"request_id", s.requestID, "model", s.lane, "decode_model", s.decoder, "voice", s.voice,
 		"segments", len(s.segments), "frames", s.framesPlayed, "audio_seconds", audio,
 		"wall_seconds", wall.Seconds(), "decode_calls", s.decodeCalls, "decode_seconds", s.decodeTime.Seconds(),
-		"underruns", s.underruns, "min_lead_ms", s.minLead.Milliseconds(),
+		"underruns", s.underruns, "min_lead_ms", s.minLead.Milliseconds(), "lanes", s.lanes,
 	}
 	if s.started {
 		attrs = append(attrs, "first_audio_ms", s.firstAudio.Sub(s.began).Milliseconds())
@@ -572,6 +639,7 @@ func (s *speechRun) finish(w http.ResponseWriter, err error) {
 		h.Set(trailerSpeechMinLeadMs, strconv.FormatInt(s.minLead.Milliseconds(), 10))
 		h.Set(trailerSpeechUnderruns, strconv.Itoa(s.underruns))
 		h.Set(trailerSpeechDecodeMs, strconv.FormatInt(s.decodeTime.Milliseconds(), 10))
+		h.Set(trailerSpeechModels, strings.Join(s.lanes, ","))
 		slog.Info("speech served", attrs...)
 		observeSpeech(s.lane, "success", s.firstAudio.Sub(s.began), audio, wall, s.underruns)
 		return
