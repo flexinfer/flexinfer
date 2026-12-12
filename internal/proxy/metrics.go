@@ -608,5 +608,6 @@ func RegisterMetrics() {
 		prometheus.MustRegister(qosDecisionsTotal, qosTTFT, qosRequestDuration)
 		prometheus.MustRegister(callerWorkloadLookupsTotal, classRouteTotal)
 		prometheus.MustRegister(standbyWakeTotal, overflowRouteTotal)
+		prometheus.MustRegister(laneArrivalsTotal, laneSaturationCollector{source: scrapedLaneSaturation.Load})
 	})
 }

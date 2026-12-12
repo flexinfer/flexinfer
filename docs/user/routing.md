@@ -277,6 +277,10 @@ Monitor routing effectiveness with these metrics:
 | `flexinfer_proxy_label_group_route_target_hits_total{label,strategy,model}` | Shared-label traffic distribution by selected Model |
 | `flexinfer_proxy_standby_wake_total{label,standby,outcome}` | What a saturated label group, or a full lane with `overflow-to`, did about its parked copies |
 | `flexinfer_proxy_overflow_route_total{source,target,outcome,reason}` | Where a request went that found a lane with `overflow-to` at its seats |
+| `flexinfer_proxy_lane_seats{model}` | Declared seats per lane (`0` = undeclared) |
+| `flexinfer_proxy_lane_arrivals_total{model,class,seat}` | Arrivals at a Ready lane by whether it had a free seat: `free`, `full`, `undeclared` |
+| `flexinfer_proxy_lane_full_seconds_total{model}` | Seconds a lane's in-flight requests were at or over its seats |
+| `flexinfer_proxy_lane_full_episodes_total{model}` | Times a lane reached its seats |
 | `flexinfer_proxy_least_loaded_reservations_total{model}` | Least-loaded pick reservations recorded per model (burst-spread placeholders ahead of the connection gauge) |
 | `flexinfer_proxy_least_loaded_reservations_expired_total{model}` | Reservations that expired before a real connection consumed them (dropped callers, rejected queue slots, cold-start timeouts) |
 | `flexinfer_proxy_routing_decisions_total{model,strategy,key_source,outcome}` | Routing decisions by strategy and key source (`outcome`: `pod` or `service-fallback`) |
@@ -451,6 +455,44 @@ routing (`target_not_ready`, `target_no_seat`, `target_window`, ...).
 
 List only lanes that serve the same model: the request body is forwarded
 unchanged apart from the served name.
+
+#### Which lanes are full
+
+Before annotating a lane with `standby-for` or `overflow-to`, check how often
+it runs out of seats. The proxy measures it for every lane, annotated or not,
+and these metrics change no routing:
+
+- `flexinfer_proxy_lane_arrivals_total{model,class,seat}` counts each request
+  that arrives at a Ready lane with `seat="free"`, `"full"` (the lane's
+  in-flight requests were at or over its seats) or `"undeclared"` (the lane
+  declares no seats, so nothing acts on it). A request that class routing or
+  overflow routing moves is counted once, on the lane it named; the lane that
+  serves it does not count it again. Jobs and prewarm are not counted.
+- `flexinfer_proxy_lane_full_seconds_total{model}` is the time the lane spent
+  at or over its seats and `flexinfer_proxy_lane_full_episodes_total{model}`
+  how often it got there. These follow the requests the lane serves, moved
+  ones included, because those hold its seats.
+- `flexinfer_proxy_lane_seats{model}` is the seat count, to set beside
+  `flexinfer_proxy_active_connections{model}`.
+
+Lanes that were at their seats for more than 10 minutes in the last day:
+
+```promql
+sum by (model) (increase(flexinfer_proxy_lane_full_seconds_total[1d])) > 600
+```
+
+The share of a lane's arrivals that found it full:
+
+```promql
+sum by (model) (increase(flexinfer_proxy_lane_arrivals_total{seat="full"}[1d]))
+  / sum by (model) (increase(flexinfer_proxy_lane_arrivals_total{seat!="undeclared"}[1d]))
+```
+
+Seats and in-flight requests are counted per proxy replica, as overflow
+routing counts them. The `full` label compares in-flight requests to the
+lane's own seats; it does not hold back the interactive reserve that
+overflow routing applies to background and batch requests on a lane that
+enforces QoS classes.
 
 #### Context overflow (context-overflow-to)
 

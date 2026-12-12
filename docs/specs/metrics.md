@@ -160,6 +160,10 @@ Defined in `services/flexinfer/internal/proxy/metrics.go`:
 - `flexinfer_proxy_label_group_route_target_hits_total{label,strategy,model}`
 - `flexinfer_proxy_standby_wake_total{label,standby,outcome}`
 - `flexinfer_proxy_overflow_route_total{source,target,outcome,reason}`
+- `flexinfer_proxy_lane_seats{model}` — gauge: each Model's declared seats (`flexinfer.ai/lane-seats`, else `spec.config.maxNumSeqs`, else `spec.config.parallel`; `0` is undeclared), from the Model index the proxy rebuilds at most every 5 s from its informer cache. A deleted Model drops out. Defined in `internal/proxy/lane_saturation.go`, as are the next three.
+- `flexinfer_proxy_lane_arrivals_total{model,class,seat}` — requests that arrive at a Ready lane, by QoS class (`interactive`, `background`, `batch`) and `seat` = `free`, `full` (this replica's in-flight requests on the lane were at or over its seats) or `undeclared`. Counted once, on the lane the request named, before class routing or overflow routing moves it; the lane that then serves a moved request does not count it again. Not counted: the proxy-internal background workload (jobs, prewarm), requests to a lane that is not Ready (cold starts, unavailable reroutes) and v1alpha1 ModelDeployments. A LoRA adapter request counts on its parent Model.
+- `flexinfer_proxy_lane_full_seconds_total{model}` — seconds the lane's in-flight requests in this replica were at or over its seats. Follows the requests the lane serves, moved ones included. An open episode is counted up to the scrape, so a lane that stays full shows it at once. Reported for every lane that has declared seats.
+- `flexinfer_proxy_lane_full_episodes_total{model}` — times the lane's in-flight requests reached its seats.
 - `flexinfer_proxy_queue_depth{model}`
 - `flexinfer_proxy_endpoint_changes_total{model,change_type}`
 - `flexinfer_proxy_endpoint_count{model}`
