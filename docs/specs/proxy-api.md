@@ -304,11 +304,11 @@ under `flexinfer.speech` (`GET /v1/models/{name}`):
 | `flexinfer.ai/speech-pipeline` | `orpheus-snac`, the only pipeline: Orpheus speech tokens from `/v1/completions`, decoded by SNAC 24 kHz |
 | `flexinfer.ai/speech-voices` | comma-separated voice names; the first is the default |
 | `flexinfer.ai/speech-decode-model` | the `snac` lane that serves `/v1/audio/decode` |
-| `flexinfer.ai/speech-parallel-segments` | optional, 1–4 (default 1): how many sentences of one request the lane generates at once |
+| `flexinfer.ai/speech-parallel-segments` | optional, 1–4 (default 1): how many sentences of one request are generated at once (on this lane, or over the label's copies; see "Segment placement") |
 
 | Field | |
 |---|---|
-| `model` | the speech lane, an alias of it, or a service label whose Ready member is one |
+| `model` | the speech lane, an alias of it, or a service label whose Ready member is one. The voices, the decode lane and the parallel count are read from the member the label resolves to |
 | `input` | 1–4096 characters. It is spoken a sentence or two at a time (segments of about 220 characters, 320 at most); the audio is continuous |
 | `voice` | one of the lane's voices, as a name or `{"id": "<name>"}`; the lane's default when absent. OpenAI's names (`alloy`, …) are not mapped |
 | `response_format` | `wav` (default) or `pcm`: 24 kHz mono signed 16-bit little-endian. `wav` carries a header whose two length fields are `0xFFFFFFFF`, because the length is not known when the stream starts. `mp3`, `opus`, `aac` and `flac` are refused: the proxy has no encoder for them |
@@ -317,7 +317,7 @@ under `flexinfer.speech` (`GET /v1/models/{name}`):
 | `instructions` | ignored |
 
 The response is chunked `audio/wav` or `audio/pcm;rate=24000;channels=1`, with
-`X-FlexInfer-Speech-Model` (the lane that generated), `X-FlexInfer-Speech-Decode-Model`,
+`X-FlexInfer-Speech-Model` (the lane that generated the first audio), `X-FlexInfer-Speech-Decode-Model`,
 `X-FlexInfer-Speech-Sample-Rate`, and `X-FlexInfer-Activation` when the lane was cold. First audio
 needs the first three frames (256 ms of audio) plus two frames of look-ahead from the lane and one
 decode. After the body come trailers with the proxy's own account of the stream:
@@ -330,10 +330,12 @@ decode. After the body come trailers with the proxy's own account of the stream:
 | `X-FlexInfer-Speech-Min-Lead-Ms` | the least audio a listener playing from the first byte had in hand when more was written; negative means the stream fell behind |
 | `X-FlexInfer-Speech-Underruns` | writes that came after that listener had run out of audio |
 | `X-FlexInfer-Speech-Decode-Ms` | time spent in decode calls |
+| `X-FlexInfer-Speech-Models` | the token lanes whose audio was written, comma-separated, in the order they were first played; more than one only under "Segment placement" |
 
 Both halves are ordinary forwards through this proxy as the caller (their `Authorization`,
-`X-FlexInfer-QoS` and `Prefer` go along; request IDs are `<id>-tts<n>` and `<id>-snac<n>`), so each
-lane's cold start, first-byte budget, breaker and QoS seat apply as for any caller. Errors:
+`X-FlexInfer-QoS` and `Prefer` go along; request IDs are `<id>-tts<n>` and `<id>-snac<n>`, and
+`<id>-tts<n>r1` for a segment tried on a second lane), so each lane's cold start, first-byte budget,
+breaker, QoS seat, request counters and served-model rewrite apply as for any caller. Errors:
 
 | Status | `error.code` | When |
 |---|---|---|
@@ -350,6 +352,31 @@ ends without its terminating chunk and never looks complete. A caller that disco
 generation. Metrics: `flexinfer_proxy_speech_requests_total{model,outcome}`,
 `flexinfer_proxy_speech_first_audio_seconds`, `flexinfer_proxy_speech_realtime_factor`,
 `flexinfer_proxy_speech_audio_seconds_total`, `flexinfer_proxy_speech_underruns_total`.
+
+**Segment placement.** Each segment is its own `/v1/completions` forward: the prompt is the voice
+and the segment's text, the sampling is the same on every lane, and nothing (KV cache, seed, earlier
+tokens) carries over from the segment before. Its frames go into the segment's own queue and play in
+input order, so the lane that generates a segment does not change where it plays.
+
+When `model` is a service label that has a standby copy (`flexinfer.ai/standby-for`,
+`docs/specs/labels-and-annotations.md`), the segments are placed over the label's copies:
+
+- Segment 0 goes to the member the request resolved to. Each later segment is placed when its
+  parallel slot frees, by the same free-seat pick the label's requests get (`flexinfer.ai/lane-seats`,
+  route-priority tiers, least-loaded within a tier), over the members that are speech lanes with the
+  request's voice and the same `speech-decode-model`. The request's own segments in flight hold
+  connections on their lanes and count against those seats. Each placement is one
+  `flexinfer_proxy_label_group_route_decisions_total` increment.
+- When every Ready member is at its seats the segment is still placed (on the member least over its
+  seats) and the standby gets demand, as for a request. The proxy-internal background workload never
+  wakes it.
+- A segment whose lane fails before the segment's first audio frame (no response, 429 or 5xx, or a
+  200 stream that broke or reported an error before its first frame) is generated once more on
+  another Ready member, chosen by the same pick. Nothing of the failed attempt was played. A 4xx,
+  a failure after the first frame, or a second failure ends the request as above.
+
+A lane named directly, an alias, and a label without a standby keep every segment on the one lane
+the request resolved to.
 
 Chunks are decoded with three frames of context before and two after, which are cut off again; a
 chunk decoded alone clicks at its edges. A chunk is whatever is ready while the stream is less
