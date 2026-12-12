@@ -134,8 +134,13 @@ variables:
   # govulncheck and trivy_scan_* flagged on master at 1.26.9 (#34067).
   # 1.26.11 clears GO-2026-6859 (net/http MaxBytesReader header race),
   # which govulncheck flagged on master at 1.26.10 (#38839).
+  # 1.26.12 clears GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051
+  # and GO-2026-7052 (net/http, mime/multipart, net/http/httputil), which
+  # govulncheck flagged on master at 1.26.11 (#43609). GO-2026-7051 and
+  # GO-2026-7052 are also reached through golang.org/x/net, which moved to
+  # v0.64.0 in the same change.
   # Move go.mod `toolchain` and the build-arg:GO_VERSION pins with it.
-  GO_VERSION: "1.26.11"
+  GO_VERSION: "1.26.12"
   GO_IMAGE: "golang:${GO_VERSION}"
   ENVTEST_VERSION: "release-0.23"
   GOLANGCI_LINT_VERSION: "v2.10.1"
@@ -1719,7 +1724,7 @@ publish_runtime_rocm_gfx906:
           --opt filename="Dockerfile.runtime-gfx906" \
           --opt platform=linux/amd64 \
           --opt build-arg:BASE_IMAGE="docker.io/mixa3607/pytorch-gfx906:v2.9.0-rocm-6.3.3" \
-          --opt build-arg:GO_VERSION="1.26.11" \
+          --opt build-arg:GO_VERSION="1.26.12" \
           --opt build-arg:LLAMACPP_VERSION="b11847" \
           --opt build-arg:WHISPERCPP_VERSION="v1.9.5" \
           --opt build-arg:OLLAMA_VERSION="v0.17.4" \
