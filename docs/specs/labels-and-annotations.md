@@ -121,6 +121,27 @@ metadata:
     flexinfer.ai/lane-seats: "1"
 ```
 
+### `flexinfer.ai/overflow-to`
+
+Overflow for a lane that is named directly (`internal/proxy/overflow_route.go`,
+`docs/user/routing.md` "Overflow for a named lane"). The value is a Model name or alias, or a
+comma list tried in order. While the Model is at its seats (`flexinfer.ai/lane-seats`, else
+`spec.config.maxNumSeqs`, then `spec.config.parallel`; for background and batch requests on a lane
+that enforces classes, the seats left after the interactive reserve), a request for it is served on
+the first listed lane that is Ready, has its breaker closed, serves the path, has a context window
+at least the Model's own and has a free seat. A target that fails before the first byte hands the
+request back to the Model. A parked target is woken by interactive requests only, through the same
+throttled demand stamp as a standby copy; the shared-GPU election still decides whether it runs.
+Applies to every caller class and every JSON request; never to the proxy-internal background
+workload or a LoRA adapter. Absent, or on a Model that declares no seats: no effect.
+
+```yaml
+metadata:
+  name: qwen38-27b-autoround-workhorse
+  annotations:
+    flexinfer.ai/overflow-to: qwen38-27b-xtx-warm-canary
+```
+
 ### `flexinfer.ai/qos` and `flexinfer.ai/qos-interactive-reserve`
 
 Caller QoS enforcement on a lane (`internal/proxy/qos_gate.go`, `docs/specs/proxy-api.md` "Caller
