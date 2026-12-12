@@ -3,6 +3,7 @@ include:
   - local: /.gitlab/ci/runtime-publish-rocm10.yml
   - local: /.gitlab/ci/runtime-publish-qwen4.yml
   - local: /.gitlab/ci/llamacpp-publish-qwen4.yml
+  - local: /.gitlab/ci/runtime-publish-llamacpp-gfx1100.yml
 
   - project: platform/gitops
     ref: main
@@ -562,8 +563,15 @@ proxy_test:
   <<: *go-cache
   <<: *rules-go-validation
   needs: []
+  # 2026-12-12: 2m was too thin. On master 52139999 (pipeline 43656, runner
+  # ci-vm-lane) the package ran out of time 119 s in, with every finished
+  # test passing: four upload-memory tests (TestStreamedDiarizeJobAllocatesAConstant,
+  # TestTwoConcurrentLargeJobs, TestStreamedBackgroundJobAllocatesAConstant,
+  # TestStreamedJobLeavesItsSpoolOffTheActiveList) took 98 s there, against
+  # about 75 s for the whole package on a workstation. A failed proxy_test
+  # also skips publish, so master then has no proxy image.
   script:
-    - go test -v ./internal/proxy/... -timeout 2m
+    - go test -v ./internal/proxy/... -timeout 5m
 
 race_test:
   stage: test

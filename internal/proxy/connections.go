@@ -254,6 +254,7 @@ func (p *Proxy) incrementConnections(modelName string) {
 	count, _ := p.connectionTracking.LoadOrStore(modelName, new(int64))
 	atomic.AddInt64(count, 1)
 	activeConnections.WithLabelValues(modelName).Inc()
+	p.laneSaturation.observe(modelName, count)
 	p.reservations().consume(modelName)
 }
 
@@ -262,6 +263,7 @@ func (p *Proxy) decrementConnections(modelName string) {
 	if count, ok := p.connectionTracking.Load(modelName); ok {
 		atomic.AddInt64(count, -1)
 		activeConnections.WithLabelValues(modelName).Dec()
+		p.laneSaturation.observe(modelName, count)
 	}
 }
 

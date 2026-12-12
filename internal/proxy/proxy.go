@@ -450,6 +450,10 @@ type Proxy struct {
 	standbyWakes     TypedSyncMap[string, *atomic.Int64]
 	standbyWake      func(ctx context.Context, modelName string) error
 
+	// laneSaturation tracks how long each lane is at its seats
+	// (lane_saturation.go).
+	laneSaturation laneSaturation
+
 	// Configured label-group routing mode. Validated at startup. Default
 	// empty = legacy per-label round-robin. See F4-proxy-prefix-pinning in
 	// `.loom/brainstorm-f4-long-context-agent-2026-05-25.md`.
@@ -583,6 +587,9 @@ func New(cfg Config) *Proxy {
 	if cfg.RateLimitEnabled && cfg.RateLimitGlobal > 0 {
 		p.globalLimiter = rate.NewLimiter(rate.Limit(cfg.RateLimitGlobal), cfg.RateLimitGlobalBurst)
 	}
+
+	// The registered saturation collector reads this proxy's lanes.
+	scrapedLaneSaturation.Store(&p.laneSaturation)
 
 	return p
 }
@@ -967,6 +974,11 @@ func (p *Proxy) handleRequest(w http.ResponseWriter, r *http.Request) {
 
 		// If model is ready, serve directly.
 		if m.Status.Phase == aiv1alpha2.ModelPhaseReady {
+			// Saturation telemetry: count the arrival on the lane it was
+			// addressed to, before any routing moves it. See lane_saturation.go.
+			if !background {
+				p.observeLaneArrival(ctx, m)
+			}
 			// Class routing (E1): a background or batch request goes to the
 			// lane's flexinfer.ai/background-to lane when that lane can take
 			// it, and comes back here if the target fails before its first

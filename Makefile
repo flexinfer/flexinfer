@@ -72,7 +72,7 @@ test-gpugroup: ## Run GPUGroup-specific tests
 
 .PHONY: test-proxy
 test-proxy: ## Run proxy tests
-	go test -v ./internal/proxy/... -timeout 2m
+	go test -v ./internal/proxy/... -timeout 5m
 
 .PHONY: test-coverage
 test-coverage: ## Run tests with coverage report

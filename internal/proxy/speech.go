@@ -150,8 +150,8 @@ func (p *Proxy) handleAudioSpeech(w http.ResponseWriter, r *http.Request) {
 		if body, over, err := bufferRequestBodyUpTo(r, speechMaxRequestBytes); err == nil && !over {
 			var name string
 			if raw, ok := topLevelValue(body, "model"); ok && json.Unmarshal(raw, &name) == nil {
-				if lane := p.speechLane(r, strings.TrimSpace(name), body); lane != nil {
-					p.serveLaneSpeech(w, r, lane, body)
+				if lane, group := p.speechLane(r, strings.TrimSpace(name), body); lane != nil {
+					p.serveLaneSpeech(w, r, lane, group, body)
 					return
 				}
 			}
@@ -163,29 +163,38 @@ func (p *Proxy) handleAudioSpeech(w http.ResponseWriter, r *http.Request) {
 // speechLane resolves name (a Model, an alias or a service label) to the
 // speech lane that would serve it, nil when it is not one. A label picks its
 // member the way handleRequest does, so the voices and the decode lane are
-// read from the lane that generates.
-func (p *Proxy) speechLane(r *http.Request, name string, body []byte) *aiv1alpha2.Model {
+// read from the lane that generates; group is that label and its members
+// (empty for a name that is not a label), which speech_spread.go may place
+// later segments on.
+func (p *Proxy) speechLane(r *http.Request, name string, body []byte) (*aiv1alpha2.Model, speechGroup) {
+	var group speechGroup
 	if p.client == nil || name == "" {
-		return nil
+		return nil, group
 	}
 	ctx := r.Context()
 	if p.resolver != nil {
 		if members, isLabel := p.resolver.ResolveServiceLabelGroup(ctx, name); isLabel && len(members) > 0 {
 			if !p.anySpeechLane(ctx, members) {
-				return nil
+				return nil, group
 			}
-			name = p.pickReadyMemberRouted(ctx, name, members, r, body)
+			pickCtx := ctx
+			if speechBackground(r) {
+				// Jobs and prewarm never create demand, a standby's included.
+				pickCtx = withoutStandbyWake(ctx)
+			}
+			group = speechGroup{label: name, members: members}
+			name = p.pickReadyMemberRouted(pickCtx, name, members, r, body)
 		}
 		name = p.resolver.ResolveModelAlias(ctx, name)
 	}
 	if !isValidModelResourceName(name) {
-		return nil
+		return nil, speechGroup{}
 	}
 	m, err := p.getModel(ctx, name)
 	if err != nil || speechDescriptor(m) == nil {
-		return nil
+		return nil, speechGroup{}
 	}
-	return m
+	return m, group
 }
 
 func (p *Proxy) anySpeechLane(ctx context.Context, names []string) bool {
@@ -199,7 +208,7 @@ func (p *Proxy) anySpeechLane(ctx context.Context, names []string) bool {
 
 // serveLaneSpeech validates the request against lane's descriptor and runs
 // the pipeline.
-func (p *Proxy) serveLaneSpeech(w http.ResponseWriter, r *http.Request, lane *aiv1alpha2.Model, body []byte) {
+func (p *Proxy) serveLaneSpeech(w http.ResponseWriter, r *http.Request, lane *aiv1alpha2.Model, group speechGroup, body []byte) {
 	requestID := generateRequestID(r)
 	w.Header().Set("X-Request-ID", requestID)
 	if !p.checkAuth(r) {
@@ -282,6 +291,7 @@ func (p *Proxy) serveLaneSpeech(w http.ResponseWriter, r *http.Request, lane *ai
 		parallel:  speechParallelSegments(lane),
 		dispatch:  p.speechDispatch,
 	}
+	run.spread = p.speechSpread(r, group, lane, desc, voice)
 	if run.dispatch == nil {
 		run.dispatch = p.handleRequest
 	}

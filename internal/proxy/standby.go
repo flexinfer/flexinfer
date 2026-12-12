@@ -84,10 +84,13 @@ const (
 	standbyWakeSkipped   = "background"
 )
 
-// standbySnapshot is the published label -> standby Models index.
+// standbySnapshot is the published Model index: label -> standby Models,
+// and every Model's declared seats (laneSeats), which lane_saturation.go
+// reports for every lane.
 type standbySnapshot struct {
 	at      time.Time
 	byLabel map[string][]string
+	seats   map[string]int
 }
 
 type noStandbyWakeCtxKey struct{}
@@ -143,6 +146,16 @@ func laneSeats(m *aiv1alpha2.Model) int {
 // The index is rebuilt from the Model list at most every standbyIndexTTL; a
 // failed list keeps the previous index.
 func (p *Proxy) standbysFor(ctx context.Context, label string) []string {
+	if snap := p.modelIndex(ctx); snap != nil {
+		return snap.byLabel[label]
+	}
+	return nil
+}
+
+// modelIndex returns the Model index, rebuilding it when it is older than
+// standbyIndexTTL. A rebuild also refreshes every lane's seats for the
+// saturation metrics.
+func (p *Proxy) modelIndex(ctx context.Context) *standbySnapshot {
 	if p.client == nil {
 		return nil
 	}
@@ -152,14 +165,12 @@ func (p *Proxy) standbysFor(ctx context.Context, label string) []string {
 	if (snap == nil || time.Since(snap.at) >= standbyIndexTTL) && p.standbyIndexBusy.CompareAndSwap(false, true) {
 		if fresh := p.buildStandbyIndex(ctx); fresh != nil {
 			p.standbyIndex.Store(fresh)
+			p.laneSaturation.syncSeats(fresh.seats, p.GetActiveConnections)
 			snap = fresh
 		}
 		p.standbyIndexBusy.Store(false)
 	}
-	if snap == nil {
-		return nil
-	}
-	return snap.byLabel[label]
+	return snap
 }
 
 func (p *Proxy) buildStandbyIndex(ctx context.Context) *standbySnapshot {
@@ -168,9 +179,10 @@ func (p *Proxy) buildStandbyIndex(ctx context.Context) *standbySnapshot {
 		slog.Debug("standby index: listing Models failed", "error", err)
 		return nil
 	}
-	snap := &standbySnapshot{at: time.Now(), byLabel: map[string][]string{}}
+	snap := &standbySnapshot{at: time.Now(), byLabel: map[string][]string{}, seats: make(map[string]int, len(list.Items))}
 	for i := range list.Items {
 		m := &list.Items[i]
+		snap.seats[m.Name] = laneSeats(m)
 		for _, label := range standbyLabels(m) {
 			snap.byLabel[label] = append(snap.byLabel[label], m.Name)
 		}
@@ -248,7 +260,13 @@ func (p *Proxy) pickElastic(ctx context.Context, label string, members []string)
 		if bestTier != top {
 			outcome = elasticOutcomeSpill
 		}
-		return p.pickLeastLoaded(label, candidates), outcome, true
+		picked := p.pickLeastLoaded(label, candidates)
+		if len(candidates) == 1 {
+			// pickLeastLoaded reserves only a choice among several; the seat
+			// count of the next pick must see this one too.
+			ledger.reserve(picked)
+		}
+		return picked, outcome, true
 	}
 
 	// Every Ready member is full. Serve on the one least over its seats (the

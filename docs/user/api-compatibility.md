@@ -328,6 +328,10 @@ The proxy exports Prometheus metrics at `/metrics`:
 | `flexinfer_proxy_label_group_route_target_hits_total` | counter | label, strategy, model | Shared-label selections by target Model |
 | `flexinfer_proxy_standby_wake_total` | counter | label, standby, outcome | Standby wake decisions of a saturated shared label |
 | `flexinfer_proxy_overflow_route_total` | counter | source, target, outcome, reason | Overflow routing of a lane that is at its seats |
+| `flexinfer_proxy_lane_seats` | gauge | model | Declared seats per lane (0 = undeclared) |
+| `flexinfer_proxy_lane_arrivals_total` | counter | model, class, seat | Arrivals at a Ready lane by whether it had a free seat (`free`, `full`, `undeclared`) |
+| `flexinfer_proxy_lane_full_seconds_total` | counter | model | Seconds a lane was at or over its seats (per proxy replica) |
+| `flexinfer_proxy_lane_full_episodes_total` | counter | model | Times a lane reached its seats (per proxy replica) |
 | `flexinfer_proxy_endpoint_changes_total` | counter | model, change_type | Endpoint additions/removals (change_type: added, removed) |
 | `flexinfer_proxy_endpoint_count` | gauge | model | Current number of endpoints per model |
 | `flexinfer_proxy_endpoint_refresh_duration_seconds` | histogram | - | Time spent refreshing endpoints |
