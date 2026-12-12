@@ -1,0 +1,1 @@
+CI: `proxy_test` (and `make test-proxy`) now allow the `internal/proxy` suite 5 minutes instead of 2. On a slow CI runner the suite ran out of time with every test passing, which failed master pipeline 43656 and skipped the proxy image publish.
