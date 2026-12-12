@@ -653,12 +653,11 @@ proxy:
     # Rollback = the eaa84073 digest
     # sha256:731d88c464f6725c8b0f79908e9824735e631f9b88c1ee14d3bc4fda5b840c4f.
     # 2026-12-12 (in place of the e5322d12 pin, [WINDOW-GATED]): master
-    # 55193392 (tag 20261212-164609, master pipeline 43620: proxy_test,
-    # race_test and trivy_scan_proxy green; govulncheck red on five Go
-    # standard-library advisories fixed in Go 1.26.12, which the e5322d12
-    # build carries too since both are built with 1.26.11). Proxy only; the
-    # controller pin does not move. Six files in the proxy's dependency tree
-    # changed since e5322d12, all in internal/proxy, from two MRs:
+    # 1561a558 (tag 20261212-170315, master pipeline 43629: proxy_test,
+    # race_test, govulncheck and trivy_scan_proxy green). Proxy only; the
+    # controller pin does not move. Since e5322d12 the proxy's dependency
+    # tree changed in six source files, all in internal/proxy, from two MRs,
+    # and in its toolchain:
     #   !1550 (standby copies). A parked Model annotated
     #   flexinfer.ai/standby-for: <label> is woken when every Ready member
     #   of that label is at its seats (flexinfer.ai/lane-seats, else
@@ -667,6 +666,11 @@ proxy:
     #   hands a request to a listed lane with a free seat while the Model
     #   itself is at its seats; class routing (background-to) now shares its
     #   target check and serve path with it.
+    #   !1553: built with Go 1.26.12 (was 1.26.11) and golang.org/x/net
+    #   v0.64.0 (was v0.62.0), with x/sync, x/sys and x/text moved along.
+    #   This clears the five standard-library advisories govulncheck
+    #   reports for the e5322d12 build (GO-2026-7049, GO-2026-7039 and
+    #   GO-2026-7037 among them).
     # No live Model carries standby-for, lane-seats or overflow-to, so every
     # label and lane is routed as on the e5322d12 build. What does change at
     # the roll: two counters appear (flexinfer_proxy_standby_wake_total,
@@ -677,7 +681,7 @@ proxy:
     # about a minute); a job in progress is claimed again by the new pod.
     # Rollback = the e5322d12 digest
     # sha256:07964cdd4ba970b7ddc6dd7bd98f755a97aaa36d4ec171ec27b9707edcd9e7ca.
-    digest: "sha256:dfa3e3b746db169ef1908d6fb046e49398694223726984067f98737971e5da13"
+    digest: "sha256:e827ae54870b4a3c550d76e972ad401a47a56d3b44d2bcc110cdfc6d1bd9a9ab"
     pullPolicy: Always
   service:
     type: ClusterIP
