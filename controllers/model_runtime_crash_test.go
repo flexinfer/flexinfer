@@ -406,34 +406,98 @@ func TestObserveRuntimeCrash(t *testing.T) {
 
 // The 2026-12-13 arrangement on 7900xtx-textgen: Orpheus (3300 MB) outranks
 // the warm lane (23200 MB) and has live demand, and the two do not fit the
-// 24576 MB card together. Once the swap cooldown that followed the preemption
-// is over (inside it the Active member keeps the slot whatever its phase),
-// Failed gives the card back; Idle, which the zero-replica path used to write
-// over a failure, takes it again.
+// 24576 MB card together. Orpheus took the card 30 s ago, so the swap cooldown
+// is running. A crash-looped Active member is not protected by it: the card
+// goes back to the warm lane on the next pass. Any other Active member,
+// including one Failed for a reason the controller retries in place, keeps the
+// slot through the cooldown as before.
 func TestCrashLoopedLaneYieldsSharedCard(t *testing.T) {
 	now := time.Now()
-	lanes := func(orpheusPhase aiv1alpha2.ModelPhase) []*aiv1alpha2.Model {
-		orpheus := makeSharedModel("orpheus-3b-7900xtx", 320, orpheusPhase, timePtr(now.Add(-10*time.Second)),
-			&aiv1alpha2.SharedGroupStatus{State: "Active"})
+	const (
+		orpheusName = "orpheus-3b-7900xtx"
+		warmName    = "qwen38-27b-xtx-warm-canary"
+	)
+	inCooldown := &metav1.Time{Time: now.Add(-30 * time.Second)}
+	afterCooldown := &metav1.Time{Time: now.Add(-sharedSwapCooldown - time.Second)}
+	// lanes builds the pair with Orpheus in orpheusState and the warm lane in
+	// the other state; preemptedAt is the warm lane's park by Orpheus.
+	lanes := func(orpheusState string, orpheusPhase aiv1alpha2.ModelPhase, orpheusReason string, warmPhase aiv1alpha2.ModelPhase, preemptedAt *metav1.Time) []*aiv1alpha2.Model {
+		warmState := "Active"
+		if orpheusState == "Active" {
+			warmState = "Queued"
+		}
+		orpheus := makeSharedModel(orpheusName, 320, orpheusPhase, timePtr(now.Add(-10*time.Second)),
+			&aiv1alpha2.SharedGroupStatus{State: orpheusState})
+		if orpheusReason != "" {
+			setModelCondition(orpheus, aiv1alpha2.ConditionModelReady, false, orpheusReason, "backend exited")
+		}
 		orpheusMB := int64(3300)
 		orpheus.Spec.GPU.VRAMEstimateMB = &orpheusMB
-		warm := markWarmPinned(makeSharedModel("qwen38-27b-xtx-warm-canary", 300, aiv1alpha2.ModelPhasePreempted, nil,
-			&aiv1alpha2.SharedGroupStatus{State: "Queued", PreemptedBy: orpheus.Name, PreemptedAt: &metav1.Time{Time: now.Add(-sharedSwapCooldown - time.Second)}}))
+		warm := markWarmPinned(makeSharedModel(warmName, 300, warmPhase, nil,
+			&aiv1alpha2.SharedGroupStatus{State: warmState, PreemptedBy: orpheus.Name, PreemptedAt: preemptedAt}))
 		warmMB := int64(23200)
 		warm.Spec.GPU.VRAMEstimateMB = &warmMB
 		return []*aiv1alpha2.Model{orpheus, warm}
 	}
-	names := func(models []*aiv1alpha2.Model) []string {
-		out := make([]string, 0, len(models))
-		for _, m := range models {
+	elect := func(models []*aiv1alpha2.Model, at time.Time) []string {
+		out := []string{}
+		for _, m := range chooseSharedGroupLeaders(models, at, true, 24576, false) {
 			out = append(out, m.Name)
 		}
 		return out
 	}
 
-	failed := chooseSharedGroupLeaders(lanes(aiv1alpha2.ModelPhaseFailed), now, true, 24576, false)
-	require.Equal(t, []string{"qwen38-27b-xtx-warm-canary"}, names(failed))
+	t.Run("crash-looped Active member yields inside the cooldown", func(t *testing.T) {
+		got := elect(lanes("Active", aiv1alpha2.ModelPhaseFailed, ReasonRuntimeCrashLoop, aiv1alpha2.ModelPhasePreempted, inCooldown), now)
+		require.Equal(t, []string{warmName}, got)
+	})
 
-	idle := chooseSharedGroupLeaders(lanes(aiv1alpha2.ModelPhaseIdle), now, true, 24576, false)
-	require.Equal(t, []string{"orpheus-3b-7900xtx"}, names(idle))
+	t.Run("non-failed Active member keeps the slot through the cooldown", func(t *testing.T) {
+		got := elect(lanes("Active", aiv1alpha2.ModelPhaseLoading, "RuntimeLoading", aiv1alpha2.ModelPhasePreempted, inCooldown), now)
+		require.Equal(t, []string{orpheusName}, got)
+		got = elect(lanes("Active", aiv1alpha2.ModelPhaseIdle, "", aiv1alpha2.ModelPhasePreempted, inCooldown), now)
+		require.Equal(t, []string{orpheusName}, got)
+	})
+
+	t.Run("Active member Failed for a retried reason keeps the cooldown", func(t *testing.T) {
+		for _, reason := range []string{"RuntimeLoadFailed", "RuntimeFailed", ""} {
+			got := elect(lanes("Active", aiv1alpha2.ModelPhaseFailed, reason, aiv1alpha2.ModelPhasePreempted, inCooldown), now)
+			require.Equal(t, []string{orpheusName}, got, "reason %q", reason)
+		}
+	})
+
+	t.Run("after the cooldown a Failed member yields and Idle takes the card", func(t *testing.T) {
+		got := elect(lanes("Active", aiv1alpha2.ModelPhaseFailed, ReasonRuntimeCrashLoop, aiv1alpha2.ModelPhasePreempted, afterCooldown), now)
+		require.Equal(t, []string{warmName}, got)
+		got = elect(lanes("Active", aiv1alpha2.ModelPhaseFailed, "RuntimeLoadFailed", aiv1alpha2.ModelPhasePreempted, afterCooldown), now)
+		require.Equal(t, []string{warmName}, got)
+		got = elect(lanes("Active", aiv1alpha2.ModelPhaseIdle, "", aiv1alpha2.ModelPhasePreempted, afterCooldown), now)
+		require.Equal(t, []string{orpheusName}, got)
+	})
+
+	// The pass after the hand-back: the warm lane is Active and loading, and
+	// Orpheus is Queued, still Failed (the zero-replica path keeps it so), with
+	// fresh demand and the higher priority. It must not take the card back,
+	// inside the cooldown or after it.
+	t.Run("crash-looped member is not re-elected", func(t *testing.T) {
+		for _, at := range []*metav1.Time{inCooldown, afterCooldown} {
+			got := elect(lanes("Queued", aiv1alpha2.ModelPhaseFailed, ReasonRuntimeCrashLoop, aiv1alpha2.ModelPhaseLoading, at), now)
+			require.Equal(t, []string{warmName}, got)
+		}
+	})
+
+	// An activation request newer than the failure clears the count, and the
+	// zero-replica path then writes Idle: Orpheus is a candidate again with the
+	// request as its demand. The card changed hands inside the cooldown, so the
+	// warm lane keeps it until the cooldown ends; then Orpheus gets its try.
+	t.Run("activation request lets it try again", func(t *testing.T) {
+		retry := func(at *metav1.Time) []*aiv1alpha2.Model {
+			models := lanes("Queued", aiv1alpha2.ModelPhaseIdle, aiv1alpha2.ReasonWaitingForActivation, aiv1alpha2.ModelPhaseLoading, at)
+			models[0].Status.LastActiveTime = nil
+			models[0].Status.ActivationRequestedAt = &metav1.Time{Time: now.Add(-5 * time.Second)}
+			return models
+		}
+		require.Equal(t, []string{warmName}, elect(retry(inCooldown), now))
+		require.Equal(t, []string{orpheusName}, elect(retry(afterCooldown), now))
+	})
 }

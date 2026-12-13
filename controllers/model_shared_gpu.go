@@ -164,8 +164,10 @@ func chooseSharedGroupLeader(groupModels []*aiv1alpha2.Model, now time.Time, fai
 			// A released Active member does not hold the slot through the
 			// cooldown: its job is over, so keeping the card empty protects
 			// nothing. While it is still Ready it stays leader through the
-			// Ready preference below until its pod is gone.
-			if m.Status.SharedGroup != nil && m.Status.SharedGroup.State == "Active" && !modelReleased(m, now) {
+			// Ready preference below until its pod is gone. A crash-looped
+			// member cannot start, so the cooldown would only keep the card
+			// empty and the member it displaced out (see sharedModelCrashLooped).
+			if m.Status.SharedGroup != nil && m.Status.SharedGroup.State == "Active" && !modelReleased(m, now) && !sharedModelCrashLooped(m) {
 				return m
 			}
 		}
@@ -558,6 +560,23 @@ func sharedModelCanTakeDemand(model *aiv1alpha2.Model) bool {
 		return false
 	}
 	return true
+}
+
+// sharedModelCrashLooped reports whether a member is Failed because its
+// backend used up its restarts in the runtime pod (ReasonRuntimeCrashLoop).
+// The swap cooldown does not protect such a member: it stays Failed at zero
+// replicas until a spec edit, a new runtime pod, an activation request or a
+// controller restart clears the count, so it is not re-elected on the next
+// pass and the card cannot ping-pong back to it. Other Failed reasons are
+// left to the cooldown: they are retried in place (RuntimeLoadFailed,
+// RuntimeFailed) or cleared by an event (GPUDegraded, validation), and
+// dropping them early would change when those lanes get another try.
+func sharedModelCrashLooped(model *aiv1alpha2.Model) bool {
+	if model == nil || model.Status.Phase != aiv1alpha2.ModelPhaseFailed {
+		return false
+	}
+	ready := modelCondition(model.Status.Conditions, aiv1alpha2.ConditionModelReady)
+	return ready != nil && ready.Reason == ReasonRuntimeCrashLoop
 }
 
 func isActiveSharedModelLoading(model *aiv1alpha2.Model) bool {
