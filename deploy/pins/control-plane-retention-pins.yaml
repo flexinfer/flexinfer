@@ -38,6 +38,8 @@ pins:
   - registry.harbor.lan/flexinfer/flexinfer-controller@sha256:b0d82c64f7b2c32d98c7987c0ea04ddb5db1abc0891658af6309d8808a342233
   # Controller: master 9873f1ab (tag 20261213-155907), the 2026-12-13 repin target (runtime crash loop fails the Model !1563, llama.cpp --device !1562).
   - registry.harbor.lan/flexinfer/flexinfer-controller@sha256:dfcbb39205199058fd9125d51e851f805091a136484244c04b1ed9c1aa80b1f3
+  # Controller: master 41f41ddf (tag 20261213-221408), the second 2026-12-13 repin target (llama.cpp Qwen4 load keys !1566, crash-looped shared-GPU member yields !1565); 9873f1ab above is its rollback.
+  - registry.harbor.lan/flexinfer/flexinfer-controller@sha256:a4a194a219a67ad0c3aa7b1a8736304c852a906e2e5fa10928a8b16417c4bcc8
   # Proxy: live master 72628e0e (tag 20261103-172712), the rollback for !1255.
   - registry.harbor.lan/flexinfer/flexinfer-proxy@sha256:bdd4bd256cc43c0fb0e23f05b5a62f9eefb984e70caf8af26cde4fb6a2eb60f8
   # Proxy: the !1255 target, master 51e6bd81 (tag 20261105-153904); the rollback for the 6500e342 roll.
