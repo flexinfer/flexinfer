@@ -163,12 +163,18 @@ func (b *LlamaCppBackend) Args(spec *ModelSpec) []string {
 		args = append(args, "--jinja")
 	}
 
-	// Explicit device selection (useful on multi-GPU nodes).
-	// If "device" is unset, fall back to gpuDeviceOrdinal for compatibility.
+	// Explicit device selection (useful on multi-GPU nodes). llama-server
+	// takes device names as --list-devices prints them (ROCm0, CUDA0,
+	// Vulkan0), never an index, so only spec.config.device is passed.
+	//
+	// gpuDeviceOrdinal is not a fallback here. It pins the card through the
+	// visibility env (DeviceIsolationEnvVars), after which the process sees
+	// one device and needs no --device. Passing the ordinal broke the first
+	// llama.cpp load in a gfx1100 runtime pod (2026-12-13): the load payload
+	// fills gpuDeviceOrdinal "0" from the GPUProfile's usableDeviceIndices and
+	// b11847 exited with `invalid device: 0`.
 	if device := spec.ConfigString("device", ""); device != "" {
 		args = append(args, "--device", device)
-	} else if ordinal := spec.ConfigString("gpuDeviceOrdinal", ""); ordinal != "" {
-		args = append(args, "--device", ordinal)
 	}
 
 	// Parallel requests

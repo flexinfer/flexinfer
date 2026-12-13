@@ -84,8 +84,11 @@ spec:
     # device names: the first in-pod canary (02:15-02:20Z, runtime 8ec55bfa)
     # exited 60 times with "invalid device: 0". `llama-server --list-devices`
     # in that pod lists ROCm0 alone (ROCR_VISIBLE_DEVICES=0 hides the iGPU).
-    # An explicit device wins over the ordinal (backend/llamacpp.go). Not yet
-    # proven on the card: the canary has to be run again.
+    # Canary re-run 02:48-02:56Z passed with this key: Ready 6 s after the
+    # load began, 223 and 874 audio tokens at ~172 tok/s through the proxy.
+    # The backend no longer passes the ordinal as --device (same day), but the
+    # runtime pod builds its own arguments, so keep this key until the XTX
+    # runtime image is rebuilt from a master that has that fix.
     device: ROCm0
   nodeSelector:
     kubernetes.io/hostname: cblevins-7900xtx

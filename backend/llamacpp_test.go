@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestLlamaCppBackendArgs_ReasoningAndDevicePassThrough(t *testing.T) {
+func TestLlamaCppBackendArgs_ReasoningPassThroughAndOrdinalIsNotADevice(t *testing.T) {
 	b := &LlamaCppBackend{}
 	spec := &ModelSpec{
 		ModelPath: "/models/test/model.gguf",
@@ -21,8 +21,9 @@ func TestLlamaCppBackendArgs_ReasoningAndDevicePassThrough(t *testing.T) {
 	args := b.Args(spec)
 	joined := strings.Join(args, " ")
 
-	if !strings.Contains(joined, "--device 0") {
-		t.Fatalf("expected args to contain %q, got %#v", "--device 0", args)
+	// gpuDeviceOrdinal is an index; llama-server's --device takes names.
+	if strings.Contains(joined, "--device") {
+		t.Fatalf("gpuDeviceOrdinal must not become --device, got %#v", args)
 	}
 	if !strings.Contains(joined, "--reasoning-format none") {
 		t.Fatalf("expected args to contain %q, got %#v", "--reasoning-format none", args)
@@ -38,15 +39,44 @@ func TestLlamaCppBackendArgs_DeviceTakesPrecedenceOverOrdinal(t *testing.T) {
 		ModelPath: "/models/test/model.gguf",
 		GPUVendor: GPUVendorAMD,
 		Config: map[string]any{
-			"device":           "2",
+			"device":           "ROCm0",
 			"gpuDeviceOrdinal": "0",
 		},
 	}
 
 	args := b.Args(spec)
 	device := argValue(args, "--device")
-	if device != "2" {
-		t.Fatalf("expected --device 2, got %q in args %#v", device, args)
+	if device != "ROCm0" {
+		t.Fatalf("expected --device ROCm0, got %q in args %#v", device, args)
+	}
+}
+
+// The runtime load payload fills gpuDeviceOrdinal from the GPUProfile's
+// usableDeviceIndices. The ordinal still pins the card through the visibility
+// env, and it must not reach llama-server as a device name.
+func TestLlamaCppBackend_OrdinalPinsEnvNotDeviceArg(t *testing.T) {
+	b := &LlamaCppBackend{}
+	spec := &ModelSpec{
+		ModelPath: "/models/test/model.gguf",
+		GPUVendor: GPUVendorAMD,
+		Config: map[string]any{
+			"hipVisibleDevices":  "0",
+			"rocrVisibleDevices": "0",
+			"gpuDeviceOrdinal":   "0",
+		},
+	}
+
+	if device := argValue(b.Args(spec), "--device"); device != "" {
+		t.Fatalf("expected no --device, got %q", device)
+	}
+	env := make(map[string]string)
+	for _, e := range b.Env(spec) {
+		env[e.Name] = e.Value
+	}
+	for _, name := range []string{"HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "GPU_DEVICE_ORDINAL"} {
+		if env[name] != "0" {
+			t.Fatalf("expected %s=0, got %q", name, env[name])
+		}
 	}
 }
 
