@@ -90,6 +90,13 @@ CPU inference is typically **10-50x slower** than modern GPUs. Real performance 
 - `mmproj` (string): `--mmproj` (multimodal projection file)
 - `reasoningFormat` (string): `--reasoning-format` (`none`, `deepseek`, `deepseek-legacy`)
 - `reasoningBudget` (int): `--reasoning-budget` (`-1` or `0` in current llama-server builds)
+- `reasoning` (string): `--reasoning` (`on`, `off`, `auto`): whether the chat template thinks at all, separate from `reasoningFormat` and `reasoningBudget`. A bare YAML `on`/`off` decodes as a boolean and is rendered as `on`/`off`
+- `overrideTensor` (list or comma-separated string): `--override-tensor` (`-ot`), `<tensor name regex>=<buffer type>` items such as `per_layer_token_embd=CPU`, joined into one comma-separated flag (llama.cpp splits the value on commas, so a pattern cannot contain one)
+- `loadMode` (string): `--load-mode` (`auto`, `none`, `mmap`, `mlock`, `mmap+mlock`, `dio`)
+- `lazyMode` (string): `--lazy-mode` (`on`, `off`, `auto`): read large tensors such as per-layer embeddings from disk on demand (`on` needs mmap). Booleans render as `on`/`off`, as for `reasoning`
+- `ple` (list or comma-separated string): `--ple` (an alias of `--shard`), extra GGUF files of the model such as a separately shipped per-layer embedding table. Relative paths resolve against the model's cache directory like `ggufFile` and are added to the `HF://` download and to the files the cache stage requires; absolute paths are passed as given and not downloaded
+
+The last five keys render only when set. `--override-tensor`, `--load-mode`, `--lazy-mode` and `--reasoning` exist in llama.cpp b11847 and b13034. `--ple`/`--shard` exists in b13034 but not in b11847, where llama-server aborts on it, so set `ple` only on a b13034 or newer image. The controller does not check the image's build for these keys.
 - `device` (string): `--device`, a device name as `llama-server --list-devices` prints it (for example `ROCm0`), not an index
 - `hipVisibleDevices` / `rocrVisibleDevices` (string): AMD device pinning env vars
 - `gpuDeviceOrdinal` (string): sets `GPU_DEVICE_ORDINAL`, and the visibility env vars when neither is set; it is never passed as `--device`

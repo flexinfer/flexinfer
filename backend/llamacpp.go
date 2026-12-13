@@ -148,9 +148,31 @@ func (b *LlamaCppBackend) Args(spec *ModelSpec) []string {
 		}
 	}
 
+	// Tensor placement overrides (-ot, e.g. per_layer_token_embd=CPU). llama.cpp
+	// splits one value on commas, so a list renders as a single comma-joined flag.
+	if overrides := llamaCppConfigList(spec, "overrideTensor"); len(overrides) > 0 {
+		args = append(args, "--override-tensor", strings.Join(overrides, ","))
+	}
+
+	// Load and lazy-read modes (Qwen4 keeps its per-layer embedding table on the
+	// host and reads its rows from disk on demand: loadMode mmap, lazyMode on).
+	if loadMode := strings.TrimSpace(spec.ConfigString("loadMode", "")); loadMode != "" {
+		args = append(args, "--load-mode", loadMode)
+	}
+	if lazyMode, ok := llamaCppOnOffAuto(spec, "lazyMode"); ok {
+		args = append(args, "--lazy-mode", lazyMode)
+	}
+
 	// Multimodal projection file for vision models (e.g., LLaVA, Qwen-VL)
 	if mmproj := spec.ConfigString("mmproj", ""); mmproj != "" {
 		args = append(args, "--mmproj", mmproj)
+	}
+
+	// Extra GGUF files of the model (--ple, an alias of --shard), such as a
+	// separately shipped per-layer embedding (n-gram) table. Relative paths
+	// resolve against the model's cache directory, like ggufFile.
+	if ple := llamaCppPLEFiles(spec); len(ple) > 0 {
+		args = append(args, "--ple", strings.Join(ple, ","))
 	}
 
 	// Chat template (e.g., chatml, llama2, etc.)
@@ -225,6 +247,11 @@ func (b *LlamaCppBackend) Args(spec *ModelSpec) []string {
 	if reasoningBudget, ok := configOptionalInt(spec, "reasoningBudget"); ok {
 		args = append(args, "--reasoning-budget", fmt.Sprintf("%d", reasoningBudget))
 	}
+	// Whether the chat template thinks at all (on|off|auto), separate from how
+	// the thoughts are returned (reasoningFormat) and how long they may run.
+	if reasoning, ok := llamaCppOnOffAuto(spec, "reasoning"); ok {
+		args = append(args, "--reasoning", reasoning)
+	}
 
 	// Embedding mode (required for /v1/embeddings endpoint)
 	if spec.ConfigBool("embedding", false) {
@@ -280,6 +307,61 @@ func llamaCppModelPath(spec *ModelSpec) string {
 		return modelPath
 	}
 	return path.Join(modelPath, ggufFile)
+}
+
+// llamaCppConfigList reads a key given as a YAML list, a comma-separated
+// string, or both, and returns its trimmed non-empty items.
+func llamaCppConfigList(spec *ModelSpec, key string) []string {
+	var out []string
+	for _, item := range spec.ConfigStringSlice(key) {
+		for _, part := range strings.Split(item, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				out = append(out, part)
+			}
+		}
+	}
+	return out
+}
+
+// llamaCppOnOffAuto reads an on|off|auto key. YAML 1.1 decodes a bare on/off
+// as a boolean, so true and false are accepted as on and off.
+func llamaCppOnOffAuto(spec *ModelSpec, key string) (string, bool) {
+	if spec.Config == nil {
+		return "", false
+	}
+	switch v := spec.Config[key].(type) {
+	case bool:
+		if v {
+			return "on", true
+		}
+		return "off", true
+	case string:
+		if v = strings.ToLower(strings.TrimSpace(v)); v != "" {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+// llamaCppPLEFiles returns config.ple with each relative path joined to the
+// directory that holds the model (spec.ModelPath, or its parent when it names
+// a .gguf file). Absolute paths, and every path when no ModelPath is known,
+// pass through unchanged.
+func llamaCppPLEFiles(spec *ModelSpec) []string {
+	files := llamaCppConfigList(spec, "ple")
+	if len(files) == 0 || spec.ModelPath == "" {
+		return files
+	}
+	dir := spec.ModelPath
+	if strings.HasSuffix(strings.ToLower(path.Base(dir)), ".gguf") {
+		dir = path.Dir(dir)
+	}
+	for i, file := range files {
+		if !strings.HasPrefix(file, "/") {
+			files[i] = path.Join(dir, file)
+		}
+	}
+	return files
 }
 
 func (b *LlamaCppBackend) Env(spec *ModelSpec) []corev1.EnvVar {
