@@ -95,8 +95,8 @@ CPU inference is typically **10-50x slower** than modern GPUs. Real performance 
 - `loadMode` (string): `--load-mode` (`auto`, `none`, `mmap`, `mlock`, `mmap+mlock`, `dio`)
 - `lazyMode` (string): `--lazy-mode` (`on`, `off`, `auto`): read large tensors such as per-layer embeddings from disk on demand (`on` needs mmap). Booleans render as `on`/`off`, as for `reasoning`
 - `ple` (list or comma-separated string): `--ple` (an alias of `--shard`), extra GGUF files of the model such as a separately shipped per-layer embedding table. Relative paths resolve against the model's cache directory like `ggufFile` and are added to the `HF://` download and to the files the cache stage requires; absolute paths are passed as given and not downloaded
-
-The last five keys render only when set. `--override-tensor`, `--load-mode`, `--lazy-mode` and `--reasoning` exist in llama.cpp b11847 and b13034. `--ple`/`--shard` exists in b13034 but not in b11847, where llama-server aborts on it, so set `ple` only on a b13034 or newer image. The controller does not check the image's build for these keys.
 - `device` (string): `--device`, a device name as `llama-server --list-devices` prints it (for example `ROCm0`), not an index
 - `hipVisibleDevices` / `rocrVisibleDevices` (string): AMD device pinning env vars
 - `gpuDeviceOrdinal` (string): sets `GPU_DEVICE_ORDINAL`, and the visibility env vars when neither is set; it is never passed as `--device`
+
+`reasoning`, `overrideTensor`, `loadMode`, `lazyMode` and `ple` render only when set. `--override-tensor`, `--load-mode`, `--lazy-mode` and `--reasoning` exist in llama.cpp b11847 and b13034. `--ple`/`--shard` exists in b13034 but not in b11847, where llama-server aborts on it, so set `ple` only on a b13034 or newer image. The controller does not check the image's build for these keys.
