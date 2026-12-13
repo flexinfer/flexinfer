@@ -58,6 +58,11 @@ var gfx1100CertifiedRuntimes = map[string]string{
 	// master 75a382f7's server-diffusers.py, which adds the WAN_VAE_MIOPEN
 	// switch (!1407) for the in-pod VACE float32 VAE. Base verifier re-run.
 	"sha256:c54cad123fd667bd82413e102e785348347148856b144d1fff1ef894901ab0c7": "overlay build 2026-11-22, Dockerfile.runtime-serving-v032-diffusers-overlay",
+	// rocm-gfx1100-serving-v032-c54cad12-llamacpp-b11847-437b0758: c54cad12
+	// with only /opt/llamacpp added (llama.cpp b11847 for gfx1100) and PATH
+	// extended, from build/Dockerfile.runtime-serving-v032-llamacpp-overlay.
+	// Build gates and the base verifier passed. The in-pod llama.cpp repin.
+	"sha256:8ec55bfa08e36c242b9ff765e0c40cec1c8106ee9ba99323dbc8d72fcc89560b": "CI MR !1554 pipeline 43638 job 561939, Dockerfile.runtime-serving-v032-llamacpp-overlay",
 }
 
 var runtimeDigestPattern = regexp.MustCompile(`^registry\.harbor\.lan/flexinfer/runtime@(sha256:[0-9a-f]{64})$`)

@@ -1280,6 +1280,13 @@ imagePrewarm:
         # the in-pod VACE lane run its tiled float32 VAE without MIOpen. Base
         # verifier re-ran. One small layer on 527e2714.
         - registry.harbor.lan/flexinfer/runtime@sha256:c54cad123fd667bd82413e102e785348347148856b144d1fff1ef894901ab0c7
+        # 2026-12-12 (WINDOW-GATED repin target): rocm-gfx1100-serving-v032-
+        # c54cad12-llamacpp-b11847-437b0758, c54cad12 above plus one layer
+        # with llama.cpp b11847 for gfx1100 (build/Dockerfile.runtime-serving-
+        # v032-llamacpp-overlay, MR !1554 job 561939). Build gates passed:
+        # version, PATH lookup, ldd against the base's ROCm 7.2.3, base
+        # verifier re-run.
+        - registry.harbor.lan/flexinfer/runtime@sha256:8ec55bfa08e36c242b9ff765e0c40cec1c8106ee9ba99323dbc8d72fcc89560b
         # 2026-10-30 placement layout (.loom/10-research-voice-stack-and-gpu-
         # placement-2026-10-30.md §6): the creative lanes moved to this card.
         # Their images are held here so that a first request after image GC is
@@ -1537,7 +1544,17 @@ runtime:
       # above are no longer prewarmed on the XTX or certified. The certified
       # set is cfefae18, 527e2714, a8d525e0 and this pin; the rollback of this
       # pin is still a8d525e0.
-      image: "registry.harbor.lan/flexinfer/runtime@sha256:c54cad123fd667bd82413e102e785348347148856b144d1fff1ef894901ab0c7"
+      # 2026-12-12 (WINDOW-GATED): c54cad12 -> 8ec55bfa
+      # (rocm-gfx1100-serving-v032-c54cad12-llamacpp-b11847-437b0758, MR !1554
+      # pipeline 43638 job 561939), c54cad12 plus llama.cpp b11847 for gfx1100
+      # in /opt/llamacpp/bin (build/Dockerfile.runtime-serving-v032-llamacpp-
+      # overlay). The vLLM stack, supervisor, servers and env are unchanged
+      # except PATH, which gains /opt/llamacpp/bin at the end. The gfx1100
+      # GPUProfile bundles llamacpp in the same change. The shared compile
+      # cache moves with the digest (shared/gfx1100/8ec55bfa08e3): seed it from
+      # c54cad123fd6 before the roll. Rollback = c54cad12, still prewarmed and
+      # certified.
+      image: "registry.harbor.lan/flexinfer/runtime@sha256:8ec55bfa08e36c242b9ff765e0c40cec1c8106ee9ba99323dbc8d72fcc89560b"
       gpuVendor: amd
       gpuArch: gfx1100
       gpuCount: 2

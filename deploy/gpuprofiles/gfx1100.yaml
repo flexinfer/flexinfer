@@ -175,6 +175,12 @@ spec:
       - vllm
       - diffusers
       - snac
+      # 2026-12-12 (WINDOW-GATED): the runtime image below carries llama.cpp
+      # b11847 (build/Dockerfile.runtime-serving-v032-llamacpp-overlay), so
+      # llama.cpp lanes on gfx1100 (orpheus-3b-7900xtx) load in the runtime
+      # pod instead of a dedicated Deployment. Models with
+      # config.dedicatedDeployment keep their own image.
+      - llamacpp
     # 2026-10-23 (issue #74 S1''): aligned with the image the gfx1100 runtime
     # DaemonSets actually run (deploy/system/values-k3s.yaml runtime.profiles):
     # the serving persona rebuilt by master pipeline 34198 from b8637f35,
@@ -202,7 +208,10 @@ spec:
     # 2026-11-22 (D1 VACE, WINDOW-GATED): follows the runtime DaemonSet to
     # c54cad12 (a8d525e0 plus the WAN_VAE_MIOPEN switch, !1407).
     # Rollback = a8d525e02c2106856a20768349b6708334eff1f5f53ecd849170fa134564a409.
-    image: registry.harbor.lan/flexinfer/runtime@sha256:c54cad123fd667bd82413e102e785348347148856b144d1fff1ef894901ab0c7
+    # 2026-12-12 (WINDOW-GATED): follows the runtime DaemonSet to 8ec55bfa
+    # (c54cad12 plus /opt/llamacpp, llama.cpp b11847 for gfx1100; every other
+    # file byte-identical). Rollback = c54cad123fd667bd82413e102e785348347148856b144d1fff1ef894901ab0c7.
+    image: registry.harbor.lan/flexinfer/runtime@sha256:8ec55bfa08e36c242b9ff765e0c40cec1c8106ee9ba99323dbc8d72fcc89560b
   containerMemoryGB: 48
   # 2026-05-25: bumped 18 → 22 to make room for `gemma4-26b-a4b-gptq` at
   # maxModelLen=32768 with kvCacheDtype=fp8_e4m3. Math:
