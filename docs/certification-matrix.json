@@ -225,13 +225,13 @@
       "support_level": "supported",
       "backend": "llamacpp",
       "gpu_class": "gfx1100",
-      "decision": "promote",
+      "decision": "pass",
       "evidenced": true,
-      "evidence": ".loom/60-validation-matrix.md#gfx1100-llamacpp-b11847-2026-10-24",
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-gguf-killtest-2026-12-06",
       "validation_rows": [
-        "gfx1100-llamacpp-b11847-2026-10-24"
+        "xtx-qwen4-35b-a3b-gguf-killtest-2026-12-06"
       ],
-      "date": "2026-10-24",
+      "date": "2026-12-06",
       "source": "deploy/gpuprofiles/gfx1100.yaml"
     },
     {
@@ -1932,9 +1932,9 @@
       "nodes": [
         "7900xtx"
       ],
-      "decision": "pending",
+      "decision": "pass",
       "title": "KT-QWEN4-GGUF, a kill test of Qwen4-35B-A3B on one 7900 XTX under llama.cpp (owner's go on 2026-12-06, after both vLLM rows failed on fit: \"Let's see what we can find now to get this working\", then…",
-      "evidenced": false,
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-gguf-killtest-2026-12-06",
       "date": "2026-12-06",
       "source": ".loom/60-validation-matrix.md"
