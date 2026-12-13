@@ -20,8 +20,8 @@
 #
 # The four typed keys below replace the kill test's command wrapper (!1566).
 # A controller build before 2308eeb9 ignores them, and then the 11 GiB n-gram
-# table is placed on the card and the load runs out of memory. Do not merge
-# this manifest before the controller is repinned past 2308eeb9.
+# table is placed on the card and the load runs out of memory. The k3s
+# controller runs the 41f41ddf build since 2026-12-13 (!1573), which has them.
 #
 # Image: the kill test's digest, llama.cpp b13034 on HIP (ROCm 7.2.3). The
 # XTX runtime pod carries b11847, which cannot read this architecture, so the
