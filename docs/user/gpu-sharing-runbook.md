@@ -613,7 +613,9 @@ kubectl annotate model imagegen -n flexinfer-system \
 
 **Root cause:** The backend process exits each time the runtime pod launches it (a rejected argument, a missing file, an out-of-memory abort during load). The controller restarts an exited backend, and it stops after five exits in a row. An exit after the lane has been `Ready` for five minutes, or more than an hour after the previous exit, starts a new count, so an occasional crash of a serving lane still restarts.
 
-While the lane is `Failed` the election skips it, so the other members get the card back. That happens once the swap cooldown from the lane's own preemption has passed: inside the cooldown the `Active` member keeps the slot whatever its phase.
+While the lane is `Failed` the election skips it, so the other members get the card back on the next election pass. The swap cooldown does not protect a member that is `Failed` with reason `RuntimeCrashLoop`, even when it took the card a moment ago. The lane stays `Failed` at zero replicas, so fresh demand or its higher priority does not win the card back. A member that is `Failed` for any other reason (`RuntimeLoadFailed`, `RuntimeFailed`, `GPUDegraded`, a validation failure) still keeps the slot until the cooldown ends, because the controller retries those in place or clears them on an event.
+
+Once the count is cleared (see below), the lane competes for the card again like any other member. If the card changed hands less than five minutes ago, the new holder keeps it until that swap's cooldown ends.
 
 **Resolution:**
 
