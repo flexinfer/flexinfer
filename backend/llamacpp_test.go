@@ -189,11 +189,123 @@ func TestLlamaCppBackendArgs_StatefulFeaturesRemainOptIn(t *testing.T) {
 	b := &LlamaCppBackend{}
 	args := b.Args(&ModelSpec{ModelPath: "/models/test/model.gguf", GPUVendor: GPUVendorAMD})
 	joined := strings.Join(args, " ")
-	for _, flag := range []string{"--slot-save-path", "--spec-type", "--draft-max", "--draft-min"} {
-		if strings.Contains(joined, flag) {
+	for _, flag := range []string{"--slot-save-path", "--spec-type", "--draft-max", "--draft-min", "--override-tensor", "--load-mode", "--lazy-mode", "--ple", "--reasoning "} {
+		if strings.Contains(joined+" ", flag) {
 			t.Errorf("default args unexpectedly contain %s: %#v", flag, args)
 		}
 	}
+}
+
+// Keys for llama.cpp b13034 (Qwen4 GGUF): each renders its own flag, and
+// unset or empty values render nothing.
+func TestLlamaCppBackendArgs_Qwen4LoadFlags(t *testing.T) {
+	tests := []struct {
+		name      string
+		modelPath string
+		config    map[string]any
+		flag      string
+		want      string // "" means the flag must be absent
+	}{
+		{name: "overrideTensor string", config: map[string]any{"overrideTensor": "per_layer_token_embd=CPU"}, flag: "--override-tensor", want: "per_layer_token_embd=CPU"},
+		{name: "overrideTensor comma string", config: map[string]any{"overrideTensor": "per_layer_token_embd=CPU, exps=CPU"}, flag: "--override-tensor", want: "per_layer_token_embd=CPU,exps=CPU"},
+		{name: "overrideTensor list", config: map[string]any{"overrideTensor": []any{"per_layer_token_embd=CPU", "exps=CPU"}}, flag: "--override-tensor", want: "per_layer_token_embd=CPU,exps=CPU"},
+		{name: "overrideTensor empty", config: map[string]any{"overrideTensor": ""}, flag: "--override-tensor"},
+		{name: "overrideTensor unset", config: map[string]any{}, flag: "--override-tensor"},
+		{name: "loadMode", config: map[string]any{"loadMode": "mmap"}, flag: "--load-mode", want: "mmap"},
+		{name: "loadMode unset", config: map[string]any{}, flag: "--load-mode"},
+		{name: "lazyMode string", config: map[string]any{"lazyMode": "on"}, flag: "--lazy-mode", want: "on"},
+		{name: "lazyMode yaml bool true", config: map[string]any{"lazyMode": true}, flag: "--lazy-mode", want: "on"},
+		{name: "lazyMode yaml bool false", config: map[string]any{"lazyMode": false}, flag: "--lazy-mode", want: "off"},
+		{name: "lazyMode auto", config: map[string]any{"lazyMode": "Auto"}, flag: "--lazy-mode", want: "auto"},
+		{name: "lazyMode unset", config: map[string]any{}, flag: "--lazy-mode"},
+		{name: "reasoning off", config: map[string]any{"reasoning": "off"}, flag: "--reasoning", want: "off"},
+		{name: "reasoning yaml bool true", config: map[string]any{"reasoning": true}, flag: "--reasoning", want: "on"},
+		{name: "reasoning auto", config: map[string]any{"reasoning": "auto"}, flag: "--reasoning", want: "auto"},
+		{name: "reasoning unset", config: map[string]any{"reasoningFormat": "auto", "reasoningBudget": float64(0)}, flag: "--reasoning"},
+		{
+			name:      "ple relative joins the model directory",
+			modelPath: "/models/flexinfer-system/qwen4",
+			config:    map[string]any{"ggufFile": "UD-IQ4_XS/m-00001-of-00002.gguf", "ple": "UD-IQ4_XS/ple.gguf"},
+			flag:      "--ple",
+			want:      "/models/flexinfer-system/qwen4/UD-IQ4_XS/ple.gguf",
+		},
+		{
+			name:      "ple next to an explicit gguf model path",
+			modelPath: "/models/test/model.gguf",
+			config:    map[string]any{"ple": []any{"a.gguf", "/data/b.gguf"}},
+			flag:      "--ple",
+			want:      "/models/test/a.gguf,/data/b.gguf",
+		},
+		{name: "ple without a model path passes through", modelPath: "-", config: map[string]any{"ple": "a.gguf"}, flag: "--ple", want: "a.gguf"},
+		{name: "ple unset", config: map[string]any{}, flag: "--ple"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			modelPath := tt.modelPath
+			switch modelPath {
+			case "":
+				modelPath = "/models/test/model.gguf"
+			case "-":
+				modelPath = ""
+			}
+			spec := &ModelSpec{ModelPath: modelPath, Model: "m", GPUVendor: GPUVendorAMD, Config: tt.config}
+			args := (&LlamaCppBackend{}).Args(spec)
+			if tt.want == "" {
+				if slices.Contains(args, tt.flag) {
+					t.Fatalf("args unexpectedly contain %s: %#v", tt.flag, args)
+				}
+				return
+			}
+			if n := countArg(args, tt.flag); n != 1 {
+				t.Fatalf("want exactly one %s, got %d in %#v", tt.flag, n, args)
+			}
+			if got := argValue(args, tt.flag); got != tt.want {
+				t.Fatalf("%s = %q, want %q (args %#v)", tt.flag, got, tt.want, args)
+			}
+		})
+	}
+}
+
+// A Model that sets none of the Qwen4 keys renders the same args as before.
+func TestLlamaCppBackendArgs_Qwen4KeysAddOnlyTheirFlags(t *testing.T) {
+	base := map[string]any{
+		"contextSize": float64(32768), "nGPULayers": float64(999), "jinja": true,
+		"reasoningFormat": "auto", "reasoningBudget": float64(0), "fitOff": true,
+	}
+	withKeys := map[string]any{
+		"overrideTensor": "per_layer_token_embd=CPU", "loadMode": "mmap", "lazyMode": "on", "reasoning": "off",
+	}
+	for k, v := range base {
+		withKeys[k] = v
+	}
+	b := &LlamaCppBackend{}
+	before := b.Args(&ModelSpec{ModelPath: "/models/q/m.gguf", GPUVendor: GPUVendorAMD, Config: base})
+	after := b.Args(&ModelSpec{ModelPath: "/models/q/m.gguf", GPUVendor: GPUVendorAMD, Config: withKeys})
+	added := []string{"--override-tensor", "per_layer_token_embd=CPU", "--load-mode", "mmap", "--lazy-mode", "on", "--reasoning", "off"}
+	if len(after) != len(before)+len(added) {
+		t.Fatalf("after has %d args, want %d+%d: %#v", len(after), len(before), len(added), after)
+	}
+	rest := slices.Clone(after)
+	for i := 0; i < len(added); i += 2 {
+		idx := slices.Index(rest, added[i])
+		if idx < 0 || rest[idx+1] != added[i+1] {
+			t.Fatalf("missing %s %s in %#v", added[i], added[i+1], after)
+		}
+		rest = slices.Delete(rest, idx, idx+2)
+	}
+	if !slices.Equal(rest, before) {
+		t.Fatalf("other args changed:\n got %#v\nwant %#v", rest, before)
+	}
+}
+
+func countArg(args []string, flag string) int {
+	n := 0
+	for _, a := range args {
+		if a == flag {
+			n++
+		}
+	}
+	return n
 }
 
 func TestLlamaCppBackendArgs_DefaultPort(t *testing.T) {

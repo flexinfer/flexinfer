@@ -19,6 +19,7 @@ package controllers
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -287,6 +288,21 @@ func TestResolveHFDownloadOptions(t *testing.T) {
 		}
 		if !sliceContains(opts.allowPatterns, "mmproj-model.gguf") {
 			t.Errorf("allowPatterns = %v, want to contain %q", opts.allowPatterns, "mmproj-model.gguf")
+		}
+	})
+
+	t.Run("llamacpp ple files are staged with the model", func(t *testing.T) {
+		model := makeModelWithConfig("llamacpp", "HF://org/model", map[string]any{
+			"ggufFile": "q/model-00001-of-00002.gguf",
+			"ple":      []any{"q/ple.gguf, q/extra.gguf", "/host/abs.gguf", "../escape.gguf"},
+		})
+		opts := resolveHFDownloadOptions(model)
+		want := []string{"q/model-00001-of-00002.gguf", "q/ple.gguf", "q/extra.gguf"}
+		if !slices.Equal(opts.allowPatterns, want) {
+			t.Errorf("allowPatterns = %v, want %v", opts.allowPatterns, want)
+		}
+		if got := expectedHFCacheFiles(model); !slices.Equal(got, want) {
+			t.Errorf("expectedHFCacheFiles = %v, want %v", got, want)
 		}
 	})
 

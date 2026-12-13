@@ -166,6 +166,9 @@ func resolveHFDownloadOptions(model *aiv1alpha2.Model) hfDownloadOptions {
 		if mmproj != "" && !strings.HasPrefix(mmproj, "/") {
 			opts.allowPatterns = append(opts.allowPatterns, mmproj)
 		}
+
+		// llama.cpp extra GGUF files (config.ple) staged with the model.
+		opts.allowPatterns = append(opts.allowPatterns, relativePLEFiles(cfg)...)
 	}
 
 	opts.allowPatterns = sanitizeHFPatterns(opts.allowPatterns)
@@ -201,6 +204,23 @@ func expectedHFCacheFiles(model *aiv1alpha2.Model) []string {
 	}
 	if mmproj := configStringValue(cfg, "mmproj"); mmproj != "" && !strings.HasPrefix(mmproj, "/") {
 		out = append(out, mmproj)
+	}
+	out = append(out, relativePLEFiles(cfg)...)
+	return out
+}
+
+// relativePLEFiles returns the repo-relative entries of config.ple (a list or
+// a comma-separated string). Absolute paths name host files and are not
+// downloaded; paths with ".." are dropped, as sanitizeHFPatterns drops them.
+func relativePLEFiles(cfg map[string]any) []string {
+	var out []string
+	for _, item := range configStringListValue(cfg, "ple") {
+		for _, file := range strings.Split(item, ",") {
+			file = strings.TrimSpace(file)
+			if file != "" && !strings.HasPrefix(file, "/") && !strings.Contains(file, "..") {
+				out = append(out, file)
+			}
+		}
 	}
 	return out
 }
