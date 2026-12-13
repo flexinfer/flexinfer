@@ -268,8 +268,32 @@ controller:
     # identical on eaa84073 and e5322d12, so no pod restarts at the roll.
     # Rollback = the eaa84073 build (tag 20261201-163659,
     # sha256:f6884ee6014cc23f6cf468e1db3d84e87e6732c51fc94f1bd24fc88c4d8b4c5a).
-    digest: "sha256:b0d82c64f7b2c32d98c7987c0ea04ddb5db1abc0891658af6309d8808a342233"
-    tag: "20261203-005428"
+    # 2026-12-13 (in place of the e5322d12 pin): master 9873f1ab (tag
+    # 20261213-155907, master pipeline 43753: lint, unit_test, race_test,
+    # proxy_test, govulncheck and trivy_scan_controller green; its publish job
+    # passed on a retry after Harbor refused connections once). Controller
+    # only; the proxy pin does not move. Three things differ from the e5322d12
+    # build.
+    #   !1563: a backend that keeps exiting in a runtime pod fails its Model.
+    #   The runtime reports an exited backend as Failed with its ingress
+    #   closed, the controller read that as a drain, and it unloaded and
+    #   reloaded the lane on every pass (60 launches in five minutes on
+    #   2026-12-13, lane shown as Loading). Now: restart until the fifth exit
+    #   in a row (reason RuntimeCrashed), then Failed with reason
+    #   RuntimeCrashLoop, kept while the lane is scaled to zero. A spec edit,
+    #   a replaced runtime pod, an activation request, a launch that reaches
+    #   Ready or a controller restart clears it.
+    #   !1562: the llama.cpp backend passes only spec.config.device as
+    #   --device, never gpuDeviceOrdinal. No live Model sets the ordinal, and
+    #   the load payload a runtime pod receives carries config, not arguments.
+    #   !1553: built with Go 1.26.12 and golang.org/x/net v0.64.0.
+    # Render check on a fresh snapshot (2026-12-13 16:03Z; 32 Models,
+    # 3 GPUProfiles, 2 LoRAAdapters, the live controller env): 128 files,
+    # identical on e5322d12 and 9873f1ab, so no pod restarts at the roll.
+    # Rollback = the e5322d12 build (tag 20261203-005428,
+    # sha256:b0d82c64f7b2c32d98c7987c0ea04ddb5db1abc0891658af6309d8808a342233).
+    digest: "sha256:dfcbb39205199058fd9125d51e851f805091a136484244c04b1ed9c1aa80b1f3"
+    tag: "20261213-155907"
   resources:
     limits:
       cpu: 1000m
