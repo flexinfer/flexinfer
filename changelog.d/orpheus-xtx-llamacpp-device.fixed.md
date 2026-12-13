@@ -1,0 +1,1 @@
+`orpheus-3b-7900xtx` now names its llama.cpp device (`config.device: ROCm0`). Inside the gfx1100 runtime pod the lane was started with `--device 0`, which llama.cpp b11847 rejects, so the first in-pod canary crash-looped. The lane stays parked; the canary has to be run again.

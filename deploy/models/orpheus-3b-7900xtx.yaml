@@ -78,6 +78,15 @@ spec:
     fitOff: true
     metrics: true
     rocrVisibleDevices: "0"
+    # 2026-12-13: name the device. In the runtime pod the load payload fills
+    # gpuDeviceOrdinal "0" from the gfx1100 GPUProfile's usableDeviceIndices,
+    # the backend passes it as `--device 0`, and llama.cpp b11847 only takes
+    # device names: the first in-pod canary (02:15-02:20Z, runtime 8ec55bfa)
+    # exited 60 times with "invalid device: 0". `llama-server --list-devices`
+    # in that pod lists ROCm0 alone (ROCR_VISIBLE_DEVICES=0 hides the iGPU).
+    # An explicit device wins over the ordinal (backend/llamacpp.go). Not yet
+    # proven on the card: the canary has to be run again.
+    device: ROCm0
   nodeSelector:
     kubernetes.io/hostname: cblevins-7900xtx
   resources:
