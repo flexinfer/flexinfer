@@ -292,8 +292,26 @@ controller:
     # identical on e5322d12 and 9873f1ab, so no pod restarts at the roll.
     # Rollback = the e5322d12 build (tag 20261203-005428,
     # sha256:b0d82c64f7b2c32d98c7987c0ea04ddb5db1abc0891658af6309d8808a342233).
-    digest: "sha256:dfcbb39205199058fd9125d51e851f805091a136484244c04b1ed9c1aa80b1f3"
-    tag: "20261213-155907"
+    # 2026-12-13, second repin of the day (in place of the 9873f1ab pin):
+    # master 41f41ddf (tag 20261213-221408, master pipeline 43826: every job
+    # green, race_test, govulncheck and trivy_scan_controller included).
+    # Controller only; the proxy pin does not move. Two things differ from the
+    # 9873f1ab build.
+    #   !1566: the llama.cpp backend reads five opt-in spec.config keys:
+    #   overrideTensor, loadMode, lazyMode, ple and reasoning. A relative ple
+    #   file is staged with the model. No live Model sets any of them. The
+    #   proposed Qwen4 lane (!1572) needs them: without overrideTensor its
+    #   11 GiB n-gram table is placed on the card and the load does not fit.
+    #   !1565: a shared-GPU member that is Failed with reason RuntimeCrashLoop
+    #   no longer keeps its card through the five-minute swap cooldown, so the
+    #   next lane in the group is elected at once.
+    # Render check on a fresh snapshot (2026-12-13 22:26Z; 32 Models,
+    # 3 GPUProfiles, 2 LoRAAdapters, the live controller env): 128 files,
+    # identical on 9873f1ab and 41f41ddf, so no pod restarts at the roll.
+    # Rollback = the 9873f1ab build (tag 20261213-155907,
+    # sha256:dfcbb39205199058fd9125d51e851f805091a136484244c04b1ed9c1aa80b1f3).
+    digest: "sha256:a4a194a219a67ad0c3aa7b1a8736304c852a906e2e5fa10928a8b16417c4bcc8"
+    tag: "20261213-221408"
   resources:
     limits:
       cpu: 1000m
