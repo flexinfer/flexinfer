@@ -10,14 +10,14 @@ in-session override: a `GamingSession` cannot approve its own image.
 
 - The last known-streaming pin, Sunshine `2025.924.154138`
   (`build/Dockerfile.runtime`), is affected by
-  [GHSA-ph75-mgxh-mv57 / CVE-2026-32253](https://github.com/LizardByte/Sunshine/security/advisories/GHSA-ph75-mgxh-mv57),
+  [GHSA-ph75-mgxh-mv57 / CVE-2026-32253](https://github.com/SunshineStream/Sunshine/security/advisories/GHSA-ph75-mgxh-mv57),
   a **critical remote authentication bypass** fixed in `v2026.516.143833`.
 - The patched `2026.516` release was already tried here and **reverted the
   same day**: its wlroots capture path (broken from `v2026.407`, Sunshine
-  [#5018](https://github.com/LizardByte/Sunshine/issues/5018)) segfaults on
+  [#5018](https://github.com/SunshineStream/Sunshine/issues/5018)) segfaults on
   stream start on the exact `cblevins-7900xtx` headless sway + AMD VAAPI
   stack (`f88f8678b` → `de205c44a`). Upstream merged
-  [PR #5030](https://github.com/LizardByte/Sunshine/pull/5030) for
+  [PR #5030](https://github.com/SunshineStream/Sunshine/pull/5030) for
   wlroots/multi-GPU/AMD DMA-BUF problems, but a release note is not proof on
   this host.
 
