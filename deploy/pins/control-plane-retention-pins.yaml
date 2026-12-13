@@ -34,6 +34,10 @@ pins:
   - registry.harbor.lan/flexinfer/flexinfer-controller@sha256:fa3fbbe2bbfce2498158c30e3378403b3ffa864a891baaa423f3bc9068efbead
   # Controller: master eaa84073 (tag 20261201-163659), the wave 1 repin target of 2026-12-01 (same controller source as 6a79c155, one commit with the proxy); its rollback is the 04d41663 build.
   - registry.harbor.lan/flexinfer/flexinfer-controller@sha256:f6884ee6014cc23f6cf468e1db3d84e87e6732c51fc94f1bd24fc88c4d8b4c5a
+  # Controller: master e5322d12 (tag 20261203-005428), the 2026-12-03 repin target (current Alpine packages !1514, extensibleKVCache !1518); the rollback for the 9873f1ab roll.
+  - registry.harbor.lan/flexinfer/flexinfer-controller@sha256:b0d82c64f7b2c32d98c7987c0ea04ddb5db1abc0891658af6309d8808a342233
+  # Controller: master 9873f1ab (tag 20261213-155907), the 2026-12-13 repin target (runtime crash loop fails the Model !1563, llama.cpp --device !1562).
+  - registry.harbor.lan/flexinfer/flexinfer-controller@sha256:dfcbb39205199058fd9125d51e851f805091a136484244c04b1ed9c1aa80b1f3
   # Proxy: live master 72628e0e (tag 20261103-172712), the rollback for !1255.
   - registry.harbor.lan/flexinfer/flexinfer-proxy@sha256:bdd4bd256cc43c0fb0e23f05b5a62f9eefb984e70caf8af26cde4fb6a2eb60f8
   # Proxy: the !1255 target, master 51e6bd81 (tag 20261105-153904); the rollback for the 6500e342 roll.
