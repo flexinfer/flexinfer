@@ -19,6 +19,7 @@ package controllers
 import (
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,6 +70,15 @@ var layoutXTXParked = []string{
 	"snac-decode-gfx1100",
 	"orpheus-3b-7900xtx",
 	"whisper-large-v3-turbo",
+}
+
+// layoutXTXOnDemandText are the XTX text lanes that sit between the idle
+// tenant (300) and the creative tier (500): a request addressed to one takes
+// the card from the 128K lane, a render takes it from them, and the 128K lane
+// returns once they scale to zero. They claim none of the workhorse labels, so
+// only a caller that names one can start a swap.
+var layoutXTXOnDemandText = []string{
+	"qwen4-35b-a3b-xtx",
 }
 
 // layoutXTXRuntimeLanes are the XTX lanes the 7900xtx runtime DaemonSet
@@ -133,7 +143,7 @@ func TestPlacementLayoutManifestsMatchTheirCards(t *testing.T) {
 	}{
 		"5930k": {"5930k-textgen", "cblevins-5930k", layout5930kMembers},
 		"xtx": {"7900xtx-textgen", "cblevins-7900xtx",
-			append(append([]string{layoutWarmLane, "qwen35-9b-ablit-rp"}, layoutXTXCreative...), layoutXTXParked...)},
+			append(append(append([]string{layoutWarmLane, "qwen35-9b-ablit-rp"}, layoutXTXCreative...), layoutXTXParked...), layoutXTXOnDemandText...)},
 	}
 	for card, tc := range cases {
 		for name, m := range loadLayoutGroup(t, tc.names...) {
@@ -290,6 +300,126 @@ func TestPlacementLayoutXTXWarmLaneReturnsWhenCreativeIdlesOut(t *testing.T) {
 	if len(got) != 2 || got[0] != creative || got[1] != "snac-decode-gfx1100" {
 		t.Fatalf("snac should co-reside with %s, got %v", creative, got)
 	}
+}
+
+func TestPlacementLayoutXTXOnDemandTextSitsBetweenIdleTenantAndCreative(t *testing.T) {
+	now := time.Now()
+	const creative = "qwen-image-21-gfx1100"
+	for _, name := range layoutXTXOnDemandText {
+		t.Run(name, func(t *testing.T) {
+			load := func() map[string]*aiv1alpha2.Model {
+				return loadLayoutGroup(t, append([]string{layoutWarmLane, creative, name}, layoutXTXParked...)...)
+			}
+			elect := func(group map[string]*aiv1alpha2.Model) []string {
+				return layoutNames(chooseSharedGroupLeaders(layoutMembers(group), now, true, layoutGFX1100BudgetMB, false))
+			}
+
+			// A request addressed to the lane takes the card from the idle tenant.
+			asked := load()
+			layoutReady(asked[layoutWarmLane], nil)
+			layoutDemanded(asked[name], now)
+			if staticallyParkedInGroup(asked[name], asked[layoutWarmLane], []*aiv1alpha2.Model{asked[layoutWarmLane]}, true, layoutGFX1100BudgetMB) {
+				t.Fatalf("%s is statically parked behind the idle tenant", name)
+			}
+			if got := elect(asked); len(got) == 0 || got[0] != name {
+				t.Fatalf("demand on %s elected %v, want it first", name, got)
+			}
+
+			// Mills demand on the idle tenant does not take the card back while
+			// the lane is inside its idleTimeout.
+			last := now.Add(-3 * time.Minute)
+			held := load()
+			layoutReady(held[name], &last)
+			layoutDemanded(held[layoutWarmLane], now)
+			if got := elect(held); got[0] != name {
+				t.Fatalf("idle tenant reclaimed inside the %s idle window: %v", name, got)
+			}
+
+			// A render takes the card from the lane.
+			render := load()
+			layoutReady(render[name], &last)
+			render[layoutWarmLane].Status.Phase = aiv1alpha2.ModelPhasePreempted
+			layoutDemanded(render[creative], now)
+			if got := elect(render); got[0] != creative {
+				t.Fatalf("demand on %s while %s held the card elected %v", creative, name, got)
+			}
+
+			// The parked voice lanes never take it.
+			for _, parked := range layoutXTXParked {
+				voice := load()
+				layoutReady(voice[name], &last)
+				voice[layoutWarmLane].Status.Phase = aiv1alpha2.ModelPhasePreempted
+				layoutDemanded(voice[parked], now)
+				if got := elect(voice); got[0] != name {
+					t.Fatalf("demand on %s moved the card from %s: %v", parked, name, got)
+				}
+			}
+
+			// Scaled to zero after its idleTimeout: the idle tenant returns.
+			back := load()
+			back[name].Status.Phase = aiv1alpha2.ModelPhaseIdle
+			back[name].Status.LastActiveTime = &metav1.Time{Time: now.Add(-20 * time.Minute)}
+			back[layoutWarmLane].Status.Phase = aiv1alpha2.ModelPhasePreempted
+			if got := elect(back); got[0] != layoutWarmLane {
+				t.Fatalf("idle tenant did not return after %s scaled to zero: %v", name, got)
+			}
+
+			// The lane claims no label the workhorse lanes serve, so no shared
+			// route can start a swap.
+			claimed := map[string]bool{}
+			for _, l := range back[layoutWarmLane].Spec.ServiceLabels {
+				claimed[l] = true
+			}
+			for _, l := range back[name].Spec.ServiceLabels {
+				if claimed[l] {
+					t.Fatalf("%s claims the idle tenant's label %q", name, l)
+				}
+			}
+		})
+	}
+}
+
+// The Qwen4 lane loads only with the n-gram table kept off the card: the
+// layer weights are 18.7 GiB and the table another 10.7 GiB. The typed keys
+// must reach llama-server, and no command wrapper may stand in for them.
+func TestPlacementLayoutXTXQwen4LaneRendersItsLoadFlags(t *testing.T) {
+	model := loadDeployModelManifest(t, filepath.Join("..", "deploy", "models", "qwen4-35b-a3b-xtx.yaml"))
+	if _, wrapped := modelConfigMapForTest(t, model)["command"]; wrapped {
+		t.Fatalf("the lane must use the typed llama.cpp keys, not a command wrapper")
+	}
+	deployment := renderDedicatedFlagDeployment(t, model)
+	if n := len(deployment.Spec.Template.Spec.Containers); n == 0 {
+		t.Fatalf("rendered Deployment has no container")
+	}
+	args := strings.Join(deployment.Spec.Template.Spec.Containers[0].Args, " ")
+	for _, want := range []string{
+		"--override-tensor per_layer_token_embd=CPU",
+		"--load-mode mmap",
+		"--lazy-mode on",
+		"--reasoning off",
+		"--ctx-size 131072",
+		"--ubatch-size 512",
+		"--parallel 1",
+	} {
+		if !strings.Contains(args, want) {
+			t.Fatalf("rendered args miss %q:\n%s", want, args)
+		}
+	}
+	if strings.Contains(args, "--reasoning-budget") {
+		t.Fatalf("--reasoning off replaces --reasoning-budget; args: %s", args)
+	}
+}
+
+func modelConfigMapForTest(t *testing.T, model *aiv1alpha2.Model) map[string]any {
+	t.Helper()
+	cfg := map[string]any{}
+	if model.Spec.Config == nil || len(model.Spec.Config.Raw) == 0 {
+		return cfg
+	}
+	if err := json.Unmarshal(model.Spec.Config.Raw, &cfg); err != nil {
+		t.Fatalf("decode spec.config: %v", err)
+	}
+	return cfg
 }
 
 func TestPlacementLayoutWorkhorseLabelsFailOverAcrossCards(t *testing.T) {

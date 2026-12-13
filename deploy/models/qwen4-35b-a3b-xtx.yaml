@@ -1,0 +1,118 @@
+# Qwen4-35B-A3B on the 7900 XTX: an on-demand text lane, called by name.
+#
+# PROPOSAL (2026-12-13). It follows the KT-QWEN4-GGUF pass of the same day
+# (.loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-gguf-killtest-2026-12-06)
+# and stays only if KT-QWEN4-LANE holds
+# (.loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-lane-2026-12-13).
+#
+# Placement: a text tenant between the idle tenant and the creative tier.
+#   - 400, ondemand, minReplicas 0: a request addressed to this lane takes the
+#     card from the 128K lane (300); the creative lanes (500) take it from this
+#     one; the parked voice lanes (below 300) never do.
+#   - idleTimeout 15m, as the creative tier: the 128K lane (minReplicas 1)
+#     returns by itself once this lane scales to zero.
+#   - It claims none of the workhorse or Mills labels. Nothing routes here
+#     unless a caller names `qwen4-35b-a3b-xtx` or `qwen4`.
+#
+# Spec: the kill test's 131,072 arm, unchanged: one slot, f16 KV, ubatch 512.
+# Measured on the card: 22.5 GiB after load and 22.8 GiB with a 126K prompt,
+# decode 69.4 / 65.5 / 58.9 / 52.5 tok/s at 2K / 16K / 64K / 120K.
+#
+# The four typed keys below replace the kill test's command wrapper (!1566).
+# A controller build before 2308eeb9 ignores them, and then the 11 GiB n-gram
+# table is placed on the card and the load runs out of memory. Do not merge
+# this manifest before the controller is repinned past 2308eeb9.
+#
+# Image: the kill test's digest, llama.cpp b13034 on HIP (ROCm 7.2.3). The
+# XTX runtime pod carries b11847, which cannot read this architecture, so the
+# lane is a dedicated Deployment until the runtime overlay is rebuilt.
+apiVersion: ai.flexinfer/v1alpha2
+kind: Model
+metadata:
+  name: qwen4-35b-a3b-xtx
+  namespace: flexinfer-system
+  annotations:
+    flexinfer.ai/base-model-source: Qwen/Qwen4-35B-A3B
+    flexinfer.ai/serving-priority-class: flexinfer-serving-critical
+    flexinfer.ai/base-model-posture: clean
+    flexinfer.ai/artifact-source: "HF://unsloth/Qwen4-35B-A3B-GGUF@85a51187 (UD-IQ4_XS, two files)"
+    flexinfer.ai/purpose: "On-demand Qwen4-35B-A3B text lane on the 7900 XTX, 131K context, called by name"
+    flexinfer.ai/plan: .loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-lane-2026-12-13
+    flexinfer.ai/promotion-state: canary-on-demand
+    flexinfer.ai/promotion-evidence: "kill test xtx-qwen4-35b-a3b-gguf-killtest-2026-12-06 passed 2026-12-13 on this image, file and flags; the lane gate xtx-qwen4-35b-a3b-lane-2026-12-13 is pending"
+    flexinfer.ai/canary: "true"
+    # A cold 120K prompt prefills in about 92 s (1,365 tok/s).
+    flexinfer.ai/lane-first-byte-budget: 600s
+spec:
+  backend: llamacpp
+  image: registry.harbor.lan/flexinfer/llamacpp@sha256:40229dae9dc249fda2f566d228abbf5c1938d7709aebf31c72f77e69365c2703
+  source: HF://unsloth/Qwen4-35B-A3B-GGUF
+  cache:
+    strategy: Local
+    storageClass: nvme-1r-gpu
+    size: 36Gi
+    flashLoader:
+      enabled: false
+  gpu:
+    vendor: amd
+    count: 2
+    shared: 7900xtx-textgen
+    priority: 400
+    vramEstimateMB: 23400
+  serverless:
+    enabled: true
+    minReplicas: 0
+    idleTimeout: 15m
+    coldStartTimeout: 15m
+  config:
+    dedicatedDeployment: true
+    warmPolicy: ondemand
+    hfRevision: 85a51187d937d87d799be9a10fa30732ee31432c
+    hfAllowPatterns:
+      - "UD-IQ4_XS/*"
+    ggufFile: UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+    # Keep the per-layer n-gram embedding table (10,986 MiB) in a
+    # memory-mapped host buffer that is read lazily; only the 18.7 GiB of
+    # layer weights go to the card.
+    overrideTensor:
+      - per_layer_token_embd=CPU
+    loadMode: mmap
+    lazyMode: "on"
+    # Thinking off by default, as on the Qwen3.8 lanes. `reasoningBudget: 0`
+    # did not do this in the kill test: the template still opened a thinking
+    # block and the server closed it at once.
+    reasoning: "off"
+    reasoningFormat: auto
+    contextSize: 131072
+    nGPULayers: 999
+    batchSize: 2048
+    ubatchSize: 512
+    parallel: 1
+    threads: 8
+    flashAttention: true
+    jinja: true
+    fitOff: true
+    metrics: true
+    hipVisibleDevices: '0'
+  nodeSelector:
+    kubernetes.io/hostname: cblevins-7900xtx
+  resources:
+    requests:
+      cpu: '4'
+      memory: 16Gi
+      ephemeral-storage: 2Gi
+    limits:
+      cpu: '8'
+      memory: 36Gi
+  serviceLabels:
+    - qwen4
+  # Advertised so the proxy starts the lane from parked when it is named.
+  litellm:
+    enabled: true
+    servedModelName: qwen4-35b-a3b-xtx
+    aliases:
+      - qwen4
+  tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
