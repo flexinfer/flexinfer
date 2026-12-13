@@ -90,6 +90,6 @@ CPU inference is typically **10-50x slower** than modern GPUs. Real performance 
 - `mmproj` (string): `--mmproj` (multimodal projection file)
 - `reasoningFormat` (string): `--reasoning-format` (`none`, `deepseek`, `deepseek-legacy`)
 - `reasoningBudget` (int): `--reasoning-budget` (`-1` or `0` in current llama-server builds)
-- `device` (string): `--device` (explicit device selection on multi-GPU nodes)
+- `device` (string): `--device`, a device name as `llama-server --list-devices` prints it (for example `ROCm0`), not an index
 - `hipVisibleDevices` / `rocrVisibleDevices` (string): AMD device pinning env vars
-- `gpuDeviceOrdinal` (string): sets `GPU_DEVICE_ORDINAL`; also used as fallback for `--device`
+- `gpuDeviceOrdinal` (string): sets `GPU_DEVICE_ORDINAL`, and the visibility env vars when neither is set; it is never passed as `--device`
