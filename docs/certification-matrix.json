@@ -80,7 +80,7 @@
     {
       "modality": "chat",
       "level": "supported",
-      "lanes": 41,
+      "lanes": 42,
       "evidenced_lanes": 22,
       "gpu_classes": [
         "gfx1100",
@@ -853,6 +853,27 @@
       "evidence": "",
       "date": null,
       "source": "deploy/models/qwen35-35b-a3b.yaml"
+    },
+    {
+      "id": "qwen4-35b-a3b-xtx",
+      "kind": "lane",
+      "support_level": "unverified",
+      "backend": "llamacpp",
+      "gpu_class": "gfx1100",
+      "nodes": [
+        "cblevins-7900xtx"
+      ],
+      "model": "qwen4-35b-a3b-xtx",
+      "modality": "chat",
+      "canary": true,
+      "decision": "pending",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-lane-2026-12-13",
+      "validation_rows": [
+        "xtx-qwen4-35b-a3b-lane-2026-12-13"
+      ],
+      "date": "2026-12-13",
+      "source": "deploy/models/qwen4-35b-a3b-xtx.yaml"
     },
     {
       "id": "deepseek-r1-reasoning",
@@ -1922,6 +1943,22 @@
       "evidence": "",
       "date": null,
       "source": "deploy/models/embeddings.yaml"
+    },
+    {
+      "id": "xtx-qwen4-35b-a3b-lane-2026-12-13",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "llamacpp",
+      "gpu_class": "gfx1100",
+      "nodes": [
+        "7900xtx"
+      ],
+      "decision": "pending",
+      "title": "KT-QWEN4-LANE, the gate for the proposed lane qwen4-35b-a3b-xtx: Qwen4-35B-A3B on the 7900 XTX as an on-demand text lane that a caller starts by name. It follows the KT-QWEN4-GGUF pass and tests what…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-lane-2026-12-13",
+      "date": "2026-12-13",
+      "source": ".loom/60-validation-matrix.md"
     },
     {
       "id": "xtx-qwen4-35b-a3b-gguf-killtest-2026-12-06",
