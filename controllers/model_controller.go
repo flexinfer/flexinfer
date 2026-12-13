@@ -151,6 +151,11 @@ type ModelReconciler struct {
 	// last emit.
 	throttledEventLastEmit  sync.Map
 	engineStallObservations sync.Map
+
+	// runtimeCrashRecords counts consecutive backend exits per runtime-served
+	// Model (types.NamespacedName -> runtimeCrashRecord); see
+	// model_runtime_crash.go.
+	runtimeCrashRecords sync.Map
 }
 
 // vramPressureEventCooldown is the minimum interval between VRAMPressure warning
@@ -215,6 +220,7 @@ func (r *ModelReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 			if r.releaseDeletedModel(ctx, model) {
 				return ctrl.Result{RequeueAfter: requeueShort}, nil
 			}
+			r.runtimeCrashRecords.Delete(runtimeCrashKey(model))
 			if err := r.cleanupModel(ctx, model); err != nil {
 				log.Error(err, "Failed to cleanup Model resources")
 				return ctrl.Result{}, err

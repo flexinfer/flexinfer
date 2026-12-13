@@ -268,6 +268,7 @@ type RuntimeModelStatus struct {
 	State    string `json:"state"`
 	Error    string `json:"error"`
 	Port     int32  `json:"port,omitempty"`
+	PID      int    `json:"pid,omitempty"`
 	Draining bool   `json:"draining,omitempty"`
 	// Generation and SpecHash echo the load request that started the running
 	// instance; zero/empty from runtime images or loads that predate them.

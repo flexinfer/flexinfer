@@ -74,7 +74,7 @@ Within each category, ties break by: highest priority, then most recent LastActi
 | `Idle` | Model scaled to zero (serverless idle timeout) |
 | `Pending` | Model is waiting to be scheduled |
 | `Loading` | Backend container is starting |
-| `Failed` | Model failed to load |
+| `Failed` | Model failed to load, or its backend keeps exiting ([8.7](#87-runtime-pod-lane-failed-with-runtimecrashloop)) |
 
 ### Warm Primary Policy
 
@@ -604,6 +604,32 @@ done
 kubectl annotate model imagegen -n flexinfer-system \
   flexinfer.ai/force-reconcile="$(date +%s)" --overwrite
 ```
+
+### 8.7 Runtime-Pod Lane Failed with `RuntimeCrashLoop`
+
+**Symptoms:**
+- A lane served from a node's runtime pod is `Failed`, and its `ModelReady` condition has reason `RuntimeCrashLoop` and a message like `backend exited 5 times in a row without serving for 5m0s: exit status 1`.
+- The Model has `RuntimeCrashed` warning events, one per exit, before the `RuntimeCrashLoop` one.
+
+**Root cause:** The backend process exits each time the runtime pod launches it (a rejected argument, a missing file, an out-of-memory abort during load). The controller restarts an exited backend, and it stops after five exits in a row. An exit after the lane has been `Ready` for five minutes, or more than an hour after the previous exit, starts a new count, so an occasional crash of a serving lane still restarts.
+
+While the lane is `Failed` the election skips it, so the other members get the card back. That happens once the swap cooldown from the lane's own preemption has passed: inside the cooldown the `Active` member keeps the slot whatever its phase.
+
+**Resolution:**
+
+```bash
+# The backend's own output says why it exits
+kubectl logs -n flexinfer-system <runtime-pod> | grep '"model": "<model>"' | tail -40
+```
+
+The lane stays `Failed` until one of these happens:
+
+- the Model's spec changes (the usual fix, and any spec edit counts);
+- the node's runtime pod is replaced, for example by a runtime image roll;
+- an activation request newer than the failure is made (`flexinfer.ai/activate-requested-at`);
+- the controller restarts, which forgets the count.
+
+Each of these gives the lane five more launches. Demand does not clear it. A launch that reaches `Ready` does.
 
 ## 9. Monitoring
 

@@ -464,6 +464,14 @@ func (r *ModelReconciler) reconcileViaRuntime(
 				phase = aiv1alpha2.ModelPhasePending
 				reason = "CacheNotReady"
 				message = "Waiting for cache to be ready"
+			} else if loopMessage, looped := r.runtimeCrashLoop(model, endpoint); looped {
+				// A crash-looped lane stays Failed while it is scaled to zero.
+				// A shared-group election drops a Failed member, which zeroes
+				// its replicas on the next pass; Idle here would make it
+				// electable again and it would take the card back to crash.
+				phase = aiv1alpha2.ModelPhaseFailed
+				reason = ReasonRuntimeCrashLoop
+				message = loopMessage
 			}
 			if err := r.updateRuntimeStatus(ctx, model, phase, false, reason, message); err != nil {
 				log.Error(err, "Failed to update phase")
@@ -480,10 +488,27 @@ func (r *ModelReconciler) reconcileViaRuntime(
 		log.Error(err, "Failed to check runtime model health")
 		status = nil // Can't determine state — try to load anyway.
 	}
+	// A backend that exited on its own also reads as draining (the runtime
+	// closed its ingress), and the drain branch below would unload and reload
+	// it on every pass without end: 60 launches in five minutes for a lane
+	// whose arguments llama-server rejected (2026-12-13). Restart it a bounded
+	// number of times, then leave the dead instance to the Failed case below.
+	crashLoopMessage := ""
+	if runtimeBackendExited(status) {
+		record, counted := r.observeRuntimeCrash(model, endpoint, status, time.Now())
+		if !record.looped() {
+			return r.restartCrashedRuntimeModel(ctx, model, endpoint, record, counted)
+		}
+		if counted {
+			log.Info("Backend keeps exiting in the runtime pod; failing the model",
+				"model", model.Name, "exits", record.count, "error", record.lastError)
+		}
+		crashLoopMessage = record.loopMessage()
+	}
 	// Once draining starts, finish that lifecycle operation even if fresh
 	// demand arrives. Publishing the still-running child as Ready would send
 	// traffic to an ingress that is deliberately refusing new requests.
-	if status != nil && status.Draining {
+	if status != nil && status.Draining && crashLoopMessage == "" {
 		// A reload this controller started drains the same way; keep asking
 		// for it until the runtime accepts, instead of unloading the lane.
 		if readyReason, ok := runtimeReloadInFlight(model); ok {
@@ -567,6 +592,7 @@ func (r *ModelReconciler) reconcileViaRuntime(
 	// Model is loaded — update status based on runtime state.
 	switch status.State {
 	case "Ready":
+		r.clearRuntimeCrashLoop(model)
 		if result, handled, err := r.maybeReloadRuntimeModel(ctx, model, b, gpuVendor, gpuArch, endpoint, status); handled {
 			return result, err
 		}
@@ -632,20 +658,24 @@ func (r *ModelReconciler) reconcileViaRuntime(
 			setModelCondition(model, ConditionEngineStalled, true, ReasonEngineStalled, message)
 			metrics.ModelEngineStalled.WithLabelValues(model.Name, model.Namespace).Set(1)
 		}
+		failedReason, failedMessage := "RuntimeFailed", status.Error
+		if crashLoopMessage != "" {
+			failedReason, failedMessage = ReasonRuntimeCrashLoop, crashLoopMessage
+		}
 		// Warn once per failure, not once per pass: a Failed Model keeps
 		// reconciling on the periodic cadence until it is fixed or deleted.
 		alreadyRecorded := model.Status.Phase == aiv1alpha2.ModelPhaseFailed
 		if ready := modelCondition(model.Status.Conditions, aiv1alpha2.ConditionModelReady); alreadyRecorded &&
-			(ready == nil || ready.Reason != "RuntimeFailed" || ready.Message != status.Error) {
+			(ready == nil || ready.Reason != failedReason || ready.Message != failedMessage) {
 			alreadyRecorded = false
 		}
 		r.removeRuntimeEndpoints(ctx, model)
 		model.Status.Endpoint = ""
 		model.Status.Phase = aiv1alpha2.ModelPhaseFailed
 		clearLoadingStatus(model)
-		setModelCondition(model, aiv1alpha2.ConditionModelReady, false, "RuntimeFailed", status.Error)
+		setModelCondition(model, aiv1alpha2.ConditionModelReady, false, failedReason, failedMessage)
 		if !alreadyRecorded {
-			r.Recorder.Event(model, corev1.EventTypeWarning, "RuntimeFailed", status.Error)
+			r.Recorder.Event(model, corev1.EventTypeWarning, failedReason, failedMessage)
 		}
 		if err := r.persistStatus(ctx, model); err != nil {
 			log.Error(err, "Failed to update status")
