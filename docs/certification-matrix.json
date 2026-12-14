@@ -1945,6 +1945,22 @@
       "source": "deploy/models/embeddings.yaml"
     },
     {
+      "id": "xtx-qwen4-tenant-2026-12-14",
+      "kind": "validation",
+      "support_level": "n/a",
+      "backend": "n/a",
+      "gpu_class": "gfx1100",
+      "nodes": [
+        "7900xtx"
+      ],
+      "decision": "pending",
+      "title": "KT-QWEN4-TENANT. Question: should Qwen4-35B-A3B replace Qwen3.8-27B as the 7900 XTX's always-on text tenant, the lane at priority 300 with minReplicas: 1? The tenant's callers, from the proxy's…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-tenant-2026-12-14",
+      "date": "2026-12-14",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
       "id": "xtx-qwen4-35b-a3b-lane-2026-12-13",
       "kind": "validation",
       "support_level": "experimental",

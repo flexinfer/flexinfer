@@ -657,6 +657,24 @@ embeddinggemma2_qualification_test:
     - if: $CI_COMMIT_BRANCH == "master"
       changes: *embeddinggemma2-qualification-changes
 
+kt_xtx_tenant_test:
+  stage: test
+  image: python:3.12-slim
+  needs: []
+  script:
+    - python3 -m unittest discover -s scripts -p test_kt_xtx_tenant.py -q
+    - python3 -m py_compile eval/model-compare/compare.py
+    - python3 -c "import json; d = json.load(open('eval/model-compare/prompts-code.json')); assert len(d['items']) == 27"
+  rules:
+    - if: $CI_MERGE_REQUEST_ID
+      changes: &kt-xtx-tenant-changes
+        - .gitlab-ci.yml
+        - scripts/kt-xtx-tenant.py
+        - scripts/test_kt_xtx_tenant.py
+        - eval/model-compare/prompts-code.json
+    - if: $CI_COMMIT_BRANCH == "master"
+      changes: *kt-xtx-tenant-changes
+
 propose_runtime_promotions_test:
   stage: test
   image: python:3.12-slim
