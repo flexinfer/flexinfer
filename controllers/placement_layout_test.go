@@ -397,9 +397,11 @@ func TestPlacementLayoutXTXQwen4LaneRendersItsLoadFlags(t *testing.T) {
 		"--load-mode mmap",
 		"--lazy-mode on",
 		"--reasoning off",
-		"--ctx-size 131072",
+		"--ctx-size 163840",
 		"--ubatch-size 512",
-		"--parallel 1",
+		"--parallel 2",
+		"--cache-type-k q8_0",
+		"--cache-type-v q8_0",
 	} {
 		if !strings.Contains(args, want) {
 			t.Fatalf("rendered args miss %q:\n%s", want, args)
@@ -407,6 +409,17 @@ func TestPlacementLayoutXTXQwen4LaneRendersItsLoadFlags(t *testing.T) {
 	}
 	if strings.Contains(args, "--reasoning-budget") {
 		t.Fatalf("--reasoning off replaces --reasoning-budget; args: %s", args)
+	}
+	// Two slots must share one pool, or b13034 gives each slot half the
+	// context and a 120K request no longer fits (KT-QWEN4-TENANT C0).
+	unified := ""
+	for _, env := range deployment.Spec.Template.Spec.Containers[0].Env {
+		if env.Name == "LLAMA_ARG_KV_UNIFIED" {
+			unified = env.Value
+		}
+	}
+	if unified != "1" {
+		t.Fatalf("LLAMA_ARG_KV_UNIFIED = %q in the rendered container, want \"1\"", unified)
 	}
 }
 
