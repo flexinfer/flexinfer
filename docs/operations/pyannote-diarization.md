@@ -139,6 +139,13 @@ What changes against the Deployment:
   change, so the 2 reserved queues are not counted twice.
 - **One request at a time.** The server serializes pipeline calls, so the
   lane never holds two pipelines' activations.
+- **Budget is the longest recording.** The server sends nothing until the
+  whole file is diarized, so `flexinfer.ai/lane-first-byte-budget` bounds the
+  run itself, plus any wait on the lock above. The step takes about 0.178 of
+  the recording's length; `3600s` covers a 3-hour recording 1.87 times. A
+  step cut at the budget answers 504 `lane_unresponsive`, and the job retries
+  only that step until `FLEXINFER_JOBS_MAX_WAIT`. The cut run keeps the lock
+  until it finishes: the server cannot stop a pipeline call.
 - **Response.** `{"object": "audio.diarization", "model", "duration",
   "num_speakers", "speakers", "segments": [{"start", "end", "speaker"}]}`;
   speaker bounds are `num_speakers` or `min_speakers`/`max_speakers`, 1-64.
