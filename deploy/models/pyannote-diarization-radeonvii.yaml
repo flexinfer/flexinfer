@@ -43,9 +43,15 @@ metadata:
   annotations:
     flexinfer.ai/purpose: "Speaker diarization (pyannote speaker-diarization-3.1) for diarize=true transcription jobs on the Radeon VII"
     flexinfer.ai/serve-paths: /v1/audio/diarizations
-    # pyannote answers when the whole file is done; a 60-minute meeting is
-    # well under this on the VII.
-    flexinfer.ai/lane-first-byte-budget: "900s"
+    # pyannote answers only when the whole file is done, so the first byte is
+    # the end of the run, and the budget is the longest recording this lane
+    # can take. The step runs at about 0.178 of the recording's length (six
+    # Board meetings, 2026-12-13): 900s cut anything over ~84 minutes, and the
+    # job retried the cut step every ~15 minutes until FLEXINFER_JOBS_MAX_WAIT.
+    # 3600s covers a 3-hour recording (~1,923 s) 1.87 times, or two meetings
+    # of up to ~5.6 hours together when one waits on the server's lock behind
+    # the other (build/server-pyannote.py runs one diarization at a time).
+    flexinfer.ai/lane-first-byte-budget: "3600s"
 spec:
   backend: pyannote
   source: HF://pyannote/speaker-diarization-3.1
