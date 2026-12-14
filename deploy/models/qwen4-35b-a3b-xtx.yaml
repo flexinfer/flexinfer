@@ -1,9 +1,11 @@
 # Qwen4-35B-A3B on the 7900 XTX: an on-demand text lane, called by name.
 #
-# PROPOSAL (2026-12-13). It follows the KT-QWEN4-GGUF pass of the same day
-# (.loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-gguf-killtest-2026-12-06)
-# and stays only if KT-QWEN4-LANE holds
+# Applied 2026-12-13 after the KT-QWEN4-GGUF pass of the same day
+# (.loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-gguf-killtest-2026-12-06).
+# Its gate, KT-QWEN4-LANE, passed on 2026-12-14
 # (.loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-lane-2026-12-13).
+# The promotion-evidence annotation below still reads "pending": changing it
+# edits the live Model, so it waits for the next spec change to this lane.
 #
 # Placement: a text tenant between the idle tenant and the creative tier.
 #   - 400, ondemand, minReplicas 0: a request addressed to this lane takes the
