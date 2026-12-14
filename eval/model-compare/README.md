@@ -10,7 +10,7 @@ in one side-by-side run — with **no LLM judge** (every item is checkable).
 
 - **Quality** — `prompts.json` is a set of objective items across
   `arithmetic, factual, reasoning, logic, instruction, code`. Each item declares
-  `expect` + a `mode` (`contains` / `all` / `exact`). The model's **final answer
+  `expect` + a `mode` (`contains` / `all` / `exact` / `verbatim`). The model's **final answer
   is scored after stripping reasoning** (`reasoning_content` is taken from the
   stream when the backend separates it, and any residual `<think>…</think>` is
   removed), so reasoning and non-reasoning models are judged on the same ground.
@@ -18,7 +18,22 @@ in one side-by-side run — with **no LLM judge** (every item is checkable).
   **decode tok/s** (over `--perf-iters`), plus the p50 per-item quality latency.
 
 Output: `<out-prefix>.json` (full per-item detail) + `<out-prefix>.md`
-(summary + per-category + per-item ✓/✗ tables).
+(summary + per-category + per-item ✓/✗ tables). The JSON records the run's
+`max_tokens` and `extra_body`, and per item `reasoning_chars` (reasoning text
+length, whether the server separated it or the model left it inline in
+`<think>…</think>`) and `finish_reason`. An item with `finish_reason: length`
+ran out of budget; the summary counts them as "Cut off at max tokens".
+
+Score modes:
+
+- `contains` / `all` — any / every expected string appears as whole words in
+  the normalized answer (lower-cased, punctuation dropped).
+- `exact` — the answer equals an expected string once both are reduced to
+  lower-case letters and digits. Signs, decimal points and spaces are dropped,
+  so `-4 1` and `41` match; use it for plain integers.
+- `verbatim` — for program output: case, punctuation and signs count. Only
+  outer whitespace, one wrapping code fence or pair of backticks, and runs of
+  whitespace are normalized.
 
 ## Running it (in-cluster, zero-dep)
 
@@ -34,6 +49,51 @@ python3 compare.py \
 ```
 
 The model name is used both for proxy routing and as the OpenAI `model` field.
+The proxy also serves `{base}/v1/chat/completions` and routes on the `model`
+field, which is the form the KT-QWEN4-TENANT row used.
+
+### Thinking settings and sampling: `--extra-body`
+
+`--extra-body JSON` is a JSON object merged into every request body, the
+quality items and the perf requests alike. Its top-level keys are added or
+override the defaults (`temperature: 0`, for example). It may not set `model`,
+`messages`, `stream`, `stream_options` or `max_tokens`: use `--max-tokens` and
+`--perf-tokens` for budgets. Without the flag the request bytes are exactly
+what the harness sent before the flag existed.
+
+Thinking is a per-request switch on the two XTX text lanes:
+
+- Qwen4-35B-A3B (llama.cpp, `qwen4-35b-a3b-xtx`):
+  `{"chat_template_kwargs":{"enable_thinking":true},"reasoning_effort":"low"}`.
+  `reasoning_effort` takes `low`, `high` or `xhigh`; the template rejects
+  `minimal`, `medium` and `max`.
+- Qwen3.8-27B (vLLM, `qwen38-27b-xtx-warm-canary`):
+  `{"chat_template_kwargs":{"enable_thinking":true}}`. vLLM returns the
+  reasoning in `reasoning` / `reasoning_content`, which the harness reads.
+
+Because the two lanes take different bodies, run one invocation per lane and
+compare the two JSON files. A thinking-on comparison through the proxy:
+
+```bash
+PROXY=http://flexinfer-proxy.flexinfer-system.svc:80
+for SET in code-hard math-hard; do
+  python3 compare.py --base-url $PROXY --url-template '{base}/v1/chat/completions' \
+    --models qwen4-35b-a3b-xtx --dataset prompts-$SET.json \
+    --out-prefix $SET-qwen4-think --max-tokens 16384 --timeout 900 \
+    --extra-body '{"chat_template_kwargs":{"enable_thinking":true},"reasoning_effort":"high"}'
+  python3 compare.py --base-url $PROXY --url-template '{base}/v1/chat/completions' \
+    --models qwen38-27b-xtx-warm-canary --dataset prompts-$SET.json \
+    --out-prefix $SET-qwen38-think --max-tokens 16384 --timeout 900 \
+    --extra-body '{"chat_template_kwargs":{"enable_thinking":true}}'
+done
+```
+
+`--url-template '{base}/model/{model}/v1/chat/completions'` works the same way.
+Calling a lane by name starts it if it is parked, and that can park another
+lane on the same GPU; on the XTX that needs the owner's go. Give thinking a
+large budget: an item cut off mid-thought scores the reasoning's last line,
+and its `finish_reason` shows `length`. Thinking runs also take minutes per
+item, so raise `--timeout`.
 To hit a model's Service directly instead of the proxy, pass e.g.
 `--base-url http://qwen35-moe-reasoning-5930k.flexinfer-system.svc:8000`
 `--url-template '{base}/v1/chat/completions'`.
@@ -46,6 +106,48 @@ To hit a model's Service directly instead of the proxy, pass e.g.
   number theory, counting, logic traps). Run with `--max-tokens 2048` (hard
   items legitimately need more reasoning):
   `python3 compare.py ... --dataset prompts-hard.json --out-prefix hard --max-tokens 2048`
+
+- `prompts-code.json` — **code-reading** tier, 27 items: what a short Python
+  program prints (mode `exact`). Written for KT-QWEN4-TENANT (2026-12-14).
+- `prompts-code-hard.json` and `prompts-math-hard.json` — **hard tiers for
+  thinking on**, below.
+
+### Hard tiers for thinking-on comparisons
+
+With thinking on, Qwen4-35B-A3B scored 107/107 and Qwen3.8-27B 106/107 over
+`prompts.json`, `prompts-hard.json`, `prompts-heldout.json` and
+`prompts-code.json`, so those sets no longer separate strong models. Two sets
+were written fresh on 2026-12-14 for that case. Both are built by scripts in
+`gen/`, and no expected answer is written by hand:
+
+| set | items | mode | what it asks | sha256 of the file |
+|---|---|---|---|---|
+| `prompts-code-hard.json` | 31 | `verbatim` | the one-line output of a 15 to 40 line Python 3 program: closures, generators and `send`, mutation through aliases, recursion, `__eq__`/`__hash__`, dict order, int and float edges, `finally`, string formatting | `87a2c8f30a2a545603082620107d31274d60888d5b6ce896a3aa33511b28f739` |
+| `prompts-math-hard.json` | 32 | `exact` | multi-step counting, number theory, combinatorics, calendar, search and logic puzzles, each with one integer answer of at least 3 | `a1ec2b91c1d2e1495a6c93c54a53759f8b0361e19dea54403e10cb56c3d68239` |
+
+- `gen/build_code_hard.py` runs each program under Python 3.12 with
+  `python3 -I` from an empty scratch directory, three times, and takes its
+  stdout as the answer. A program must print one line of at most 72
+  characters, write nothing to stderr, and print the same thing every run.
+  None depends on hash seeds, time or the platform.
+- `gen/build_math_hard.py` computes each answer by brute force or exhaustive
+  search, asserts that each logic puzzle has exactly one solution, and refuses
+  any answer below 3.
+- A set file cannot hold its own sha256, so each set's `description` gives the
+  sha256 of its `items` array as canonical JSON (`sort_keys`, no spaces,
+  ASCII). The whole file's sha256 is in the table above.
+
+Rebuild a set, or prove the checked-in file matches a fresh build:
+
+```bash
+python3 gen/build_code_hard.py --check   # needs Python 3.12
+python3 gen/build_math_hard.py --check
+python3 -m unittest discover -s . -p 'test_*.py'
+```
+
+CI's `model_compare_test` job runs all three on every change under
+`eval/model-compare/`. If you change a program or a problem, rebuild without
+`--check` and update the table above.
 
 See `results/` for the 2026-06-17 runs and `FINDINGS-*.md` for the two-tier
 takeaway (short version: the fast lane wins easy/objective work outright; on hard

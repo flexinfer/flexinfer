@@ -1,0 +1,326 @@
+{
+  "description": "Math and logic tier, hard: 32 multi-step problems with one integer answer each (mode exact), none of them 0, 1 or 2. Written 2026-12-14 to separate two strong models with thinking on. Every answer is computed by brute force or exhaustive search in gen/build_math_hard.py, which also asserts that each logic puzzle has exactly one solution; none is hand-written. items sha256 0db543a3f64cd09bbe0613b679452421f9ca8e0d79d631d7b12d20d3a36215fa (sha256 of the items array as canonical JSON: sort_keys, no spaces, ASCII). Suggested budget with thinking on: --max-tokens 16384.",
+  "perf_prompt": "Explain step by step how to count the lattice points inside a circle of radius 10 centred at the origin, then give the count.",
+  "items": [
+    {
+      "id": "mathh-01",
+      "slug": "digit-sum-21",
+      "category": "counting",
+      "prompt": "How many integers from 1 to 9999 inclusive have decimal digits that add up to 21? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "592"
+      ]
+    },
+    {
+      "id": "mathh-02",
+      "slug": "three-remainders",
+      "category": "number-theory",
+      "prompt": "What is the smallest positive integer that leaves remainder 3 when divided by 8, remainder 4 when divided by 9, and remainder 6 when divided by 11? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "787"
+      ]
+    },
+    {
+      "id": "mathh-03",
+      "slug": "lattice-disc-130",
+      "category": "counting",
+      "prompt": "How many points (x, y) with both coordinates integers satisfy x^2 + y^2 <= 130? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "421"
+      ]
+    },
+    {
+      "id": "mathh-04",
+      "slug": "no-triple-runs",
+      "category": "counting",
+      "prompt": "How many strings of length 13 built from the letters A and B never contain three identical letters in a row (neither AAA nor BBB)? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "754"
+      ]
+    },
+    {
+      "id": "mathh-05",
+      "slug": "derangement-even-first",
+      "category": "combinatorics",
+      "prompt": "Consider the arrangements of the digits 1, 2, 3, 4, 5, 6 in a row (positions 1 to 6 from the left). In how many arrangements is no digit in the position equal to itself, and the digit in position 1 even? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "159"
+      ]
+    },
+    {
+      "id": "mathh-06",
+      "slug": "iterated-mod-1000",
+      "category": "sequence",
+      "prompt": "A sequence has a_1 = 7, and each later term is a_(n+1) = the remainder when a_n^2 + 3 is divided by 1000. What is a_8? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "452"
+      ]
+    },
+    {
+      "id": "mathh-07",
+      "slug": "squares-8x11",
+      "category": "counting",
+      "prompt": "A rectangle is divided into a grid of unit squares with 8 rows and 11 columns. How many squares of any size, with sides along the grid lines, does the grid contain? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "312"
+      ]
+    },
+    {
+      "id": "mathh-08",
+      "slug": "square-divisors",
+      "category": "number-theory",
+      "prompt": "How many positive divisors of 2^6 * 3^5 * 5^2 * 7 are perfect squares? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "24"
+      ]
+    },
+    {
+      "id": "mathh-09",
+      "slug": "palindrome-clock",
+      "category": "counting",
+      "prompt": "A 24-hour digital clock shows every minute from 00:00 to 23:59 as four digits HHMM. For how many of these minutes does the four-digit string read the same forwards and backwards? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "16"
+      ]
+    },
+    {
+      "id": "mathh-10",
+      "slug": "six-or-ten-not-fifteen",
+      "category": "number-theory",
+      "prompt": "How many integers from 1 to 3000 inclusive are divisible by 6 or by 10, but not by 15? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "600"
+      ]
+    },
+    {
+      "id": "mathh-11",
+      "slug": "jugs-7-11",
+      "category": "search",
+      "prompt": "You have an empty 7-litre jug, an empty 11-litre jug, a tap and a drain. One move is: fill a jug from the tap, empty a jug into the drain, or pour from one jug into the other until the first is empty or the second is full. What is the smallest number of moves after which one of the jugs holds exactly 6 litres? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "10"
+      ]
+    },
+    {
+      "id": "mathh-12",
+      "slug": "circle-of-30",
+      "category": "sequence",
+      "prompt": "Thirty people stand in a circle, numbered 1 to 30 clockwise. Counting starts at person 1, and every 4th person counted leaves the circle: person 4 leaves first, then counting restarts at 1 with person 5, so person 8 leaves next, and so on around the circle, skipping people who have left. What is the number of the last person left? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "6"
+      ]
+    },
+    {
+      "id": "mathh-13",
+      "slug": "tile-2x10",
+      "category": "combinatorics",
+      "prompt": "In how many ways can a 2 by 10 board be completely covered, without overlaps, by 1 by 2 dominoes (in either orientation) and 2 by 2 squares? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "683"
+      ]
+    },
+    {
+      "id": "mathh-14",
+      "slug": "four-digit-sum20-div11",
+      "category": "number-theory",
+      "prompt": "How many four-digit numbers are multiples of 11 and have digits that add up to 20? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "81"
+      ]
+    },
+    {
+      "id": "mathh-15",
+      "slug": "stairs-no-double-3",
+      "category": "combinatorics",
+      "prompt": "A child climbs a staircase of 14 steps, taking 1, 2 or 3 steps at a time, but never takes two 3-step strides in a row. In how many different ways can the child reach the top exactly? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "2697"
+      ]
+    },
+    {
+      "id": "mathh-16",
+      "slug": "halve-or-triple-75",
+      "category": "sequence",
+      "prompt": "Start with n = 75. At each step, if n is even replace it with n/2, and if n is odd replace it with 3n + 1. How many steps does it take to reach 1? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "14"
+      ]
+    },
+    {
+      "id": "mathh-17",
+      "slug": "base7-as-base9",
+      "category": "number-theory",
+      "prompt": "Write 2026 in base 7. Then read that same string of digits as a number written in base 9. What is that number in base 10? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "4152"
+      ]
+    },
+    {
+      "id": "mathh-18",
+      "slug": "dice-product-six",
+      "category": "probability",
+      "prompt": "Three fair six-sided dice are rolled. The probability that the product of the three numbers is a multiple of 6 is m/n in lowest terms. What is m + n? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "349"
+      ]
+    },
+    {
+      "id": "mathh-19",
+      "slug": "triangles-perimeter-36",
+      "category": "counting",
+      "prompt": "How many non-congruent triangles with integer side lengths have perimeter 36? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "27"
+      ]
+    },
+    {
+      "id": "mathh-20",
+      "slug": "factorial-missing-zeros",
+      "category": "number-theory",
+      "prompt": "For how many integers k from 1 to 100 inclusive is there no positive integer n such that n! ends in exactly k zeros? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "19"
+      ]
+    },
+    {
+      "id": "mathh-21",
+      "slug": "seven-power-mod",
+      "category": "number-theory",
+      "prompt": "What number is formed by the last three digits of 7^2026? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "649"
+      ]
+    },
+    {
+      "id": "mathh-22",
+      "slug": "blocked-walks",
+      "category": "combinatorics",
+      "prompt": "A walk goes from (0, 0) to (6, 5) using unit steps right (x + 1) or up (y + 1). The points (2, 2) and (4, 3) are blocked and may not be visited. How many such walks are there? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "150"
+      ]
+    },
+    {
+      "id": "mathh-23",
+      "slug": "four-subsets-sum30",
+      "category": "counting",
+      "prompt": "How many 4-element subsets of {1, 2, ..., 14} have elements adding up to 30? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "55"
+      ]
+    },
+    {
+      "id": "mathh-24",
+      "slug": "friday-13th-2030s",
+      "category": "calendar",
+      "prompt": "How many times does the 13th of a month fall on a Friday in the years 2030 through 2039 inclusive (Gregorian calendar)? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "16"
+      ]
+    },
+    {
+      "id": "mathh-25",
+      "slug": "days-between",
+      "category": "calendar",
+      "prompt": "How many days are there from 3 March 2027 to 19 November 2031, counting both the first and the last day? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "1723"
+      ]
+    },
+    {
+      "id": "mathh-26",
+      "slug": "coins-50",
+      "category": "combinatorics",
+      "prompt": "In how many ways can exactly 50 cents be paid using any number of 1, 2, 5, 10 and 20 cent coins, if the order of the coins does not matter? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "450"
+      ]
+    },
+    {
+      "id": "mathh-27",
+      "slug": "factorial-sum-mod",
+      "category": "number-theory",
+      "prompt": "What is the remainder when 1! + 2! + 3! + ... + 30! is divided by 1000? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "313"
+      ]
+    },
+    {
+      "id": "mathh-28",
+      "slug": "six-divisors",
+      "category": "number-theory",
+      "prompt": "How many integers from 1 to 200 inclusive have exactly 6 positive divisors? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "27"
+      ]
+    },
+    {
+      "id": "mathh-29",
+      "slug": "seating-five",
+      "category": "logic",
+      "prompt": "Ana, Ben, Cal, Dee and Eve sit in a row of seats numbered 1 to 5 from left to right, one person per seat. Ana sits next to Ben. Cal is not in seat 1 or seat 5. Dee sits somewhere to the right of Eve. Cal and Eve do not sit next to each other. Ben is not in seat 3. Ana sits somewhere to the left of Cal. Write the seat numbers of Ana, Ben, Cal, Dee and Eve, in that order, as one five-digit number. Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "32451"
+      ]
+    },
+    {
+      "id": "mathh-30",
+      "slug": "knights-seven",
+      "category": "logic",
+      "prompt": "Seven islanders, numbered 1 to 7, are each either a knight, who always tells the truth, or a knave, who always lies. Islander 1 says: \"Exactly four of us are knights.\" Islander 2 says: \"Islander 1 and islander 4 are of different kinds.\" Islander 3 says: \"Islander 2 is a knave.\" Islander 4 says: \"Islanders 3 and 7 are of the same kind.\" Islander 5 says: \"The number of knights among us is even.\" Islander 6 says: \"Islander 5 is a knight and islander 1 is a knave.\" Islander 7 says: \"If islander 6 is a knight, then so is islander 4.\" What is the sum of the numbers of all the knights? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "15"
+      ]
+    },
+    {
+      "id": "mathh-31",
+      "slug": "ages-three",
+      "category": "word-problem",
+      "prompt": "A mother's age is four less than three times her daughter's age. In six years the mother will be seven years older than twice her daughter's age then. The son is younger than the daughter, and the difference between the mother's age and the son's age is fourteen less than twice the sum of the daughter's and the son's ages. All ages are whole numbers of years. What is the sum of the three current ages? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "73"
+      ]
+    },
+    {
+      "id": "mathh-32",
+      "slug": "gcd-six-pairs",
+      "category": "number-theory",
+      "prompt": "How many pairs (a, b) of integers with 1 <= a <= b <= 60 have greatest common divisor exactly 6? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "32"
+      ]
+    }
+  ]
+}
