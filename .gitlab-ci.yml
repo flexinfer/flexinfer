@@ -677,8 +677,8 @@ kt_xtx_tenant_test:
 
 # Stdlib unit tests for eval/model-compare/compare.py (--extra-body merge,
 # reasoning split, verbatim scoring, set shapes), and a byte-for-byte rebuild
-# of the generated hard sets: each code-hard answer is re-run under Python 3.12
-# and each math-hard answer recomputed, so a hand edit or stale set fails.
+# of the generated hard sets (both pairs): each code-hard answer is re-run under
+# Python 3.12 and each math-hard answer recomputed, so a hand edit or stale set fails.
 model_compare_test:
   stage: test
   image: python:3.12-slim
@@ -687,6 +687,8 @@ model_compare_test:
     - python3 -m unittest discover -s eval/model-compare -p 'test_*.py' -q
     - python3 eval/model-compare/gen/build_code_hard.py --check
     - python3 eval/model-compare/gen/build_math_hard.py --check
+    - python3 eval/model-compare/gen/build_code_hard_2.py --check
+    - python3 eval/model-compare/gen/build_math_hard_2.py --check
   rules:
     - if: $CI_MERGE_REQUEST_ID
       changes: &model-compare-changes

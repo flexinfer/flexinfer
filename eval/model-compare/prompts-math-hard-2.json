@@ -1,0 +1,326 @@
+{
+  "description": "Math and logic tier, hard, held-out set 2: 32 new multi-step problems with one integer answer each (mode exact), none of them 0, 1 or 2. Written 2026-12-14 for a pre-registered gate; harder and more multi-step than prompts-math-hard.json, and no problem is a variant of it. Every answer is computed by brute force, exhaustive search or exact rational arithmetic in gen/build_math_hard_2.py, which also asserts that each puzzle has exactly one solution; none is hand-written. items sha256 117069aaf9bf93e06aa912380c8308dad82a984827ed380b4aa45a4d777a8016 (sha256 of the items array as canonical JSON: sort_keys, no spaces, ASCII). Suggested budget with thinking on: --max-tokens 16384.",
+  "perf_prompt": "Explain step by step how to count the necklaces of 6 beads in 2 colours when rotations count as the same necklace, then give the count.",
+  "items": [
+    {
+      "id": "mathh2-01",
+      "slug": "totient-sum-60",
+      "category": "number-theory",
+      "prompt": "For each n from 1 to 60, count the integers k with 1 <= k <= n whose greatest common divisor with n is 1. What is the total of these 60 counts? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "1102"
+      ]
+    },
+    {
+      "id": "mathh2-02",
+      "slug": "necklaces-8-3",
+      "category": "combinatorics",
+      "prompt": "A necklace has 8 beads equally spaced on a circle, and each bead is red, green or blue. Two necklaces count as the same if one can be rotated into the other (flipping over is not allowed). How many different necklaces are there? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "834"
+      ]
+    },
+    {
+      "id": "mathh2-03",
+      "slug": "die-all-faces",
+      "category": "probability",
+      "prompt": "A fair six-sided die is rolled repeatedly until every one of the six faces has appeared at least once. The expected number of rolls is m/n in lowest terms. What is m + n? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "157"
+      ]
+    },
+    {
+      "id": "mathh2-04",
+      "slug": "two-pair-32-cards",
+      "category": "combinatorics",
+      "prompt": "A deck has 32 cards: 8 ranks with 4 suits each. How many 5-card hands (order does not matter) contain exactly two pairs, meaning two cards of one rank, two cards of a second rank, and a fifth card of a third rank? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "24192"
+      ]
+    },
+    {
+      "id": "mathh2-05",
+      "slug": "knight-exactly-three",
+      "category": "search",
+      "prompt": "A knight starts in one corner of an 8 by 8 chessboard. For how many squares is the smallest number of knight moves needed to reach that square from the corner exactly 3? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "20"
+      ]
+    },
+    {
+      "id": "mathh2-06",
+      "slug": "distinct-parts-product-30",
+      "category": "number-theory",
+      "prompt": "Write 30 as a sum of distinct positive integers. What is the largest possible product of those integers? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "8064"
+      ]
+    },
+    {
+      "id": "mathh2-07",
+      "slug": "repetend-119",
+      "category": "number-theory",
+      "prompt": "The decimal expansion of 1/119 is eventually periodic. How many digits long is its shortest repeating block? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "48"
+      ]
+    },
+    {
+      "id": "mathh2-08",
+      "slug": "digits-3-pow-200",
+      "category": "number-theory",
+      "prompt": "How many digits does 3^200 have when written in base 10? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "96"
+      ]
+    },
+    {
+      "id": "mathh2-09",
+      "slug": "diagonal-latin-4",
+      "category": "combinatorics",
+      "prompt": "How many ways are there to fill a 4 by 4 grid with the numbers 1, 2, 3, 4 so that every row, every column and both main diagonals contain each of the four numbers exactly once? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "48"
+      ]
+    },
+    {
+      "id": "mathh2-10",
+      "slug": "cube-vertex-colorings",
+      "category": "combinatorics",
+      "prompt": "Each of the 8 corners of a cube is painted red, green or blue so that the two ends of every edge have different colours. The cube is fixed in place, so colourings that differ by a rotation count as different. How many colourings are there? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "114"
+      ]
+    },
+    {
+      "id": "mathh2-11",
+      "slug": "grid-spanning-trees",
+      "category": "combinatorics",
+      "prompt": "Take the 9 points of a 3 by 3 square grid, with an edge between every two points that are horizontally or vertically adjacent (12 edges in all). How many ways are there to choose 8 of the edges so that every point is connected to every other point using only the chosen edges? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "192"
+      ]
+    },
+    {
+      "id": "mathh2-12",
+      "slug": "min-path-5x5",
+      "category": "search",
+      "prompt": "A 5 by 5 grid holds these numbers, row by row from the top: 3 9 2 1 1; 1 9 1 8 2; 1 3 2 9 2; 7 9 8 9 1; 8 7 9 8 2. A path starts at the top-left cell and ends at the bottom-right cell, moving one cell up, down, left or right at each step. Its cost is the sum of the numbers in every cell it visits, including the first and last. What is the smallest possible cost? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "22"
+      ]
+    },
+    {
+      "id": "mathh2-13",
+      "slug": "hanoi-four-pegs-8",
+      "category": "search",
+      "prompt": "A tower of 8 disks of different sizes sits on the first of four pegs, largest at the bottom. One move takes the top disk of any peg and puts it on another peg, never on a smaller disk. What is the smallest number of moves needed to move the whole tower to the fourth peg? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "33"
+      ]
+    },
+    {
+      "id": "mathh2-14",
+      "slug": "sliding-2x3",
+      "category": "search",
+      "prompt": "A sliding puzzle has 2 rows and 3 columns, with tiles 1 to 5 and one empty cell. Reading row by row from the top left, it shows 3, 1, empty, then 5, 2, 4. A move slides a tile that is next to the empty cell (horizontally or vertically) into it. What is the smallest number of moves to reach 1, 2, 3, then 4, 5, empty? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "17"
+      ]
+    },
+    {
+      "id": "mathh2-15",
+      "slug": "subtraction-game-134",
+      "category": "game",
+      "prompt": "Two players take turns removing 1, 3 or 4 stones from a single pile; the player who takes the last stone wins. For how many starting pile sizes from 1 to 100 inclusive does the second player have a winning strategy? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "29"
+      ]
+    },
+    {
+      "id": "mathh2-16",
+      "slug": "urn-all-blue",
+      "category": "probability",
+      "prompt": "An urn holds 5 red and 3 blue balls. Balls are drawn one at a time without replacement until all three blue balls have been drawn. The expected number of draws is m/n in lowest terms. What is m + n? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "31"
+      ]
+    },
+    {
+      "id": "mathh2-17",
+      "slug": "cryptarithm-beer",
+      "category": "logic",
+      "prompt": "In the sum BEER + BEER = RUINS, each letter stands for a different decimal digit, and no number starts with 0. What number does RUINS stand for? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "13542"
+      ]
+    },
+    {
+      "id": "mathh2-18",
+      "slug": "floors-and-drinks",
+      "category": "logic",
+      "prompt": "Fay, Gus, Hal and Ivy each live on a different floor of a four-floor building (floors 1 to 4, from the bottom), and each drinks a different one of tea, coffee, juice and milk. Fay lives above Gus. The tea drinker lives on the floor directly above the milk drinker. Hal drinks neither coffee nor tea. Ivy and Hal live exactly two floors apart. The juice drinker does not live on floor 4. The person on floor 1 does not drink milk. Gus does not drink coffee. Hal lives below Ivy. Ivy does not drink juice. Fay does not drink tea. Write the floor numbers of Fay, Gus, Hal and Ivy, in that order, as a four-digit number. Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "4213"
+      ]
+    },
+    {
+      "id": "mathh2-19",
+      "slug": "clock-opposite-after-one",
+      "category": "word-problem",
+      "prompt": "After 1:00, the hour and minute hands of a clock first point in exactly opposite directions t minutes later, where t = m/n in lowest terms. What is m + n? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "431"
+      ]
+    },
+    {
+      "id": "mathh2-20",
+      "slug": "square-ends-444",
+      "category": "number-theory",
+      "prompt": "The smallest positive integer whose square ends in the digits 444 is 38 (38^2 = 1444). What is the next smallest positive integer whose square ends in 444? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "462"
+      ]
+    },
+    {
+      "id": "mathh2-21",
+      "slug": "abundant-to-300",
+      "category": "number-theory",
+      "prompt": "Call a positive integer abundant if the sum of its divisors smaller than itself is greater than the number. How many integers from 1 to 300 inclusive are abundant? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "69"
+      ]
+    },
+    {
+      "id": "mathh2-22",
+      "slug": "floor-sum-100",
+      "category": "number-theory",
+      "prompt": "What is the sum of floor(100 / k) for k = 1, 2, ..., 100, where floor rounds down to an integer? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "482"
+      ]
+    },
+    {
+      "id": "mathh2-23",
+      "slug": "two-cycle-perms-7",
+      "category": "combinatorics",
+      "prompt": "How many permutations of the seven numbers 1 to 7 consist of exactly two cycles (counting fixed points as cycles of length 1)? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "1764"
+      ]
+    },
+    {
+      "id": "mathh2-24",
+      "slug": "max-perm-order-15",
+      "category": "combinatorics",
+      "prompt": "A shuffle rearranges 15 cards in a fixed way. Repeating the same shuffle eventually returns the cards to their starting order. What is the largest possible number of repetitions needed for that, taken over all possible shuffles of 15 cards? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "105"
+      ]
+    },
+    {
+      "id": "mathh2-25",
+      "slug": "cube-walks-7",
+      "category": "combinatorics",
+      "prompt": "A bug walks along the edges of a cube, moving from one corner to an adjacent corner at each step. How many different 7-step walks take it from one corner to the opposite corner (the one farthest away)? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "546"
+      ]
+    },
+    {
+      "id": "mathh2-26",
+      "slug": "kings-4x4",
+      "category": "combinatorics",
+      "prompt": "In how many ways can 4 identical kings be placed on a 4 by 4 board so that no two are in neighbouring squares (horizontally, vertically or diagonally)? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "79"
+      ]
+    },
+    {
+      "id": "mathh2-27",
+      "slug": "stamps-7-11-15",
+      "category": "number-theory",
+      "prompt": "Stamps come in values 7, 11 and 15 cents, with unlimited supply of each. What is the largest whole number of cents that cannot be made exactly from these stamps? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "38"
+      ]
+    },
+    {
+      "id": "mathh2-28",
+      "slug": "fibonacci-500-last-two",
+      "category": "sequence",
+      "prompt": "The Fibonacci numbers start F(1) = 1, F(2) = 1, and F(n) = F(n-1) + F(n-2). What number is formed by the last two digits of F(500)? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "25"
+      ]
+    },
+    {
+      "id": "mathh2-29",
+      "slug": "out-shuffle-30",
+      "category": "sequence",
+      "prompt": "A deck of 30 cards is split into its top 15 and bottom 15 cards and interleaved perfectly, so the old top card stays on top, followed by the old 16th card, then the old 2nd card, the old 17th card, and so on. How many such shuffles in a row first return the deck to its original order? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "28"
+      ]
+    },
+    {
+      "id": "mathh2-30",
+      "slug": "tournament-no-extremes",
+      "category": "combinatorics",
+      "prompt": "Five teams play a round robin: each pair of teams plays once, and every game has a winner (no draws). Of all possible sets of results, in how many does no team win all its games and no team lose all its games? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "544"
+      ]
+    },
+    {
+      "id": "mathh2-31",
+      "slug": "curve-points-mod-13",
+      "category": "number-theory",
+      "prompt": "How many pairs (x, y) with x and y in {0, 1, ..., 12} satisfy y^2 = x^3 + 2x + 3 modulo 13? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "17"
+      ]
+    },
+    {
+      "id": "mathh2-32",
+      "slug": "greedy-coins-fail",
+      "category": "number-theory",
+      "prompt": "Coins have values 1, 7 and 10. The greedy method pays an amount by repeatedly taking the largest coin that still fits. What is the smallest amount for which the greedy method uses more coins than necessary? Reply with only the final integer, with no units and no explanation.",
+      "mode": "exact",
+      "expect": [
+        "14"
+      ]
+    }
+  ]
+}

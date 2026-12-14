@@ -111,6 +111,9 @@ To hit a model's Service directly instead of the proxy, pass e.g.
   program prints (mode `exact`). Written for KT-QWEN4-TENANT (2026-12-14).
 - `prompts-code-hard.json` and `prompts-math-hard.json` — **hard tiers for
   thinking on**, below.
+- `prompts-code-hard-2.json` and `prompts-math-hard-2.json` — **held-out
+  hard sets** for a pre-registered gate, below. Do not run them against a lane
+  outside that gate.
 
 ### Hard tiers for thinking-on comparisons
 
@@ -137,17 +140,39 @@ were written fresh on 2026-12-14 for that case. Both are built by scripts in
   sha256 of its `items` array as canonical JSON (`sort_keys`, no spaces,
   ASCII). The whole file's sha256 is in the table above.
 
+### Held-out hard sets (set 2)
+
+Once both XTX lanes had run the first hard sets with thinking on, Qwen4's
+thinking default was tuned from those results, so they can no longer serve as
+an unbiased gate. Two more sets were written on 2026-12-14 for the
+pre-registered gate KT-QWEN4-TENANT-THINK, under the same rules. No program or
+problem in them is a rewording or variant of an item in the first sets, and
+the unit tests check that the pairs share no id, slug or prompt. Keep them
+unseen: run them only as part of that gate.
+
+| set | items | mode | what it asks | sha256 of the file |
+|---|---|---|---|---|
+| `prompts-code-hard-2.json` | 31 | `verbatim` | the one-line output of a 15 to 40 line Python 3 program: slice assignment, MRO and `super()`, descriptors, `__getattr__`, context managers, decorator order, chained comparisons, `collections`/`heapq`/`bisect`/`itertools`, `Fraction`, dataclasses, enums, `lru_cache`, unpacking order, `except*`, `match`, `int()` parsing, bytes, `re`, `copy`, and small interpreters | `0d959b8b846e3e8e4c3a2af79e3e46f3086bf37debf83ff4cfdfb8597df7dbfc` |
+| `prompts-math-hard-2.json` | 32 | `exact` | harder multi-step problems: Burnside counting, exact expectations, card hands, BFS puzzles (knight, four-peg Hanoi, sliding tiles, a grid where the cheapest path must double back), graph colourings and spanning trees, games, a cryptarithm and a logic grid, each with one integer answer of at least 3 | `72db124769e17a2baa24cbde1db7281d7b70bf22b58c58693d136dd02f5cb4f0` |
+
+`gen/build_code_hard_2.py` reuses the runner in `gen/build_code_hard.py`, and
+`gen/build_math_hard_2.py` the uniqueness check in `gen/build_math_hard.py`.
+Item ids are `codeh2-NN` and `mathh2-NN`.
+
 Rebuild a set, or prove the checked-in file matches a fresh build:
 
 ```bash
-python3 gen/build_code_hard.py --check   # needs Python 3.12
+python3 gen/build_code_hard.py --check     # needs Python 3.12
 python3 gen/build_math_hard.py --check
+python3 gen/build_code_hard_2.py --check   # needs Python 3.12
+python3 gen/build_math_hard_2.py --check
 python3 -m unittest discover -s . -p 'test_*.py'
 ```
 
-CI's `model_compare_test` job runs all three on every change under
+CI's `model_compare_test` job runs all of these on every change under
 `eval/model-compare/`. If you change a program or a problem, rebuild without
-`--check` and update the table above.
+`--check` and update the tables above. Changing a held-out set after its gate
+is frozen breaks the gate's pinned sha256.
 
 See `results/` for the 2026-06-17 runs and `FINDINGS-*.md` for the two-tier
 takeaway (short version: the fast lane wins easy/objective work outright; on hard

@@ -290,13 +290,34 @@ class PromptSetsTest(unittest.TestCase):
                 self.assertIn(it["mode"], ("contains", "all", "exact", "verbatim"))
                 self.assertTrue(it["expect"], f"{path}:{it['id']}")
 
+    HARD_SETS = (
+        "prompts-code-hard.json",
+        "prompts-math-hard.json",
+        "prompts-code-hard-2.json",
+        "prompts-math-hard-2.json",
+    )
+
     def test_new_sets_have_slugs_and_size(self):
-        for name in ("prompts-code-hard.json", "prompts-math-hard.json"):
+        for name in self.HARD_SETS:
             with open(os.path.join(HERE, name)) as f:
                 ds = json.load(f)
             self.assertGreaterEqual(len(ds["items"]), 28, name)
             for it in ds["items"]:
                 self.assertTrue(it.get("slug"), f"{name}:{it['id']}")
+
+    def test_held_out_sets_share_nothing_with_first_sets(self):
+        def load(name):
+            with open(os.path.join(HERE, name)) as f:
+                return json.load(f)["items"]
+
+        for first, second in (
+            ("prompts-code-hard.json", "prompts-code-hard-2.json"),
+            ("prompts-math-hard.json", "prompts-math-hard-2.json"),
+        ):
+            a, b = load(first), load(second)
+            for key in ("id", "slug", "prompt"):
+                shared = {it[key] for it in a} & {it[key] for it in b}
+                self.assertFalse(shared, f"{first} and {second} share {key}s")
 
 
 if __name__ == "__main__":
