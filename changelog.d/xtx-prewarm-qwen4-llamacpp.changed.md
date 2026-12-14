@@ -1,0 +1,1 @@
+The 7900 XTX prewarm set holds the Qwen4 lane's llama.cpp b13034 image (`llamacpp@sha256:40229dae…`). The lane scales to zero and the hourly node cleanup removed its image between starts, which added a 69 to 95 s pull to a start by name; with the image held, a start is a container start and a load (about 47 s measured).
