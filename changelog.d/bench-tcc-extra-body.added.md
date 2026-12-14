@@ -1,0 +1,1 @@
+`flexinfer-bench tool_call_conformance --extra-body '<json object>'` merges extra fields (for example `chat_template_kwargs` or `reasoning_effort`) into every request, so a lane can be measured with thinking on. `agentloop.ChatClientConfig.ExtraBody` carries it and refuses any field the client sets itself.

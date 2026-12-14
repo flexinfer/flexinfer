@@ -111,6 +111,7 @@ type tccConfig struct {
 	Image             string
 	Source            string
 	Rollback          string
+	ExtraBody         map[string]json.RawMessage
 	Command           string
 	progress          io.Writer
 	runID             string
@@ -142,6 +143,7 @@ func parseTCCFlags(args []string, stderr io.Writer) (*tccConfig, error) {
 	fs.StringVar(&cfg.Image, "image", "", "Matrix row runtime_image (the lane's digest-pinned image).")
 	fs.StringVar(&cfg.Source, "source", "", "Matrix row oci_ref (the lane's model source).")
 	fs.StringVar(&cfg.Rollback, "rollback", "delete the canary Model; no certificate is set", "Matrix row rollback_digest.")
+	extraBody := fs.String("extra-body", "", `JSON object merged into every request body, e.g. {"chat_template_kwargs":{"enable_thinking":true}}. Fields the bench sets itself are refused.`)
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -178,6 +180,14 @@ func parseTCCFlags(args []string, stderr io.Writer) (*tccConfig, error) {
 	}
 	if len(cfg.Modes) == 0 {
 		return nil, errors.New("--modes is empty")
+	}
+	if s := strings.TrimSpace(*extraBody); s != "" {
+		if err := json.Unmarshal([]byte(s), &cfg.ExtraBody); err != nil {
+			return nil, fmt.Errorf("--extra-body is not a JSON object: %w", err)
+		}
+		if _, err := agentloop.NewChatClient(agentloop.ChatClientConfig{Endpoint: cfg.URL, Model: cfg.Model, ExtraBody: cfg.ExtraBody}); err != nil {
+			return nil, fmt.Errorf("--extra-body: %w", err)
+		}
 	}
 	cfg.ParityBaseline = map[string]string{}
 	for _, pair := range strings.Split(*baseline, ",") {
@@ -399,6 +409,7 @@ func tccClient(cfg *tccConfig, cacheKey string) (*agentloop.ChatClient, error) {
 		Endpoint:   cfg.URL,
 		Model:      cfg.Model,
 		CacheKey:   "tcc-" + cfg.runID + "-" + cacheKey,
+		ExtraBody:  cfg.ExtraBody,
 	})
 }
 

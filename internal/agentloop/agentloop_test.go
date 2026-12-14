@@ -317,3 +317,32 @@ func TestChatClientCompleteTurnSendsConstraintsVerbatim(t *testing.T) {
 	require.Equal(t, `{"b":1,"a":2}`, res.Message.ToolCalls[0].Function.Arguments)
 	require.Equal(t, 9, res.Metrics.PromptTokens)
 }
+
+func TestChatClientExtraBodyMergesTopLevelFields(t *testing.T) {
+	var raw []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ = io.ReadAll(r.Body)
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+	}))
+	defer srv.Close()
+	c, err := NewChatClient(ChatClientConfig{Endpoint: srv.URL, Model: "m", ExtraBody: map[string]json.RawMessage{
+		"chat_template_kwargs": json.RawMessage(`{"enable_thinking":true}`),
+		"reasoning_effort":     json.RawMessage(`"low"`),
+	}})
+	require.NoError(t, err)
+	schema := `{"type":"json_schema","json_schema":{"name":"x","schema":{"properties":{"zeta":{},"alpha":{}}}}}`
+	_, err = c.CompleteTurn(context.Background(), TurnRequest{
+		Messages: []Message{{Role: RoleUser, Content: "hi"}}, ResponseFormat: json.RawMessage(schema), MaxTokens: 8,
+	})
+	require.NoError(t, err)
+	require.JSONEq(t, `{"model":"m","messages":[{"role":"user","content":"hi"}],"max_tokens":8,"temperature":0,"stream":false,
+		"response_format":`+schema+`,"chat_template_kwargs":{"enable_thinking":true},"reasoning_effort":"low"}`, string(raw))
+	require.Contains(t, string(raw), `"response_format":`+schema, "a raw field keeps its key order after the merge")
+}
+
+func TestChatClientExtraBodyRefusesClientFields(t *testing.T) {
+	for _, k := range []string{"model", "messages", "tools", "max_tokens", "temperature", "response_format"} {
+		_, err := NewChatClient(ChatClientConfig{Endpoint: "http://x", Model: "m", ExtraBody: map[string]json.RawMessage{k: json.RawMessage(`1`)}})
+		require.Error(t, err, k)
+	}
+}

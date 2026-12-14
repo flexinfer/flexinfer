@@ -21,6 +21,7 @@ type ChatClient struct {
 	cacheKey      string
 	temperature   float64
 	wantPrefixHit bool
+	extraBody     map[string]json.RawMessage
 	// reqLogger, when set, receives the raw request/response bytes per turn.
 	reqLogger func(payload, response []byte, status int)
 }
@@ -37,6 +38,18 @@ type ChatClientConfig struct {
 	// upstream /metrics scrape per turn at the proxy; gives the engine-reported
 	// hit rate even when the engine omits per-request cached_tokens.
 	WantPrefixHit bool
+	// ExtraBody holds top-level fields merged into every request body, for
+	// engine controls the client has no field for (chat_template_kwargs,
+	// reasoning_effort, top_p). A key the client already sets is refused at
+	// construction, so it can never silently replace model, messages or tools.
+	ExtraBody map[string]json.RawMessage
+}
+
+// reservedBodyKeys are the request fields ChatClient writes itself.
+var reservedBodyKeys = map[string]bool{
+	"model": true, "messages": true, "tools": true, "tool_choice": true,
+	"max_tokens": true, "temperature": true, "stream": true, "seed": true,
+	"response_format": true, "structured_outputs": true,
 }
 
 // NewChatClient validates config and returns a client.
@@ -46,6 +59,11 @@ func NewChatClient(cfg ChatClientConfig) (*ChatClient, error) {
 	}
 	if cfg.Model == "" {
 		return nil, fmt.Errorf("chat client: model is required")
+	}
+	for k := range cfg.ExtraBody {
+		if reservedBodyKeys[k] {
+			return nil, fmt.Errorf("chat client: extra body field %q is set by the client", k)
+		}
 	}
 	hc := cfg.HTTPClient
 	if hc == nil {
@@ -58,6 +76,7 @@ func NewChatClient(cfg ChatClientConfig) (*ChatClient, error) {
 		cacheKey:      cfg.CacheKey,
 		temperature:   cfg.Temperature,
 		wantPrefixHit: cfg.WantPrefixHit,
+		extraBody:     cfg.ExtraBody,
 	}, nil
 }
 
@@ -156,6 +175,11 @@ func (c *ChatClient) CompleteTurn(ctx context.Context, req TurnRequest) (TurnRes
 	payload, err := json.Marshal(reqBody)
 	if err != nil {
 		return TurnResult{}, fmt.Errorf("marshal chat request: %w", err)
+	}
+	if len(c.extraBody) > 0 {
+		if payload, err = mergeBody(payload, c.extraBody); err != nil {
+			return TurnResult{}, err
+		}
 	}
 
 	url := c.endpoint + "/v1/chat/completions"
@@ -271,4 +295,20 @@ func truncate(b []byte, n int) string {
 		return string(b)
 	}
 	return string(b[:n])
+}
+
+// mergeBody adds extra top-level fields to a marshalled request object.
+func mergeBody(payload []byte, extra map[string]json.RawMessage) ([]byte, error) {
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &body); err != nil {
+		return nil, fmt.Errorf("merge extra body: %w", err)
+	}
+	for k, v := range extra {
+		body[k] = v
+	}
+	out, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("merge extra body: %w", err)
+	}
+	return out, nil
 }

@@ -409,6 +409,8 @@ func TestTCCFlagErrors(t *testing.T) {
 		{"--url", "http://x", "--model", "m", "--modes", "bogus"},
 		{"--url", "http://x", "--model", "m", "--parity-baseline", "parity_code"},
 		{"--url", "http://x", "--model", "m", "--turns", "0"},
+		{"--url", "http://x", "--model", "m", "--extra-body", "[1]"},
+		{"--url", "http://x", "--model", "m", "--extra-body", `{"tools":[]}`},
 	} {
 		code, _, _ := runTCCForTest(t, args...)
 		require.Equal(t, 2, code, "%v", args)
@@ -536,4 +538,22 @@ func TestToolCallConformanceIsRegistered(t *testing.T) {
 	var out, errOut bytes.Buffer
 	require.Zero(t, runToolCallConformance(context.Background(), []string{"-h"}, &out, &errOut))
 	require.Contains(t, errOut.String(), "-metrics-url")
+}
+
+func TestTCCExtraBodyReachesEveryRequest(t *testing.T) {
+	lane := newFakeLane()
+	srv := lane.serve(t)
+	code, report, stderr := runTCCForTest(t, "--url", srv.URL, "--model", "m", "--turns", "8",
+		"--session-turns", "2", "--warmup-turns", "1", "--skip-unguided",
+		"--extra-body", `{"chat_template_kwargs":{"enable_thinking":true},"reasoning_effort":"low"}`)
+	require.NotEqual(t, 2, code, stderr)
+	require.Equal(t, 8, report.Constrained.OK)
+	require.Contains(t, report.Command, "--extra-body")
+	lane.mu.Lock()
+	defer lane.mu.Unlock()
+	require.NotEmpty(t, lane.requestsSeen)
+	for _, r := range lane.requestsSeen {
+		require.Contains(t, string(r.raw), `"chat_template_kwargs":{"enable_thinking":true}`)
+		require.Contains(t, string(r.raw), `"reasoning_effort":"low"`)
+	}
 }
