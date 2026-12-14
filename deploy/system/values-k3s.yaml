@@ -1354,6 +1354,17 @@ imagePrewarm:
         # Stable Audio Open (rocm-gfx1100-audio2). Listing it here also makes
         # the pin guard tag it pinned-d87f75f8c69b.
         - registry.harbor.lan/flexinfer/diffusers@sha256:d87f75f8c69bd3e266b11fbb11ee6528d1134001721a960b6e738f6af7e788ce
+        # 2026-12-14 (lane qwen4-35b-a3b-xtx): llama.cpp b13034 for gfx1100
+        # (tag rocm-gfx1100-qwen4-b13034), the image of the on-demand Qwen4
+        # lane. The lane scales to zero, so between starts no container holds
+        # this image and the hourly node cleanup (`crictl rmi --prune --all`)
+        # removes it. In the lane gate (matrix row
+        # xtx-qwen4-35b-a3b-lane-2026-12-13) the three starts by name took
+        # 115.9 s, 46.8 s and 153.8 s against a 180 s bar; the two slow ones
+        # pulled the image again for 69 s and 95 s. Held here, a start is a
+        # container start and a load. 3.8 GiB compressed, on the nvme image
+        # store.
+        - registry.harbor.lan/flexinfer/llamacpp@sha256:40229dae9dc249fda2f566d228abbf5c1938d7709aebf31c72f77e69365c2703
 quantization:
   # Python 3.14 candidate promoted after the isolated ModelCache validator and
   # publisher canary passed. The former Python 3.11 digest remains the rollback
