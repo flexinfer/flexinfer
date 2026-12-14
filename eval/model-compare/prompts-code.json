@@ -1,0 +1,276 @@
+{
+  "description": "Code-reading tier: 27 short Python 3 programs whose printed output the model must state exactly. Each expected value is the program's real output (generated with Python 3.12 on 2026-12-14). Written for row xtx-qwen4-tenant-2026-12-14 before either lane ran it; score with --max-tokens 1024.",
+  "perf_prompt": "Write a Python function that returns the n-th Fibonacci number iteratively, then explain it in three sentences.",
+  "items": [
+    {
+      "id": "code2-01",
+      "slug": "mutable-default",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\ndef f(x, acc=[]):\n    acc.append(x)\n    return len(acc)\n\nf(1)\nf(2)\nprint(f(3))",
+      "mode": "exact",
+      "expect": [
+        "3"
+      ]
+    },
+    {
+      "id": "code2-02",
+      "slug": "late-binding",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\nfs = [lambda: i for i in range(3)]\nprint(sum(f() for f in fs))",
+      "mode": "exact",
+      "expect": [
+        "6"
+      ]
+    },
+    {
+      "id": "code2-03",
+      "slug": "neg-slice",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\ns = 'abcdefgh'\nprint(s[-3::-2])",
+      "mode": "exact",
+      "expect": [
+        "fdb"
+      ]
+    },
+    {
+      "id": "code2-04",
+      "slug": "floor-div",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\nprint(-7 // 2, -7 % 2)",
+      "mode": "exact",
+      "expect": [
+        "-4 1"
+      ]
+    },
+    {
+      "id": "code2-05",
+      "slug": "sort-key",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\nwords = ['pear', 'fig', 'apple', 'kiwi', 'date']\nprint(','.join(sorted(words, key=lambda w: (len(w), w))))",
+      "mode": "exact",
+      "expect": [
+        "fig,date,kiwi,pear,apple"
+      ]
+    },
+    {
+      "id": "code2-06",
+      "slug": "dict-order",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\nd = {'b': 1, 'a': 2}\nd['c'] = 3\ndel d['b']\nd['b'] = 4\nprint(''.join(d))",
+      "mode": "exact",
+      "expect": [
+        "acb"
+      ]
+    },
+    {
+      "id": "code2-07",
+      "slug": "gen-exhaust",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\ng = (x * x for x in range(4))\nprint(sum(g), sum(g))",
+      "mode": "exact",
+      "expect": [
+        "14 0"
+      ]
+    },
+    {
+      "id": "code2-08",
+      "slug": "fstring",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\nprint(f\"{3.14159:.2f}|{42:05d}|{'ab':>4}|\")",
+      "mode": "exact",
+      "expect": [
+        "3.14|00042|  ab|"
+      ]
+    },
+    {
+      "id": "code2-09",
+      "slug": "sym-diff",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\na = {1, 2, 3, 4}\nb = {3, 4, 5}\nprint(sorted(a ^ b))",
+      "mode": "exact",
+      "expect": [
+        "[1, 2, 5]"
+      ]
+    },
+    {
+      "id": "code2-10",
+      "slug": "digit-sum",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\ndef h(n):\n    return 0 if n == 0 else n % 10 + h(n // 10)\n\nprint(h(98765))",
+      "mode": "exact",
+      "expect": [
+        "35"
+      ]
+    },
+    {
+      "id": "code2-11",
+      "slug": "finally-order",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\ndef f():\n    try:\n        return 'a'\n    finally:\n        print('b', end='')\n\nprint(f())",
+      "mode": "exact",
+      "expect": [
+        "ba"
+      ]
+    },
+    {
+      "id": "code2-12",
+      "slug": "bit-ops",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\nprint(0b1011 ^ 0b0110, 13 & ~4, 1 << 5 >> 2)",
+      "mode": "exact",
+      "expect": [
+        "13 9 8"
+      ]
+    },
+    {
+      "id": "code2-13",
+      "slug": "list-alias",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\na = [[0] * 2] * 2\na[0][0] = 1\nprint(a)",
+      "mode": "exact",
+      "expect": [
+        "[[1, 0], [1, 0]]"
+      ]
+    },
+    {
+      "id": "code2-14",
+      "slug": "zip-star",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\nx = list(zip(*[(1, 'a'), (2, 'b'), (3, 'c')]))\nprint(x[1])",
+      "mode": "exact",
+      "expect": [
+        "('a', 'b', 'c')"
+      ]
+    },
+    {
+      "id": "code2-15",
+      "slug": "enumerate-start",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\nprint('-'.join(f'{i}{c}' for i, c in enumerate('xyz', start=2)))",
+      "mode": "exact",
+      "expect": [
+        "2x-3y-4z"
+      ]
+    },
+    {
+      "id": "code2-16",
+      "slug": "class-attr",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\nclass C:\n    items = []\n\n    def add(self, x):\n        self.items.append(x)\n\na, b = C(), C()\na.add(1)\nb.add(2)\nprint(len(a.items))",
+      "mode": "exact",
+      "expect": [
+        "2"
+      ]
+    },
+    {
+      "id": "code2-17",
+      "slug": "any-short-circuit",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\ncalls = []\n\ndef t(x):\n    calls.append(x)\n    return x > 2\n\nprint(any(t(x) for x in [1, 3, 5]), calls)",
+      "mode": "exact",
+      "expect": [
+        "True [1, 3]"
+      ]
+    },
+    {
+      "id": "code2-18",
+      "slug": "chained-compare",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\nprint(1 < 3 > 2 == 2, 3 > 2 > 1 > 0 < -1)",
+      "mode": "exact",
+      "expect": [
+        "True False"
+      ]
+    },
+    {
+      "id": "code2-19",
+      "slug": "str-chain",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\nprint('  Hello World  '.strip().lower().replace('o', '0').split())",
+      "mode": "exact",
+      "expect": [
+        "['hell0', 'w0rld']"
+      ]
+    },
+    {
+      "id": "code2-20",
+      "slug": "dict-comp-collide",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\nprint({x % 3: x for x in range(10)})",
+      "mode": "exact",
+      "expect": [
+        "{0: 9, 1: 7, 2: 8}"
+      ]
+    },
+    {
+      "id": "code2-21",
+      "slug": "nonlocal",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\ndef mk():\n    n = 0\n\n    def inc():\n        nonlocal n\n        n += 2\n        return n\n\n    return inc\n\nc = mk()\nc()\nc()\nprint(c())",
+      "mode": "exact",
+      "expect": [
+        "6"
+      ]
+    },
+    {
+      "id": "code2-22",
+      "slug": "bankers-round",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\nprint(round(2.5), round(3.5), round(-0.5))",
+      "mode": "exact",
+      "expect": [
+        "2 4 0"
+      ]
+    },
+    {
+      "id": "code2-23",
+      "slug": "stable-reverse",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\npairs = [(1, 'b'), (0, 'a'), (1, 'a'), (0, 'b')]\nprint([p[1] for p in sorted(pairs, key=lambda p: p[0], reverse=True)])",
+      "mode": "exact",
+      "expect": [
+        "['b', 'a', 'a', 'b']"
+      ]
+    },
+    {
+      "id": "code2-24",
+      "slug": "repeat-slice",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\nprint(('ab' * 3)[1:-1:2])",
+      "mode": "exact",
+      "expect": [
+        "bb"
+      ]
+    },
+    {
+      "id": "code2-25",
+      "slug": "walrus-pop",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\ndata = [3, 1, 4, 1, 5, 9, 2, 6]\nout = []\nwhile (x := data.pop()) != 1:\n    out.append(x)\nprint(out)",
+      "mode": "exact",
+      "expect": [
+        "[6, 2, 9, 5]"
+      ]
+    },
+    {
+      "id": "code2-26",
+      "slug": "count-split",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\nprint('aaaa'.count('aa'), len('aaaa'.split('a')))",
+      "mode": "exact",
+      "expect": [
+        "2 5"
+      ]
+    },
+    {
+      "id": "code2-27",
+      "slug": "try-else",
+      "category": "code-reading",
+      "prompt": "What does this Python 3 program print? Reply with only the exact output, on one line, with no explanation and no code fence.\n\ndef f(x):\n    try:\n        r = 10 // x\n    except ZeroDivisionError:\n        return 'z'\n    else:\n        return f'e{r}'\n\nprint(f(0) + f(3))",
+      "mode": "exact",
+      "expect": [
+        "ze3"
+      ]
+    }
+  ]
+}
