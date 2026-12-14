@@ -4,8 +4,25 @@
 # (.loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-gguf-killtest-2026-12-06).
 # Its gate, KT-QWEN4-LANE, passed on 2026-12-14
 # (.loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-lane-2026-12-13).
-# The promotion-evidence annotation below still reads "pending": changing it
-# edits the live Model, so it waits for the next spec change to this lane.
+#
+# 2026-12-14: C0 of KT-QWEN4-TENANT
+# (.loom/60-validation-matrix.md#xtx-qwen4-tenant-2026-12-14), which asks
+# whether this lane should replace the 128K lane as the card's always-on
+# tenant. That lane serves two requests at once from one shared pool of
+# 158,828 tokens, any one up to 131,072. To match it this spec moves from one
+# slot at 131,072 with f16 KV to two slots on one unified pool of 163,840
+# with q8_0 KV:
+#   - parallel 2 with LLAMA_ARG_KV_UNIFIED=1. b13034 splits the context
+#     between slots unless unified KV is on (each would get 81,920), and turns
+#     it on by itself only when the slot count is auto. With it on, any one
+#     request may use the whole pool, and idle slots are saved to the 8 GiB
+#     RAM prompt cache and cleared when a new task starts (b13034 defaults).
+#   - q8_0 KV: f16 at 163,840 would hold about 23.4 GiB after load by the lane
+#     gate's numbers. q8_0 held 21.3 GiB at 131,072 in the kill test, so about
+#     21.7 GiB here (an estimate; the gate measures it), and it was 6 to 10 %
+#     slower at 64K to 120K.
+# The lane gate certified the one-slot f16 spec; this spec is ungated until
+# KT-QWEN4-TENANT runs. Rollback: revert this change.
 #
 # Placement: a text tenant between the idle tenant and the creative tier.
 #   - 400, ondemand, minReplicas 0: a request addressed to this lane takes the
@@ -16,9 +33,9 @@
 #   - It claims none of the workhorse or Mills labels. Nothing routes here
 #     unless a caller names `qwen4-35b-a3b-xtx` or `qwen4`.
 #
-# Spec: the kill test's 131,072 arm, unchanged: one slot, f16 KV, ubatch 512.
-# Measured on the card: 22.5 GiB after load and 22.8 GiB with a 126K prompt,
-# decode 69.4 / 65.5 / 58.9 / 52.5 tok/s at 2K / 16K / 64K / 120K.
+# Spec before 2026-12-14: the kill test's 131,072 arm, one slot, f16 KV,
+# ubatch 512. Measured on the card: 22.5 GiB after load and 22.8 GiB with a
+# 126K prompt, decode 69.4 / 65.5 / 58.9 / 52.5 tok/s at 2K / 16K / 64K / 120K.
 #
 # The four typed keys below replace the kill test's command wrapper (!1566).
 # A controller build before 2308eeb9 ignores them, and then the 11 GiB n-gram
@@ -38,10 +55,10 @@ metadata:
     flexinfer.ai/serving-priority-class: flexinfer-serving-critical
     flexinfer.ai/base-model-posture: clean
     flexinfer.ai/artifact-source: "HF://unsloth/Qwen4-35B-A3B-GGUF@85a51187 (UD-IQ4_XS, two files)"
-    flexinfer.ai/purpose: "On-demand Qwen4-35B-A3B text lane on the 7900 XTX, 131K context, called by name"
-    flexinfer.ai/plan: .loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-lane-2026-12-13
+    flexinfer.ai/purpose: "On-demand Qwen4-35B-A3B text lane on the 7900 XTX, two slots on a 160K pool, called by name"
+    flexinfer.ai/plan: .loom/60-validation-matrix.md#xtx-qwen4-tenant-2026-12-14
     flexinfer.ai/promotion-state: canary-on-demand
-    flexinfer.ai/promotion-evidence: "kill test xtx-qwen4-35b-a3b-gguf-killtest-2026-12-06 passed 2026-12-13 on this image, file and flags; the lane gate xtx-qwen4-35b-a3b-lane-2026-12-13 is pending"
+    flexinfer.ai/promotion-evidence: "kill test xtx-qwen4-35b-a3b-gguf-killtest-2026-12-06 passed 2026-12-13; lane gate xtx-qwen4-35b-a3b-lane-2026-12-13 passed 2026-12-14 on one slot at 131,072 with f16 KV; the two-slot q8_0 spec here is the candidate of row xtx-qwen4-tenant-2026-12-14, pending"
     flexinfer.ai/canary: "true"
     # A cold 120K prompt prefills in about 92 s (1,365 tok/s).
     flexinfer.ai/lane-first-byte-budget: 600s
@@ -85,17 +102,21 @@ spec:
     # block and the server closed it at once.
     reasoning: "off"
     reasoningFormat: auto
-    contextSize: 131072
+    contextSize: 163840
+    cacheTypeK: q8_0
+    cacheTypeV: q8_0
     nGPULayers: 999
     batchSize: 2048
     ubatchSize: 512
-    parallel: 1
+    parallel: 2
     threads: 8
     flashAttention: true
     jinja: true
     fitOff: true
     metrics: true
     hipVisibleDevices: '0'
+    env:
+      LLAMA_ARG_KV_UNIFIED: "1"
   nodeSelector:
     kubernetes.io/hostname: cblevins-7900xtx
   resources:
