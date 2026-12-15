@@ -18,6 +18,9 @@
 # compute on a card that has dropped off PCIe. That is the layout's riskiest
 # assumption, gated by kill-test KT-FLEX after the 2026-11-06 soak verdict.
 # A wedge here now costs only best-effort lanes; the workhorse is on the 5930k.
+# 2026-12-15: the idle tenant is now qwen4-35b-a3b-xtx (300 ondemand,
+# minReplicas 1, !1592), and the Mills lane named in "Why the 5930k" below
+# (the 128K lane) is on demand at 400. 500 outranks both.
 # gpu.count 2: the XTX advertises the Raphael iGPU as a second amd.com/gpu.
 # The image is prewarmed on the XTX (deploy/system/values-k3s.yaml).
 #

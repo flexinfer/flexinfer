@@ -503,8 +503,11 @@ sibling with a larger window. Annotate the short lane with the target Model
 ```yaml
 metadata:
   annotations:
-    flexinfer.ai/context-overflow-to: qwen38-27b-xtx-warm-canary
+    flexinfer.ai/context-overflow-to: qwen4-35b-a3b-xtx
 ```
+
+The 5930k workhorse sets this to `qwen4-35b-a3b-xtx`, the 7900 XTX's
+always-on tenant since 2026-12-15.
 
 On `/v1/chat/completions` and `/v1/completions`, the proxy holds back the
 runtime's 400. If it is vLLM's prompt-length rejection ("maximum context

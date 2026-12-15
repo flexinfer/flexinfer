@@ -54,6 +54,8 @@ spec:
     # request made while the VII twin is not Ready (e.g. evicted by a
     # humanizer burst) would cold-start this route-priority-100 twin and
     # preempt the warm lane. It stays parked, as since 2026-09-13.
+    # 2026-12-15: the idle tenant is now qwen4-35b-a3b-xtx at 300 (!1592), so
+    # 250 still keeps this lane below it.
 
     priority: 250
     count: 1
