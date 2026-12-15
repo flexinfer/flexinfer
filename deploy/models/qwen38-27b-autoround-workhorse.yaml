@@ -41,6 +41,9 @@ metadata:
     flexinfer.ai/base-model-posture: clean
     flexinfer.ai/artifact-source: HF://biMEMO/Qwen3.8-27B-int4-AutoRound
     flexinfer.ai/plan: ".loom/10-research-gfx1100-next-feature-2026-10-23.md"
+    # 2026-12-15 tenant swap: the target is the Qwen4 tenant (163,840 tokens,
+    # deploy/models/qwen4-35b-a3b-xtx.yaml); the 128K lane is on demand, and
+    # a reroute to it would take the card from the tenant.
     # 2026-11-22: the window is 64K (see maxModelLen) and the target is the
     # 128K lane (!1383), so this route now carries 64K-128K prompts.
     # S4: prompts that no longer fit the 32K window (vLLM's context-length
@@ -50,7 +53,9 @@ metadata:
     # consumer is psyche-simulation (consolidates around 58.9K through the
     # `workhorse` alias). If the XTX lane is down, those requests get the
     # original 400. Counted in flexinfer_proxy_context_overflow_total.
-    flexinfer.ai/context-overflow-to: qwen38-27b-xtx-warm-canary
+    flexinfer.ai/context-overflow-to: qwen4-35b-a3b-xtx
+    # 2026-12-15 tenant swap: the XTX tenant is now the Qwen4 lane, and it
+    # claims workhorse / loom-workhorse / reasoning (not qwen38-27b).
     # 2026-10-30 placement layout (.loom/10-research-voice-stack-and-gpu-
     # placement-2026-10-30.md §6): the XTX warm lane also claims the
     # workhorse / loom-workhorse / reasoning / qwen38-27b labels, so a

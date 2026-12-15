@@ -86,7 +86,7 @@
         "gfx1100",
         "gfx906"
       ],
-      "latest_evidence_date": "2026-12-01",
+      "latest_evidence_date": "2026-12-13",
       "evidence": [
         "gemma4-26b-a4b-gptq",
         "gemma4-26b-a4b-gptq-22k",
@@ -101,7 +101,8 @@
         "qwen36-27b-autoround-workhorse",
         "qwen36-27b-fable-gptq",
         "qwen36-35b-mtp-uncensored-5930k",
-        "qwen38-27b-autoround-workhorse"
+        "qwen38-27b-autoround-workhorse",
+        "qwen4-35b-a3b-xtx"
       ]
     },
     {
@@ -865,7 +866,6 @@
       ],
       "model": "qwen4-35b-a3b-xtx",
       "modality": "chat",
-      "canary": true,
       "decision": "pass",
       "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-lane-2026-12-13",
@@ -1957,6 +1957,22 @@
       "title": "KT-QWEN4-TENANT-THINK re-gate on C2. Row xtx-qwen4-tenant-think-2026-12-14 failed on C1 alone: a server-wide LLAMA_ARG_REASONING_EFFORT made every request with chat_template_kwargs.enable_thinking…",
       "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-tenant-think-c2-2026-12-15",
+      "date": "2026-12-15",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
+      "id": "xtx-qwen4-tenant-swap-2026-12-15",
+      "kind": "validation",
+      "support_level": "n/a",
+      "backend": "n/a",
+      "gpu_class": "gfx1100",
+      "nodes": [
+        "7900xtx"
+      ],
+      "decision": "pending",
+      "title": "the XTX tenant swap canary. Row xtx-qwen4-tenant-think-c2-2026-12-15 passed, so the swap MR moves the card's always-on text tenant from the 128K Qwen3.8-27B lane to the Qwen4-35B-A3B lane: the Qwen4…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-tenant-swap-2026-12-15",
       "date": "2026-12-15",
       "source": ".loom/60-validation-matrix.md"
     },

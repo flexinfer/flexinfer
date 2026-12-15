@@ -44,7 +44,11 @@ import (
 const (
 	layoutGFX1100BudgetMB = 24576 // deploy/gpuprofiles/gfx1100.yaml vramMB
 	layoutWorkhorse       = "qwen38-27b-autoround-workhorse"
-	layoutWarmLane        = "qwen38-27b-xtx-warm-canary"
+	// layoutWarmLane is the XTX's always-on text tenant: the Qwen4 lane since
+	// the 2026-12-15 swap (row xtx-qwen4-tenant-swap-2026-12-15), the 128K
+	// Qwen3.8-27B lane before it.
+	layoutWarmLane = "qwen4-35b-a3b-xtx"
+	layout128KLane = "qwen38-27b-xtx-warm-canary"
 )
 
 var layout5930kMembers = []string{
@@ -76,9 +80,10 @@ var layoutXTXParked = []string{
 // tenant (300) and the creative tier (500): a request addressed to one takes
 // the card from the 128K lane, a render takes it from them, and the 128K lane
 // returns once they scale to zero. They claim none of the workhorse labels, so
-// only a caller that names one can start a swap.
+// only a caller that names one can start a swap. The 128K lane moved here in
+// the 2026-12-15 tenant swap; the Qwen4 lane left it.
 var layoutXTXOnDemandText = []string{
-	"qwen4-35b-a3b-xtx",
+	layout128KLane,
 }
 
 // layoutXTXRuntimeLanes are the XTX lanes the 7900xtx runtime DaemonSet
@@ -444,7 +449,7 @@ func TestPlacementLayoutWorkhorseLabelsFailOverAcrossCards(t *testing.T) {
 	for _, l := range lanes[layoutWorkhorse].Spec.ServiceLabels {
 		shared[l] = true
 	}
-	for _, want := range []string{"workhorse", "loom-workhorse", "reasoning", "qwen38-27b"} {
+	for _, want := range []string{"workhorse", "loom-workhorse", "reasoning"} {
 		if !shared[want] {
 			t.Fatalf("%s lost serviceLabel %q", layoutWorkhorse, want)
 		}
@@ -454,6 +459,16 @@ func TestPlacementLayoutWorkhorseLabelsFailOverAcrossCards(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%s must also claim %q so the proxy can fail the label over", layoutWarmLane, want)
+		}
+	}
+	// `qwen38-27b` names the 5930k lane's model, which the Qwen4 tenant is not
+	// (2026-12-15 swap): a request for it gets the 5930k lane or an error.
+	if !shared["qwen38-27b"] {
+		t.Fatalf("%s lost serviceLabel %q", layoutWorkhorse, "qwen38-27b")
+	}
+	for _, l := range lanes[layoutWarmLane].Spec.ServiceLabels {
+		if l == "qwen38-27b" {
+			t.Errorf("%s must not claim %q: it serves another model", layoutWarmLane, l)
 		}
 	}
 	// The aliases stay single-claimant: the proxy alias cache and LiteLLM keep
@@ -483,6 +498,33 @@ func modelRoutePriorityForTest(m *aiv1alpha2.Model) int {
 	return v
 }
 
+// The 5930k workhorse replays prompts that do not fit its window to the XTX
+// tenant, which must hold a longer prompt than the workhorse, and must not be
+// an on-demand lane whose start would take the card from the tenant
+// (2026-12-15 swap).
+func TestPlacementLayoutWorkhorseOverflowsToTheTenant(t *testing.T) {
+	lanes := loadLayoutGroup(t, layoutWorkhorse, layoutWarmLane)
+	if got := lanes[layoutWorkhorse].Annotations["flexinfer.ai/context-overflow-to"]; got != layoutWarmLane {
+		t.Fatalf("%s context-overflow-to = %q, want the tenant %q", layoutWorkhorse, got, layoutWarmLane)
+	}
+	if !isWarmPinnedSharedModel(lanes[layoutWarmLane]) {
+		t.Fatalf("overflow target %s is not warm-pinned (minReplicas >= 1)", layoutWarmLane)
+	}
+	window := func(m *aiv1alpha2.Model) int {
+		cfg := m.Spec.GetConfigMap()
+		for _, k := range []string{"maxModelLen", "contextSize"} {
+			if v, ok := cfg[k].(float64); ok {
+				return int(v)
+			}
+		}
+		return 0
+	}
+	from, to := window(lanes[layoutWorkhorse]), window(lanes[layoutWarmLane])
+	if from == 0 || to <= from {
+		t.Fatalf("overflow window %d -> %d: the target must hold a longer prompt", from, to)
+	}
+}
+
 // TestPlacementLayoutDoesNotRestartTheWarmLanes proves the layout edits to the
 // two Ready 27B lanes (priority, minReplicas, warmPolicy, serviceLabels,
 // route-priority) leave their pod templates byte-identical, so applying the
@@ -495,7 +537,7 @@ func TestPlacementLayoutDoesNotRestartTheWarmLanes(t *testing.T) {
 		labels      []string
 	}{
 		layoutWorkhorse: {500, 0, "ondemand", []string{"qwen38-27b", "workhorse", "loom-workhorse", "reasoning"}},
-		layoutWarmLane:  {470, 1, "primary", []string{"mills-warm", "mills-council", "xtx-warm"}},
+		layout128KLane:  {470, 1, "primary", []string{"mills-warm", "mills-council", "xtx-warm"}},
 	}
 	for name, before := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -1,4 +1,6 @@
-# Warm Mills/loom text lane on cblevins-7900xtx — Qwen3.8-27B INT4 AutoRound.
+# 128K Qwen3.8-27B INT4 AutoRound text lane on cblevins-7900xtx, on demand and
+# called by name since 2026-12-15 (the tenant swap, last section of this
+# header). Before that, the card's warm Mills/loom tenant.
 #
 # PROMOTED 2026-09-13 (Flux-managed from this file; the object keeps the name
 # it was qualified under so adoption is a no-op for the running pod).
@@ -147,6 +149,26 @@
 # LIVE 2026-11-25 03:28Z (!1446): Ready 2 min 17 s after the pod started, no
 # restart, decode 66.6 / 58.5 / 47.9 / 38.5 tok/s at 2K / 16K / 64K / 120K;
 # the roll row passed. Rollback is now a revert of !1446.
+#
+# 2026-12-15: the tenant swap. Qwen4-35B-A3B (deploy/models/qwen4-35b-a3b-xtx.yaml)
+# passed KT-QWEN4-TENANT-THINK on C2
+# (.loom/60-validation-matrix.md#xtx-qwen4-tenant-think-c2-2026-12-15) and
+# takes this lane's place as the card's idle tenant. Canary row:
+# .loom/60-validation-matrix.md#xtx-qwen4-tenant-swap-2026-12-15.
+# - 300 -> 400, minReplicas 1 -> 0, idleTimeout 12h -> 15m: Qwen4's old
+#   on-demand values. A request that names this lane takes the card from the
+#   tenant; the creative lanes (500) take it from this one; the tenant
+#   returns once this lane scales to zero. A cold boot with the seeded tuning
+#   table is about 2 min 17 s (the 2026-11-25 roll).
+# - The Mills labels and aliases (mills-warm, mills-council, xtx-warm), the
+#   workhorse failover labels and the 5930k workhorse's context-overflow
+#   target move to the Qwen4 lane. `qwen38-27b` is dropped here too, so a
+#   label-addressed request cannot start a swap. Only this lane's served name
+#   reaches it.
+# - Pod template unchanged: the spec, image, pool and recipe above stay as
+#   they are, so the next boot is the same lane.
+# Rollback: revert the swap; this lane is the tenant again and returns by
+# itself (minReplicas 1).
 apiVersion: ai.flexinfer/v1alpha2
 kind: Model
 metadata:
@@ -162,7 +184,7 @@ metadata:
     flexinfer.ai/serving-priority-class: flexinfer-serving-critical
     flexinfer.ai/base-model-posture: clean
     flexinfer.ai/artifact-source: HF://biMEMO/Qwen3.8-27B-int4-AutoRound
-    flexinfer.ai/purpose: "Warm-pinned Mills/loom text lane on the 7900 XTX (mills-warm / mills-council)"
+    flexinfer.ai/purpose: "On-demand 128K Qwen3.8-27B text lane on the 7900 XTX, called by name (the card's tenant until the 2026-12-15 swap)"
     flexinfer.ai/plan: ".loom/10-research-flexinfer-utilization-loom-mills-2026-09-13.md"
     # 2026-10-26 (gfx1100 S4, research §7f): this lane is the context-overflow
     # target of the 5930k workhorse (32K since S4). flexinfer-proxy's lane
@@ -289,13 +311,15 @@ spec:
     # Both device-plugin slots (see header); hipVisibleDevices pins the dGPU.
     count: 2
     shared: 7900xtx-textgen
-    # 2026-10-30 placement layout: 470 -> 300, the flex card's idle tenant (see header).
-    priority: 300
+    # 2026-10-30 placement layout: 470 -> 300, the flex card's idle tenant.
+    # 2026-12-15 swap: 300 -> 400, on demand above the Qwen4 tenant (see header).
+    priority: 400
     vramEstimateMB: 23200
   serverless:
     enabled: true
-    minReplicas: 1
-    idleTimeout: 12h
+    # 2026-12-15 swap: 1 -> 0 and 12h -> 15m (see header).
+    minReplicas: 0
+    idleTimeout: 15m
     # 2026-11-21 128K: 25m -> 45m for a retune after any maxModelLen change.
     coldStartTimeout: 45m
   config:
@@ -321,8 +345,8 @@ spec:
     # per step let them through in 6-66 s; the long TTFT went 360 -> 414 s.
     longPrefillTokenThreshold: 1664
     # 2026-10-30 placement layout: primary -> ondemand (header). Controller-only
-    # key; with minReplicas 1 the lane still returns by itself once the
-    # creative lane scales to zero.
+    # key. Since the 2026-12-15 swap the lane has minReplicas 0, so it runs
+    # only while called.
     warmPolicy: ondemand
     # 2026-11-18 D2 retry (header): the dedicated lane's allocator default,
     # overriding the runtime pod's expandable_segments:True for this lane's
@@ -508,25 +532,15 @@ spec:
     limits:
       cpu: "8"
       memory: 40Gi
-  serviceLabels:
-    - mills-warm
-    - mills-council
-    - xtx-warm
-    # 2026-10-30 placement layout: failover claims on the 5930k workhorse's
-    # labels (route-priority keeps them on that lane while it is Ready). Not
-    # added to litellm.aliases.
-    - qwen38-27b
-    - workhorse
-    - loom-workhorse
-    - reasoning
+  # 2026-12-15 swap: no service labels. The Mills labels (mills-warm,
+  # mills-council, xtx-warm) and the workhorse failover labels moved to the
+  # Qwen4 tenant; only the served name reaches this lane.
+  # Advertised so the proxy starts the lane from parked when it is named.
   litellm:
     enabled: true
     servedModelName: qwen38-27b-xtx-warm-canary
     aliases:
       - qwen38-27b-xtx-warm-canary
-      - mills-warm
-      - mills-council
-      - xtx-warm
   tolerations:
     - key: node-role.kubernetes.io/control-plane
       operator: Exists
