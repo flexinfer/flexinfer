@@ -39,6 +39,7 @@ pins:
   # Controller: master 9873f1ab (tag 20261213-155907), the 2026-12-13 repin target (runtime crash loop fails the Model !1563, llama.cpp --device !1562).
   - registry.harbor.lan/flexinfer/flexinfer-controller@sha256:dfcbb39205199058fd9125d51e851f805091a136484244c04b1ed9c1aa80b1f3
   # Controller: master 41f41ddf (tag 20261213-221408), the second 2026-12-13 repin target (llama.cpp Qwen4 load keys !1566, crash-looped shared-GPU member yields !1565); 9873f1ab above is its rollback.
+  # 2026-12-15: 9873f1ab is not a safe rollback while any Model sets the !1566 keys (today qwen4-35b-a3b-xtx, the XTX's always-on tenant since !1592). It lacks 2308eeb9, so it renders that lane without --override-tensor and the load runs out of memory. Park or revert that lane first (revert !1592), or roll forward.
   - registry.harbor.lan/flexinfer/flexinfer-controller@sha256:a4a194a219a67ad0c3aa7b1a8736304c852a906e2e5fa10928a8b16417c4bcc8
   # Proxy: live master 72628e0e (tag 20261103-172712), the rollback for !1255.
   - registry.harbor.lan/flexinfer/flexinfer-proxy@sha256:bdd4bd256cc43c0fb0e23f05b5a62f9eefb984e70caf8af26cde4fb6a2eb60f8

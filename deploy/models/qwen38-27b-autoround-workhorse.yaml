@@ -43,7 +43,9 @@ metadata:
     flexinfer.ai/plan: ".loom/10-research-gfx1100-next-feature-2026-10-23.md"
     # 2026-12-15 tenant swap: the target is the Qwen4 tenant (163,840 tokens,
     # deploy/models/qwen4-35b-a3b-xtx.yaml); the 128K lane is on demand, and
-    # a reroute to it would take the card from the tenant.
+    # a reroute to it would take the card from the tenant. The tenant is a
+    # different model (Qwen4-35B-A3B on llama.cpp), not the same Qwen3.8-27B
+    # artifact the S4 note below describes.
     # 2026-11-22: the window is 64K (see maxModelLen) and the target is the
     # 128K lane (!1383), so this route now carries 64K-128K prompts.
     # S4: prompts that no longer fit the 32K window (vLLM's context-length
@@ -493,6 +495,8 @@ spec:
   # (qwen38-27b-xtx-warm-canary, alias mills-warm); this lane keeps the
   # workhorse / loom-workhorse / reasoning roles (two sequences since
   # 2026-10-03, 32K since S4 — see maxModelLen above).
+  # 2026-12-15: mills-council and mills-warm moved to the new XTX tenant,
+  # qwen4-35b-a3b-xtx (!1592). The 128K lane is on demand at 400.
   serviceLabels:
     - qwen38-27b
     - workhorse

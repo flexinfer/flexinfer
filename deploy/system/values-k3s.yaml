@@ -310,6 +310,12 @@ controller:
     # identical on 9873f1ab and 41f41ddf, so no pod restarts at the roll.
     # Rollback = the 9873f1ab build (tag 20261213-155907,
     # sha256:dfcbb39205199058fd9125d51e851f805091a136484244c04b1ed9c1aa80b1f3).
+    # 2026-12-15: 9873f1ab is not a safe rollback while any Model sets the
+    # !1566 keys (today qwen4-35b-a3b-xtx, the XTX's always-on tenant since
+    # !1592). It lacks 2308eeb9, so it renders that lane without
+    # --override-tensor, the 11 GiB n-gram table goes on the card and the load
+    # runs out of memory. Park or revert that lane first (revert !1592), or
+    # roll forward.
     digest: "sha256:a4a194a219a67ad0c3aa7b1a8736304c852a906e2e5fa10928a8b16417c4bcc8"
     tag: "20261213-221408"
   resources:
@@ -762,6 +768,8 @@ proxy:
   # (ai/talemate-web) and SillyTavern only create images through that API.
   # "qwen-image" is the alias of qwen-image-21-gfx1100, in-pod on the XTX at
   # priority 500, so a render swaps out the XTX 128K lane and gives it back.
+  # 2026-12-15: the XTX's idle tenant is now qwen4-35b-a3b-xtx (!1592), so a
+  # render swaps out that lane instead. The 128K lane is on demand at 400.
   a1111Model: "qwen-image"
   # Async jobs (D2, !1218/!1219): `background: true` (or Prefer:
   # respond-async) on chat/completions, images/generations|edits,

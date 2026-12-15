@@ -48,6 +48,9 @@ README's "What runs where" table; certification per GPU class is in
   The XTX **runtime DaemonSet is still on `cfefae18`, the vLLM 0.17 serving
   persona**. Its move to the 0.32 build `527e2714` is pending: the GPUProfile
   prerequisite merged as !1278, the repin itself is Draft !1234.
+  2026-12-15: the XTX's always-on text tenant is now `qwen4-35b-a3b-xtx`
+  (Qwen4-35B-A3B on llama.cpp b13034, priority 300, `minReplicas: 1`, !1592).
+  It serves Mills and the overflow. The Qwen3.8-27B lane is on demand at 400.
 - **Radeon VII (gfx906), retrieval, TTS and ASR.** llama.cpp serves bge-large,
   bge-reranker, gte-Qwen2-1.5B (with a CPU twin on the 5930k as failover),
   Qwen3-1.7B tools and Orpheus TTS; whisper.cpp serves
