@@ -328,7 +328,7 @@ def run_pair(a, tok, out: Out) -> int:
 
         def go(name, prompt, value):
             results[name] = (
-                stream_chat(a.proxy, a.model, prompt, 32, a.timeout),
+                stream_chat(a.proxy, a.model, prompt, a.max_tokens, a.timeout),
                 value,
             )
 
@@ -377,7 +377,7 @@ def run_soak(a, tok, out: Out) -> int:
         k = 0
         while time.monotonic() < deadline:
             prompt, tokens, value = prompts[(si, k % len(targets))]
-            rec = stream_chat(a.proxy, a.model, prompt, 32, a.timeout)
+            rec = stream_chat(a.proxy, a.model, prompt, a.max_tokens, a.timeout)
             ok = recall_ok(rec, value)
             rec.update(
                 mode="soak",
@@ -422,7 +422,13 @@ def main(argv=None) -> int:
         help="decode: prompt lengths; pair: LONG,SHORT (default for pair: 120k,16k)",
     )
     ap.add_argument("--runs", type=int, default=3)
-    ap.add_argument("--max-tokens", type=int, default=256)
+    ap.add_argument(
+        "--max-tokens",
+        type=int,
+        default=None,
+        help="per request; default 256 for decode, 32 for pair and soak "
+        "(raise it when the lane thinks, or the answer is cut off in the reasoning)",
+    )
     ap.add_argument(
         "--streams",
         default="2k,16k,64k,120k;2k,16k",
@@ -433,6 +439,8 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.mode == "pair" and a.targets == ap.get_default("targets"):
         a.targets = "120k,16k"
+    if a.max_tokens is None:
+        a.max_tokens = 256 if a.mode == "decode" else 32
     tok = Tokenizer(a.tokenize_url, a.tokenizer, a.model)
     out = Out(a.out)
     try:

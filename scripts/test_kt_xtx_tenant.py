@@ -79,6 +79,7 @@ class FakeLane(http.server.BaseHTTPRequestHandler):
 
     usage = True
     fail_status = None
+    max_tokens_seen: list = []
 
     def log_message(self, *args):
         pass
@@ -104,6 +105,7 @@ class FakeLane(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b'{"error":"model_parked"}')
             return
+        FakeLane.max_tokens_seen.append(body.get("max_tokens"))
         prompt = body["messages"][0]["content"]
         answer = "none"
         for line in prompt.split("\n"):
@@ -138,6 +140,7 @@ class FakeLane(http.server.BaseHTTPRequestHandler):
 class Modes(unittest.TestCase):
     def setUp(self):
         FakeLane.usage, FakeLane.fail_status = True, None
+        FakeLane.max_tokens_seen = []
         self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeLane)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
@@ -224,6 +227,40 @@ class Modes(unittest.TestCase):
         recs = self.records()
         self.assertEqual({r["stream"] for r in recs}, {0, 1})
         self.assertTrue(all(r["recalled"] for r in recs))
+
+    def test_max_tokens_defaults_per_mode(self):
+        kt.main(self.args("decode", "vllm", "--targets", "300", "--runs", "1"))
+        kt.main(self.args("pair", "vllm", "--targets", "800,300", "--runs", "1"))
+        self.assertEqual(FakeLane.max_tokens_seen, [256, 32, 32])
+
+    def test_max_tokens_reaches_pair_and_soak(self):
+        # A thinking lane spends the 32-token default inside its reasoning.
+        kt.main(
+            self.args(
+                "pair",
+                "vllm",
+                "--targets",
+                "800,300",
+                "--runs",
+                "1",
+                "--max-tokens",
+                "8704",
+            )
+        )
+        kt.main(
+            self.args(
+                "soak",
+                "vllm",
+                "--streams",
+                "300",
+                "--minutes",
+                "0.01",
+                "--max-tokens",
+                "8704",
+            )
+        )
+        self.assertTrue(FakeLane.max_tokens_seen)
+        self.assertEqual(set(FakeLane.max_tokens_seen), {8704})
 
 
 if __name__ == "__main__":
