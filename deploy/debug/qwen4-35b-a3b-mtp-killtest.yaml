@@ -1,0 +1,173 @@
+# KT-QWEN4-MTP kill-test Model (matrix row xtx-qwen4-mtp-killtest-2026-12-15).
+#
+# Qwen4-35B-A3B on the flex 7900 XTX (cblevins-7900xtx) under llama.cpp
+# b13335 with the MTP draft head, in the spec both gfx1100 cards are to run:
+# one slot at 131,072 tokens, q8_0 KV for the main and the draft context. It
+# asks whether MTP closes the decode gap to the 5930k workhorse without
+# costing fit, output correctness, stability or prefill. Arm A2 (below) is the
+# spec as written here.
+#
+# Image: llama.cpp b13335 (commit c873d177), built by CI job
+# publish_llamacpp_rocm_gfx1100_qwen4 from build/Dockerfile.llamacpp-rocm-gfx1100
+# unchanged (HIP, ROCm 7.2.3), tag llamacpp:rocm-gfx1100-qwen4-b13335, pushed
+# 2026-12-15 20:01Z by master pipeline 44243 (job 571587). Not yet run on any
+# card.
+#
+# Source: unsloth/Qwen4-35B-A3B-GGUF at 3260a77d, directory UD-IQ4_XS (two
+# files). Part 1 carries the retrained MTP head (changed upstream on
+# 2026-12-07, same size); part 2, the n-gram table, is unchanged. llama.cpp
+# drives the head from the target GGUF itself: no draft file.
+#
+# Certificate: specType draft-mtp with draftMax 2 and no draftMin is the
+# capability draft-mtp-draft2-min0. The controller refuses this Model (phase
+# Failed) unless GPUProfile gfx1100 carries
+#   flexinfer.ai/backend-certificate-llamacpp-draft-mtp-draft2-min0
+#   flexinfer.ai/backend-certificate-llamacpp-draft-mtp-draft2-min0-since
+#   flexinfer.ai/backend-certificate-llamacpp-draft-mtp-draft2-min0-evidence
+# with the image equal to spec.image below. This MR adds a PROVISIONAL triple
+# for the b13335 digest to deploy/gpuprofiles/gfx1100.yaml (as row
+# gfx1100-llamacpp-b11847-2026-10-24 did), and the same for
+# draft-mtp-draft1-min0, which arm A3 needs. The arms without MTP need none.
+#
+# Arms, switched by the owner with merge patches on this Model (each patch
+# rolls the pod; the cache is shared because source, revision and file do not
+# change):
+#   A2  as written: MTP, draft window 2, p-min 0.
+#   A3  draft window 1:
+#       {"spec":{"config":{"draftMax":1}}}
+#   A1  no MTP, same image and weights:
+#       {"spec":{"config":{"specType":null,"draftMax":null}}}
+#       (the LLAMA_ARG_SPEC_DRAFT_* env stays; with no spec type llama.cpp
+#       builds no draft context, which the load log shows)
+#   Back to A2:
+#       {"spec":{"config":{"specType":"draft-mtp","draftMax":2}}}
+#   A0 (b13034, pin 85a51187, no MTP) does not run on this Model: changing
+#   image and hfRevision here would stage another copy. Its host is the
+#   existing debug Model qwen4-35b-a3b-gguf-killtest (b13034, 85a51187, cache
+#   staged), patched by the owner to this spec for the arm and restored after;
+#   see the matrix row.
+#
+# What the spec asks, and why:
+#   - contextSize 131072, parallel 1: the unified spec, one slot.
+#   - cacheTypeK/V q8_0 and the draft KV in q8_0 (env; the controller has no
+#     typed key for it): with f16 the main KV plus the MTP head, draft KV and
+#     draft compute is estimated at about 23.6 GiB and does not fit the card.
+#     q8_0 for both is estimated at 22.3 GiB after load, 22.6 GiB with a 126K
+#     prompt. The draft context is sized to the main context and cannot be
+#     capped.
+#   - LLAMA_ARG_SPEC_DRAFT_P_MIN 0: the b13335 default, set so the arm does
+#     not move with a default. Upstream issue 33673 (GPU fault in long
+#     generations) reproduced on HIP only with p-min above 0.
+#   - reasoning "off" with reasoningBudget 8192: thinking off by default on
+#     both cards (the owner's 2026-12-15 choice); the budget does nothing to a
+#     request that leaves thinking off and caps one that opts in with
+#     chat_template_kwargs.enable_thinking: true.
+#   - typed load keys (overrideTensor, loadMode, lazyMode), flashAttention,
+#     jinja, fitOff, metrics, batch 2048 / ubatch 512, threads 8: as the live
+#     XTX tenant, so A1 differs from today's serving spec only in build,
+#     revision and slot layout.
+#   - gpu.count 2 and hipVisibleDevices "0": the node exposes its iGPU as a
+#     second amd.com/gpu.
+#   - litellm off, no serviceLabels: never routed. Requests go to the Service
+#     by port-forward.
+#
+# Staged to WAIT, not to take the card: priority 280 is below the live text
+# tenant (300) in 7900xtx-textgen, warmPolicy ondemand, minReplicas 0.
+# Applying it only starts the cache download. It is a new Model name, so it
+# stages a second copy of about 30 GiB under
+# /var/lib/flexinfer/models/flexinfer-system/qwen4-35b-a3b-mtp-killtest on the
+# node root; on 2026-12-15 18:53Z the root had 686.7 GiB free of 936.8 GiB
+# (kubelet stats summary, nodefs). The window raises this Model to 520 with
+# warmPolicy primary and minReplicas 1, and returns it to 280 / ondemand / 0
+# at close; the tenant then re-elects itself. NOT applied by Flux and not in
+# deploy/debug/kustomization.yaml: deploy/debug is applied by hand, by the
+# owner.
+#
+# Remove: delete the Model. The annotation below keeps the node cache for a
+# later lane of the same artifact; remove it by hand when no longer wanted.
+apiVersion: ai.flexinfer/v1alpha2
+kind: Model
+metadata:
+  name: qwen4-35b-a3b-mtp-killtest
+  namespace: flexinfer-system
+  annotations:
+    flexinfer.ai/base-model-source: Qwen/Qwen4-35B-A3B
+    flexinfer.ai/serving-priority-class: flexinfer-serving-critical
+    flexinfer.ai/base-model-posture: clean
+    flexinfer.ai/artifact-source: "HF://unsloth/Qwen4-35B-A3B-GGUF@3260a77d (UD-IQ4_XS, two files, retrained MTP head)"
+    flexinfer.ai/plan: .loom/60-validation-matrix.md#xtx-qwen4-mtp-killtest-2026-12-15
+    flexinfer.ai/promotion-state: debug-killtest-qwen4-mtp
+    flexinfer.ai/lane-first-byte-budget: 600s
+    flexinfer.ai/local-cache-on-delete: retain
+spec:
+  backend: llamacpp
+  # llamacpp:rocm-gfx1100-qwen4-b13335 (master pipeline 44243, job 571587, pushed 2026-12-15 20:01Z)
+  image: registry.harbor.lan/flexinfer/llamacpp@sha256:2b732c7c8f410dc2de90eff21ea9be1f90df69e3b42fcf9c5a5a3ab33e8c2da9
+  source: HF://unsloth/Qwen4-35B-A3B-GGUF
+  cache:
+    strategy: Local
+    storageClass: nvme-1r-gpu
+    size: 36Gi
+    flashLoader:
+      enabled: false
+  gpu:
+    vendor: amd
+    count: 2
+    shared: 7900xtx-textgen
+    priority: 280
+    vramEstimateMB: 23400
+  serverless:
+    enabled: true
+    minReplicas: 0
+    idleTimeout: 3h
+    coldStartTimeout: 30m
+  config:
+    dedicatedDeployment: true
+    warmPolicy: ondemand
+    hfRevision: 3260a77d6f04ad2a5b227b1915b6a1d148140fad
+    hfAllowPatterns:
+      - "UD-IQ4_XS/*"
+    ggufFile: UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+    overrideTensor:
+      - per_layer_token_embd=CPU
+    loadMode: mmap
+    lazyMode: "on"
+    reasoning: "off"
+    reasoningBudget: 8192
+    reasoningFormat: auto
+    specType: draft-mtp
+    draftMax: 2
+    contextSize: 131072
+    cacheTypeK: q8_0
+    cacheTypeV: q8_0
+    nGPULayers: 999
+    batchSize: 2048
+    ubatchSize: 512
+    parallel: 1
+    threads: 8
+    flashAttention: true
+    jinja: true
+    fitOff: true
+    metrics: true
+    hipVisibleDevices: '0'
+    env:
+      LLAMA_ARG_SPEC_DRAFT_CACHE_TYPE_K: q8_0
+      LLAMA_ARG_SPEC_DRAFT_CACHE_TYPE_V: q8_0
+      LLAMA_ARG_SPEC_DRAFT_P_MIN: "0"
+  nodeSelector:
+    kubernetes.io/hostname: cblevins-7900xtx
+  resources:
+    requests:
+      cpu: '4'
+      memory: 16Gi
+      ephemeral-storage: 2Gi
+    limits:
+      cpu: '8'
+      memory: 36Gi
+  serviceLabels: []
+  litellm:
+    enabled: false
+  tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule

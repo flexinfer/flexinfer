@@ -471,6 +471,42 @@
       "source": "deploy/gpuprofiles/gfx1100.yaml"
     },
     {
+      "id": "gfx1100/llamacpp/draft-mtp-draft1-min0",
+      "kind": "certificate",
+      "support_level": "experimental",
+      "backend": "llamacpp",
+      "gpu_class": "gfx1100",
+      "capability": "draft-mtp-draft1-min0",
+      "decision": "pending",
+      "image": "registry.harbor.lan/flexinfer/llamacpp@sha256:2b732c7c8f410dc2de90eff21ea9be1f90df69e3b42fcf9c5a5a3ab33e8c2da9",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-killtest-2026-12-15",
+      "evidence_note": "provisional certificate: its evidence row xtx-qwen4-mtp-killtest-2026-12-15 has no verdict yet (pending)",
+      "validation_rows": [
+        "xtx-qwen4-mtp-killtest-2026-12-15"
+      ],
+      "date": "2026-12-15",
+      "source": "deploy/gpuprofiles/gfx1100.yaml"
+    },
+    {
+      "id": "gfx1100/llamacpp/draft-mtp-draft2-min0",
+      "kind": "certificate",
+      "support_level": "experimental",
+      "backend": "llamacpp",
+      "gpu_class": "gfx1100",
+      "capability": "draft-mtp-draft2-min0",
+      "decision": "pending",
+      "image": "registry.harbor.lan/flexinfer/llamacpp@sha256:2b732c7c8f410dc2de90eff21ea9be1f90df69e3b42fcf9c5a5a3ab33e8c2da9",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-killtest-2026-12-15",
+      "evidence_note": "provisional certificate: its evidence row xtx-qwen4-mtp-killtest-2026-12-15 has no verdict yet (pending)",
+      "validation_rows": [
+        "xtx-qwen4-mtp-killtest-2026-12-15"
+      ],
+      "date": "2026-12-15",
+      "source": "deploy/gpuprofiles/gfx1100.yaml"
+    },
+    {
       "id": "gfx906/llamacpp/ngram-simple-draft16-min1",
       "kind": "certificate",
       "support_level": "certified",
@@ -1943,6 +1979,22 @@
       "evidence": "",
       "date": null,
       "source": "deploy/models/embeddings.yaml"
+    },
+    {
+      "id": "xtx-qwen4-mtp-killtest-2026-12-15",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "llamacpp",
+      "gpu_class": "gfx1100",
+      "nodes": [
+        "7900xtx"
+      ],
+      "decision": "pending",
+      "title": "KT-QWEN4-MTP, a kill test of the MTP draft head for Qwen4-35B-A3B on the flex 7900 XTX (host cblevins-7900xtx), pre-registered 2026-12-15 before anything ran. Why: the owner decided on 2026-12-15…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-killtest-2026-12-15",
+      "date": "2026-12-15",
+      "source": ".loom/60-validation-matrix.md"
     },
     {
       "id": "xtx-qwen4-tenant-think-c2-2026-12-15",
