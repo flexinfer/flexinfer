@@ -396,7 +396,8 @@ func TestPlacementLayoutXTXQwen4LaneRendersItsLoadFlags(t *testing.T) {
 		"--override-tensor per_layer_token_embd=CPU",
 		"--load-mode mmap",
 		"--lazy-mode on",
-		"--reasoning off",
+		"--reasoning on",
+		"--reasoning-budget 8192",
 		"--ctx-size 163840",
 		"--ubatch-size 512",
 		"--parallel 2",
@@ -407,19 +408,18 @@ func TestPlacementLayoutXTXQwen4LaneRendersItsLoadFlags(t *testing.T) {
 			t.Fatalf("rendered args miss %q:\n%s", want, args)
 		}
 	}
-	if strings.Contains(args, "--reasoning-budget") {
-		t.Fatalf("--reasoning off replaces --reasoning-budget; args: %s", args)
+	env := map[string]string{}
+	for _, e := range deployment.Spec.Template.Spec.Containers[0].Env {
+		env[e.Name] = e.Value
 	}
 	// Two slots must share one pool, or b13034 gives each slot half the
 	// context and a 120K request no longer fits (KT-QWEN4-TENANT C0).
-	unified := ""
-	for _, env := range deployment.Spec.Template.Spec.Containers[0].Env {
-		if env.Name == "LLAMA_ARG_KV_UNIFIED" {
-			unified = env.Value
-		}
+	if env["LLAMA_ARG_KV_UNIFIED"] != "1" {
+		t.Fatalf("LLAMA_ARG_KV_UNIFIED = %q in the rendered container, want \"1\"", env["LLAMA_ARG_KV_UNIFIED"])
 	}
-	if unified != "1" {
-		t.Fatalf("LLAMA_ARG_KV_UNIFIED = %q in the rendered container, want \"1\"", unified)
+	// Thinking on by default at effort high (KT-QWEN4-TENANT-THINK C1).
+	if env["LLAMA_ARG_REASONING_EFFORT"] != "high" {
+		t.Fatalf("LLAMA_ARG_REASONING_EFFORT = %q in the rendered container, want \"high\"", env["LLAMA_ARG_REASONING_EFFORT"])
 	}
 }
 
