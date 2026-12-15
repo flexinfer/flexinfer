@@ -689,6 +689,7 @@ model_compare_test:
     - python3 eval/model-compare/gen/build_math_hard.py --check
     - python3 eval/model-compare/gen/build_code_hard_2.py --check
     - python3 eval/model-compare/gen/build_math_hard_2.py --check
+    - python3 eval/model-compare/gen/build_workhorse.py --check
   rules:
     - if: $CI_MERGE_REQUEST_ID
       changes: &model-compare-changes

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stdlib unit tests for compare.py: the --extra-body merge, reasoning
-splitting, finish_reason capture, the verbatim score mode, and the shape of
-every prompt set.
+splitting, finish_reason capture, the verbatim, json and checks score modes,
+per-item request fields, and the shape of every prompt set.
 
     python3 -m unittest discover -s eval/model-compare -p 'test_*.py'
 """
@@ -274,6 +274,229 @@ class VerbatimScoreTest(unittest.TestCase):
         self.assertTrue(compare.score(item, "4 1"))  # exact drops signs, as before
 
 
+class ItemRequestTest(unittest.TestCase):
+    """Per-item system prompt, max_tokens and response_format."""
+
+    legacy_item = {"id": "q", "category": "c", "prompt": "2+2?", "mode": "exact",
+                   "expect": ["4"]}
+
+    def test_item_without_new_fields_is_the_legacy_request(self):
+        for extra in (None, {}, {"top_p": 0.9}):
+            msgs, budget, req_extra = compare.item_request(self.legacy_item, 128, extra)
+            self.assertEqual(msgs, MSGS)
+            self.assertEqual(budget, 128)
+            self.assertIs(req_extra, extra)
+
+    def test_item_fields_reach_the_wire(self):
+        item = dict(self.legacy_item, system="Be brief.", max_tokens=256,
+                    response_format={"type": "json_object"})
+        extra = {"chat_template_kwargs": {"enable_thinking": False}}
+        with FakeServer([_sse([{"content": "4"}])]) as srv:
+            q = compare.run_quality(srv.url, "m", [item], 1024, 10, extra)
+        body = json.loads(srv.bodies[0])
+        self.assertEqual(body["messages"], [
+            {"role": "system", "content": "Be brief."},
+            {"role": "user", "content": "2+2?"}])
+        self.assertEqual(body["max_tokens"], 256)
+        self.assertEqual(body["response_format"], {"type": "json_object"})
+        self.assertEqual(body["chat_template_kwargs"], {"enable_thinking": False})
+        self.assertEqual(q[0]["max_tokens"], 256)
+        self.assertNotIn("json_parse_error", q[0])
+
+    def test_extra_body_wins_over_item_response_format(self):
+        item = dict(self.legacy_item, response_format={"type": "json_object"})
+        _, _, req_extra = compare.item_request(
+            item, 64, {"response_format": {"type": "text"}})
+        self.assertEqual(req_extra, {"response_format": {"type": "text"}})
+
+    def test_legacy_result_keys_unchanged(self):
+        with FakeServer([_sse([{"content": "4"}])]) as srv:
+            q = compare.run_quality(srv.url, "m", [self.legacy_item], 64, 10)
+        self.assertEqual(set(q[0]), {
+            "id", "category", "correct", "latency_s", "ttft_s", "completion_tokens",
+            "reasoning_tokens_approx", "reasoning_chars", "finish_reason", "answer",
+            "error"})
+        agg = compare.aggregate(q)
+        self.assertNotIn("json_items", agg)
+        self.assertEqual(agg["truncated_length_pct"], 0.0)
+
+
+def _json_item(*checks):
+    return {"id": "j", "category": "c", "prompt": "?", "mode": "json",
+            "expect": list(checks)}
+
+
+class JsonScoreTest(unittest.TestCase):
+    item = _json_item(
+        {"op": "keys", "value": ["place", "date", "amount", "tags", "ok", "note"]},
+        {"op": "eq", "path": "place", "value": "Fennick Cross"},
+        {"op": "eq", "path": "date", "value": "2027-03-02"},
+        {"op": "num", "path": "amount", "value": 2350000},
+        {"op": "set", "path": "tags", "value": ["Bridge", "budget"]},
+        {"op": "eq", "path": "ok", "value": True},
+        {"op": "eq", "path": "note", "value": None},
+    )
+    good = {"place": "fennick cross", "date": "2027-03-02", "amount": 2350000,
+            "tags": ["budget", "bridge"], "ok": True, "note": None}
+
+    def detail(self, doc):
+        text = doc if isinstance(doc, str) else json.dumps(doc)
+        return compare.score_detail(self.item, text)
+
+    def test_hit(self):
+        self.assertEqual(self.detail(self.good), (True, False))
+        self.assertTrue(compare.score(self.item, json.dumps(self.good)))
+
+    def test_fenced_json_is_parsed(self):
+        self.assertEqual(
+            self.detail("```json\n" + json.dumps(self.good) + "\n```"), (True, False))
+
+    def test_parse_failure_is_reported(self):
+        self.assertEqual(self.detail("Here it is: " + json.dumps(self.good)),
+                         (False, True))
+        self.assertEqual(self.detail(""), (False, True))
+        self.assertEqual(self.detail("{'place': 'x'}"), (False, True))
+
+    def test_each_wrong_field_misses(self):
+        for key, bad in (("place", "Fennick"), ("date", "2027-03-04"),
+                         ("amount", 2350001), ("tags", ["bridge"]), ("ok", 1),
+                         ("ok", "true"), ("note", "")):
+            doc = dict(self.good, **{key: bad})
+            self.assertEqual(self.detail(doc), (False, False), key)
+        extra_key = dict(self.good, summary="x")
+        self.assertEqual(self.detail(extra_key), (False, False))
+        missing = dict(self.good)
+        del missing["note"]
+        self.assertFalse(self.detail(missing)[0])
+
+    def test_num_accepts_numeric_strings_and_tolerance(self):
+        item = _json_item({"op": "num", "path": "a", "value": 54.0, "tol": 0.05})
+        for ok in ('{"a": 54}', '{"a": 54.04}', '{"a": "54.0%"}', '{"a": "$54"}'):
+            self.assertTrue(compare.score(item, ok), ok)
+        for bad in ('{"a": 54.1}', '{"a": "about 54"}', '{"a": true}', '{"a": null}'):
+            self.assertFalse(compare.score(item, bad), bad)
+        exact = _json_item({"op": "num", "path": "a", "value": 1250})
+        self.assertTrue(compare.score(exact, '{"a": "1,250"}'))
+        self.assertFalse(compare.score(exact, '{"a": 1251}'))
+
+    def test_paths_wildcards_and_lists(self):
+        item = _json_item(
+            {"op": "len", "path": "items", "value": 2},
+            {"op": "set", "path": "items.*.owner", "value": ["Tove", "Brann"]},
+            {"op": "eq", "path": "items.0.due", "value": "2027-06-18"},
+            {"op": "eq", "path": "order", "value": ["INC-1", "INC-2"]},
+            {"op": "in", "path": "label", "value": ["p1", "p2"]},
+        )
+        doc = {"items": [{"owner": "Tove", "due": "2027-06-18"},
+                         {"owner": "brann", "due": None}],
+               "order": ["INC-1", "INC-2"], "label": "p2"}
+        self.assertTrue(compare.score(item, json.dumps(doc)))
+        for mutate in (
+            lambda d: d["items"].append({"owner": "Sela", "due": None}),
+            lambda d: d["items"][1].pop("owner"),
+            lambda d: d.update(order=["INC-2", "INC-1"]),
+            lambda d: d.update(label="p3"),
+            lambda d: d.update(items={"owner": "Tove"}),
+        ):
+            bad = json.loads(json.dumps(doc))
+            mutate(bad)
+            self.assertFalse(compare.score(item, json.dumps(bad)))
+
+    def test_text_ops_on_a_field(self):
+        item = _json_item(
+            {"op": "contains", "path": "summary", "value": "footbridge"},
+            {"op": "max_words", "path": "summary", "value": 5},
+        )
+        self.assertTrue(compare.score(item, '{"summary": "The Footbridge reopens."}'))
+        self.assertFalse(compare.score(item, '{"summary": "The bridge reopens."}'))
+        self.assertFalse(compare.score(
+            item, '{"summary": "the footbridge will reopen in May"}'))
+        self.assertFalse(compare.score(item, '{"summary": 5}'))
+
+    def test_unknown_op_is_an_error(self):
+        with self.assertRaises(ValueError):
+            compare.score(_json_item({"op": "near", "value": 1}), "1")
+
+    def test_run_quality_counts_parse_failures(self):
+        streams = [_sse([{"content": '{"a": 1}'}]),
+                   _sse([{"content": "Sure! {\"a\": 1}"}]),
+                   _sse([{"content": "```json\n{\"a\": 2}\n```"}], finish="length")]
+        items = [dict(_json_item({"op": "num", "path": "a", "value": 1}), id=f"j{i}")
+                 for i in range(3)]
+        with FakeServer(streams) as srv:
+            q = compare.run_quality(srv.url, "m", items, 64, 10)
+        self.assertEqual([r["correct"] for r in q], [True, False, False])
+        self.assertEqual([r["json_parse_error"] for r in q], [False, True, False])
+        agg = compare.aggregate(q)
+        self.assertEqual(agg["json_items"], 3)
+        self.assertEqual(agg["json_parse_failures"], 1)
+        self.assertEqual(agg["truncated_length"], 1)
+        self.assertEqual(agg["truncated_length_pct"], 33.3)
+
+    def test_request_error_is_not_a_parse_failure(self):
+        item = _json_item({"op": "num", "path": "a", "value": 1})
+        q = compare.run_quality("http://127.0.0.1:9/none", "m", [item], 64, 2)
+        self.assertIsNotNone(q[0]["error"])
+        self.assertFalse(q[0]["json_parse_error"])
+
+
+class ChecksScoreTest(unittest.TestCase):
+    def item(self, *checks):
+        return {"id": "t", "category": "c", "prompt": "?", "mode": "checks",
+                "expect": list(checks)}
+
+    def test_contains_and_not_contains(self):
+        it = self.item({"op": "contains", "value": ["Marrow Lark", "18.2"]},
+                       {"op": "not_contains", "value": "Pale Finch"})
+        self.assertTrue(compare.score(it, "It was the marrow-lark; v4.18.2 runs."))
+        self.assertFalse(compare.score(it, "It was the Marrow Lark."))
+        self.assertFalse(compare.score(it, "Marrow Lark, not the Pale Finch, 4.18.2"))
+        # Whole words only: 37 is not found inside 370.
+        self.assertFalse(compare.score(self.item({"op": "contains", "value": "37"}),
+                                       "peak 370"))
+
+    def test_bullets(self):
+        it = self.item({"op": "bullets", "value": 3})
+        self.assertTrue(compare.score(it, "- a\n- b\n\n- c"))
+        self.assertTrue(compare.score(it, "1. a\n2) b\n* c"))
+        self.assertTrue(compare.score(it, "• a\n• b\n• c"))
+        self.assertFalse(compare.score(it, "- a\n- b"))
+        self.assertFalse(compare.score(it, "Digest:\n- a\n- b\n- c"))
+        self.assertFalse(compare.score(it, "- a\n- b\n- c\n- d"))
+
+    def test_max_words(self):
+        it = self.item({"op": "max_words", "value": 3})
+        self.assertTrue(compare.score(it, "one two three"))
+        self.assertFalse(compare.score(it, "one two three four"))
+
+
+class MarkdownTest(unittest.TestCase):
+    def _out(self, quality):
+        agg = compare.aggregate(quality)
+        return {"base_url": "b", "dataset": "d", "max_tokens": 64, "extra_body": None,
+                "models": {"m": {"quality": quality, "aggregate": agg,
+                                 "perf": {"ok": False}}}}
+
+    def _render(self, out):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "r.md")
+            compare.write_markdown(out, path)
+            with open(path) as f:
+                return f.read()
+
+    def test_cut_off_share_and_json_rows(self):
+        base = {"category": "c", "latency_s": 1.0}
+        legacy = [dict(base, id="a", correct=True, finish_reason="length"),
+                  dict(base, id="b", correct=False, finish_reason="stop")]
+        md = self._render(self._out(legacy))
+        self.assertIn("| Cut off at max tokens | 1 |", md)
+        self.assertIn("| Cut off share | 50.0% |", md)
+        self.assertNotIn("JSON parse failures", md)
+        js = [dict(r, json_parse_error=(r["id"] == "b")) for r in legacy]
+        self.assertIn("| JSON parse failures | 1/2 |", self._render(self._out(js)))
+
+
 class PromptSetsTest(unittest.TestCase):
     def test_every_set_is_well_formed(self):
         paths = sorted(glob.glob(os.path.join(HERE, "prompts*.json")))
@@ -287,7 +510,7 @@ class PromptSetsTest(unittest.TestCase):
             for it in ds["items"]:
                 for key in ("id", "category", "prompt", "mode", "expect"):
                     self.assertIn(key, it, f"{path}:{it.get('id')}")
-                self.assertIn(it["mode"], ("contains", "all", "exact", "verbatim"))
+                self.assertIn(it["mode"], compare.SCORE_MODES)
                 self.assertTrue(it["expect"], f"{path}:{it['id']}")
 
     HARD_SETS = (
