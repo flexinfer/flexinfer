@@ -1953,9 +1953,9 @@
       "nodes": [
         "7900xtx"
       ],
-      "decision": "pending",
+      "decision": "fail",
       "title": "KT-QWEN4-TENANT-THINK. Question: with thinking on by default, should Qwen4-35B-A3B replace Qwen3.8-27B as the 7900 XTX's always-on text tenant (priority 300, minReplicas: 1)? KT-QWEN4-TENANT (row…",
-      "evidenced": false,
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-tenant-think-2026-12-14",
       "date": "2026-12-14",
       "source": ".loom/60-validation-matrix.md"
