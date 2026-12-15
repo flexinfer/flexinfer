@@ -3,7 +3,10 @@
 
 Quality is scored deterministically (no LLM judge): the model's final answer
 (reasoning stripped) is normalized and matched against expected substrings per
-item mode (contains / all / exact / verbatim). Performance (TTFT + decode tok/s) is measured
+item mode (contains / all / exact / verbatim), or parsed as JSON and checked
+field by field (json), or checked against a list of text rules (checks).
+An item may carry its own system prompt, max_tokens and response_format, the
+way a real caller would send them. Performance (TTFT + decode tok/s) is measured
 by streaming a fixed-length generation. Designed to run in-cluster against the
 flexinfer proxy with only the Python standard library (works inside the vLLM pod).
 
@@ -198,50 +201,225 @@ def _norm_verbatim(s):
     return re.sub(r"\s+", " ", s)
 
 
+SCORE_MODES = ("contains", "all", "exact", "verbatim", "json", "checks")
+
+
 def score(item, answer):
+    return score_detail(item, answer)[0]
+
+
+def score_detail(item, answer):
+    """(correct, json_parse_failed). The second value is only ever True for
+    mode json, when the answer is not a JSON document."""
     mode = item.get("mode", "contains")
+    if mode == "json":
+        ok, doc = parse_json_answer(answer)
+        if not ok:
+            return False, True
+        return all(_check(doc, c) for c in item["expect"]), False
+    if mode == "checks":
+        return all(_check(answer, c) for c in item["expect"]), False
     expect = [str(e) for e in item["expect"]]
     if mode == "verbatim":
         na = _norm_verbatim(answer)
-        return any(na == _norm_verbatim(e) for e in expect)
+        return any(na == _norm_verbatim(e) for e in expect), False
     if mode == "exact":
         na = _norm_exact(answer)
-        return any(na == _norm_exact(e) for e in expect)
+        return any(na == _norm_exact(e) for e in expect), False
     na = _norm(answer)
     hits = [(" " + _norm(e) + " ") in (" " + na + " ") for e in expect]
-    return all(hits) if mode == "all" else any(hits)
+    return (all(hits) if mode == "all" else any(hits)), False
+
+
+# --- mode json / checks ------------------------------------------------------
+#
+# `expect` is a list of checks, each {"op": ..., "value": ..., "path": ...}.
+# `path` (json only) is dot-separated: object keys, list indexes, and `*` for
+# every element of a list (the check then sees the list of those values). A
+# check without `path` sees the whole parsed document (json) or the whole
+# answer text (checks). Every check must hold.
+#
+#   eq            equal: strings after _norm (case and punctuation dropped),
+#                 numbers numerically, booleans and null exactly, lists
+#                 element by element in order
+#   in            eq to any element of `value`
+#   num           a number, or a numeric string ("$1,200"), within `tol`
+#                 (default 0) of `value`
+#   keys          an object whose key set is exactly `value`
+#   set           a list whose elements, normalized, form exactly the set `value`
+#   len           a list (or string) of length `value`
+#   contains      text holding each of `value` (str or list) as whole words
+#                 after _norm
+#   not_contains  text holding none of `value` as whole words
+#   max_words     text of at most `value` whitespace-separated words
+#   bullets       text with exactly `value` bullet lines (-, *, the bullet
+#                 sign, or "1." / "1)") and no other non-empty lines
+
+_MISSING = object()
+_BULLET = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])\s+\S")
+
+
+def parse_json_answer(answer):
+    """(ok, document). One wrapping code fence is removed first; anything else
+    around the JSON makes it a parse failure, as it would for a caller that
+    hands the reply to json.loads."""
+    s = (answer or "").strip()
+    m = _FENCE.match(s)
+    if m:
+        s = m.group(1).strip()
+    try:
+        return True, json.loads(s)
+    except ValueError:
+        return False, None
+
+
+def _get(doc, path):
+    if path in (None, ""):
+        return doc
+    return _walk(doc, path.split("."))
+
+
+def _walk(obj, parts):
+    if not parts:
+        return obj
+    head, rest = parts[0], parts[1:]
+    if head == "*":
+        if not isinstance(obj, list):
+            return _MISSING
+        vals = [_walk(x, rest) for x in obj]
+        return _MISSING if any(v is _MISSING for v in vals) else vals
+    if isinstance(obj, dict):
+        return _walk(obj[head], rest) if head in obj else _MISSING
+    if isinstance(obj, list) and re.fullmatch(r"-?\d+", head):
+        i = int(head)
+        return _walk(obj[i], rest) if -len(obj) <= i < len(obj) else _MISSING
+    return _MISSING
+
+
+def _as_number(v):
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str):
+        t = re.sub(r"[\s,$%]", "", v)
+        try:
+            return float(t)
+        except ValueError:
+            return None
+    return None
+
+
+def _same(a, b):
+    if b is None or isinstance(b, bool):
+        return a is b
+    if isinstance(b, (int, float)):
+        x = _as_number(a)
+        return x is not None and abs(x - b) < 1e-9
+    if isinstance(b, str):
+        return isinstance(a, str) and _norm(a) == _norm(b)
+    if isinstance(b, list):
+        return (
+            isinstance(a, list)
+            and len(a) == len(b)
+            and all(_same(x, y) for x, y in zip(a, b))
+        )
+    return a == b
+
+
+def _as_list(v):
+    return v if isinstance(v, list) else [v]
+
+
+def _has_words(text, phrase):
+    return (" " + _norm(str(phrase)) + " ") in (" " + _norm(text) + " ")
+
+
+def _check(doc, chk):
+    a = _get(doc, chk.get("path"))
+    if a is _MISSING:
+        return False
+    op, v = chk["op"], chk.get("value")
+    if op == "eq":
+        return _same(a, v)
+    if op == "in":
+        return any(_same(a, x) for x in v)
+    if op == "num":
+        x = _as_number(a)
+        return x is not None and abs(x - v) <= chk.get("tol", 0) + 1e-9
+    if op == "keys":
+        return isinstance(a, dict) and set(a) == set(v)
+    if op == "set":
+        return isinstance(a, list) and {_norm(str(x)) for x in a} == {
+            _norm(str(x)) for x in v
+        }
+    if op == "len":
+        return isinstance(a, (list, str)) and len(a) == v
+    if op in ("contains", "not_contains", "max_words", "bullets"):
+        if isinstance(a, list) and all(isinstance(x, str) for x in a):
+            a = "\n".join(a)
+        if not isinstance(a, str):
+            return False
+        if op == "contains":
+            return all(_has_words(a, p) for p in _as_list(v))
+        if op == "not_contains":
+            return not any(_has_words(a, p) for p in _as_list(v))
+        if op == "max_words":
+            return len(a.split()) <= v
+        lines = [ln for ln in a.splitlines() if ln.strip()]
+        return len(lines) == v and all(_BULLET.match(ln) for ln in lines)
+    raise ValueError(f"unknown check op {op!r}")
+
+
+def item_request(it, max_tokens, extra=None):
+    """(messages, max_tokens, extra) for one quality item. An item may carry
+    `system`, `max_tokens` and `response_format`; without them this is exactly
+    the legacy request (one user message, the run's budget, the run's extra).
+    --extra-body keys still win over the item's response_format."""
+    msgs = []
+    if it.get("system"):
+        msgs.append({"role": "system", "content": it["system"]})
+    msgs.append({"role": "user", "content": it["prompt"]})
+    if "response_format" in it:
+        extra = {"response_format": it["response_format"], **(extra or {})}
+    return msgs, it.get("max_tokens", max_tokens), extra
 
 
 def run_quality(url, model, items, max_tokens, timeout, extra=None):
     results = []
     for it in items:
-        msgs = [{"role": "user", "content": it["prompt"]}]
+        msgs, budget, req_extra = item_request(it, max_tokens, extra)
         ttft, total, content, reasoning, ctoks, err, finish = post_stream(
-            url, model, msgs, max_tokens, timeout, extra
+            url, model, msgs, budget, timeout, req_extra
         )
         ans, reasoning_all = split_answer(content, reasoning)
-        ok = (err is None) and score(it, ans)
-        results.append(
-            {
-                "id": it["id"],
-                "category": it["category"],
-                "correct": bool(ok),
-                "latency_s": round(total, 3),
-                "ttft_s": round(ttft, 3) if ttft else None,
-                "completion_tokens": ctoks,
-                "reasoning_tokens_approx": len(reasoning),
-                # Characters of reasoning, whether the server separated it or
-                # the model left it inline in <think>..</think>.
-                "reasoning_chars": len(reasoning_all),
-                "finish_reason": finish,
-                "answer": ans[:160],
-                "error": err,
-            }
-        )
+        ok, parse_failed = score_detail(it, ans) if err is None else (False, False)
+        r = {
+            "id": it["id"],
+            "category": it["category"],
+            "correct": bool(ok),
+            "latency_s": round(total, 3),
+            "ttft_s": round(ttft, 3) if ttft else None,
+            "completion_tokens": ctoks,
+            "reasoning_tokens_approx": len(reasoning),
+            # Characters of reasoning, whether the server separated it or
+            # the model left it inline in <think>..</think>.
+            "reasoning_chars": len(reasoning_all),
+            "finish_reason": finish,
+            "answer": ans[:160],
+            "error": err,
+        }
+        if "max_tokens" in it:
+            r["max_tokens"] = budget
+        if it.get("mode") == "json":
+            # A request error is not a parse failure; it is counted as an error.
+            r["json_parse_error"] = bool(err is None and parse_failed)
+        results.append(r)
         print(
             f"  [{model}] {it['id']:<9} {'OK ' if ok else 'XX '}"
             f"({total:5.1f}s) -> {ans[:48]!r}{' ERR='+err[:40] if err else ''}"
             f"{' [length]' if finish == 'length' else ''}"
+            f"{' [json?]' if r.get('json_parse_error') else ''}"
         )
     return results
 
@@ -285,7 +463,7 @@ def aggregate(qres):
     total_ok = sum(1 for r in qres if r["correct"])
     truncated = sum(1 for r in qres if r.get("finish_reason") == "length")
     lats = [r["latency_s"] for r in qres if r["latency_s"]]
-    return {
+    agg = {
         "overall": {
             "correct": total_ok,
             "total": len(qres),
@@ -297,7 +475,13 @@ def aggregate(qres):
         },
         "quality_latency_p50_s": round(statistics.median(lats), 2) if lats else None,
         "truncated_length": truncated,
+        "truncated_length_pct": round(100 * truncated / len(qres), 1) if qres else 0,
     }
+    json_items = [r for r in qres if "json_parse_error" in r]
+    if json_items:
+        agg["json_items"] = len(json_items)
+        agg["json_parse_failures"] = sum(1 for r in json_items if r["json_parse_error"])
+    return agg
 
 
 def main():
@@ -313,7 +497,8 @@ def main():
         "--max-tokens",
         type=int,
         default=1024,
-        help="budget per quality item (room for reasoning)",
+        help="budget per quality item (room for reasoning); an item's own "
+        "max_tokens, where a set gives one, wins",
     )
     ap.add_argument("--perf-tokens", type=int, default=200)
     ap.add_argument("--perf-iters", type=int, default=3)
@@ -411,6 +596,20 @@ def write_markdown(out, path):
     )
     L.append(
         row(
+            "Cut off share",
+            lambda m: f"{out['models'][m]['aggregate'].get('truncated_length_pct', 'n/a')}%",
+        )
+    )
+    if any("json_items" in out["models"][m]["aggregate"] for m in models):
+        L.append(
+            row(
+                "JSON parse failures",
+                lambda m: f"{out['models'][m]['aggregate'].get('json_parse_failures', 0)}"
+                f"/{out['models'][m]['aggregate'].get('json_items', 0)}",
+            )
+        )
+    L.append(
+        row(
             "Decode tok/s (p50)",
             lambda m: str(out["models"][m]["perf"].get("decode_tok_s_p50", "n/a")),
         )
@@ -463,7 +662,8 @@ def write_markdown(out, path):
             return ("✓" if r and r["correct"] else "✗") if r else "—"
 
         L.append("| " + iid + " | " + " | ".join(mark(m) for m in models) + " |")
-    open(path, "w").write("\n".join(L) + "\n")
+    with open(path, "w") as f:
+        f.write("\n".join(L) + "\n")
 
 
 if __name__ == "__main__":
