@@ -41,7 +41,7 @@ metadata:
     flexinfer.ai/base-model-posture: clean
     flexinfer.ai/artifact-source: HF://biMEMO/Qwen3.8-27B-int4-AutoRound
     flexinfer.ai/plan: ".loom/10-research-gfx1100-next-feature-2026-10-23.md"
-    # 2026-12-15 tenant swap: the target is the Qwen4 tenant (163,840 tokens,
+    # 2026-12-15 tenant swap: the target is the Qwen4 tenant (131,072 tokens,
     # deploy/models/qwen4-35b-a3b-xtx.yaml); the 128K lane is on demand, and
     # a reroute to it would take the card from the tenant. The tenant is a
     # different model (Qwen4-35B-A3B on llama.cpp), not the same Qwen3.8-27B

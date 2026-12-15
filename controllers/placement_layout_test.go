@@ -401,11 +401,13 @@ func TestPlacementLayoutXTXQwen4LaneRendersItsLoadFlags(t *testing.T) {
 		"--override-tensor per_layer_token_embd=CPU",
 		"--load-mode mmap",
 		"--lazy-mode on",
-		"--reasoning on",
+		// Unified spec (row xtx-qwen4-tenant-unified-2026-12-15): thinking off
+		// by default, callers opt in per request; the budget caps an opt-in.
+		"--reasoning off",
 		"--reasoning-budget 8192",
-		"--ctx-size 163840",
+		"--ctx-size 131072",
 		"--ubatch-size 512",
-		"--parallel 2",
+		"--parallel 1",
 		"--cache-type-k q8_0",
 		"--cache-type-v q8_0",
 	} {
@@ -417,10 +419,10 @@ func TestPlacementLayoutXTXQwen4LaneRendersItsLoadFlags(t *testing.T) {
 	for _, e := range deployment.Spec.Template.Spec.Containers[0].Env {
 		env[e.Name] = e.Value
 	}
-	// Two slots must share one pool, or b13034 gives each slot half the
-	// context and a 120K request no longer fits (KT-QWEN4-TENANT C0).
-	if env["LLAMA_ARG_KV_UNIFIED"] != "1" {
-		t.Fatalf("LLAMA_ARG_KV_UNIFIED = %q in the rendered container, want \"1\"", env["LLAMA_ARG_KV_UNIFIED"])
+	// One slot owns the whole context, so there is no pool to unify; the
+	// two-slot spec's env must not linger.
+	if v, ok := env["LLAMA_ARG_KV_UNIFIED"]; ok {
+		t.Fatalf("LLAMA_ARG_KV_UNIFIED = %q in the rendered container; the one-slot spec does not set it", v)
 	}
 	// No server-wide effort (KT-QWEN4-TENANT-THINK C2): b13034 adds it to every
 	// request's template kwargs, and the template then raises on a request
