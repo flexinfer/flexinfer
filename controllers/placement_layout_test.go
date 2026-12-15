@@ -462,6 +462,7 @@ func TestPlacementLayout5930kQwen4CandidateRendersItsLoadFlags(t *testing.T) {
 		"--load-mode mmap",
 		"--lazy-mode on",
 		"--reasoning off",
+		"--reasoning-budget 8192",
 		"--ctx-size 131072",
 		"--parallel 1",
 		"--cache-type-k q8_0",
@@ -476,7 +477,7 @@ func TestPlacementLayout5930kQwen4CandidateRendersItsLoadFlags(t *testing.T) {
 	// --spec-type would fail the controller's certificate check on the b13034
 	// image; the MTP settings arrive with the b13335 digest KT-QWEN4-MTP
 	// certifies.
-	for _, unwanted := range []string{"--reasoning-budget", "--spec-type", "--spec-draft-n-max", "--draft-max"} {
+	for _, unwanted := range []string{"--spec-type", "--spec-draft-n-max", "--draft-max"} {
 		if strings.Contains(args, " "+unwanted+" ") {
 			t.Fatalf("rendered args carry %q:\n%s", unwanted, args)
 		}

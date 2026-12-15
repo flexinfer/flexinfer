@@ -40,13 +40,18 @@
 #   - hfRevision 3260a77d: the repo revision with the retrained MTP head
 #     (part 1 re-uploaded 2026-12-07, part 2 unchanged). The trunk weights are
 #     expected identical to the tenant's 85a51187; KT-QWEN4-MTP checks it.
-#   - Thinking off by default (`reasoning: "off"`, no budget, no
-#     LLAMA_ARG_REASONING_EFFORT). The incumbent serves thinking off, and 82 %
+#   - Thinking off by default (`reasoning: "off"`, no
+#     LLAMA_ARG_REASONING_EFFORT). `reasoningBudget: 8192` does nothing to a
+#     request that leaves thinking off; it caps one that opts in, as on the
+#     tenant. The incumbent serves thinking off, and 82 %
 #     of its requests send no thinking field with max_tokens of 300 to 700;
-#     with thinking on they would get empty content. A request can still opt
-#     in with `chat_template_kwargs.enable_thinking: true` and
-#     `reasoning_effort`. The tenant defaults to on (budget 8192); which
-#     default the shared spec takes is an open owner decision.
+#     with thinking on they would get empty content. A request opts in with
+#     `chat_template_kwargs.enable_thinking: true` (and may add
+#     `reasoning_effort`); a top-level `reasoning_effort` by itself does not
+#     turn thinking on, and llama.cpp's source at b13335 predicts the
+#     template refuses that pair (not measured; W6 records it). The owner chose on 2026-12-15 that the shared spec
+#     defaults to thinking off on both cards; the tenant still defaults to on
+#     (budget 8192) until its own MR lands.
 #   - batchSize 2048 over ubatch 512, as on the tenant. The earlier two-slot
 #     draft used 512 so a stream in one slot was sampled every 512 prompt
 #     tokens of the other slot's prefill; with one slot there is no such
@@ -129,6 +134,7 @@ spec:
     loadMode: mmap
     lazyMode: "on"
     reasoning: "off"
+    reasoningBudget: 8192
     reasoningFormat: auto
     contextSize: 131072
     cacheTypeK: q8_0
