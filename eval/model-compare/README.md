@@ -34,6 +34,29 @@ Score modes:
 - `verbatim` — for program output: case, punctuation and signs count. Only
   outer whitespace, one wrapping code fence or pair of backticks, and runs of
   whitespace are normalized.
+- `json` — the answer is parsed as JSON (one wrapping code fence is removed;
+  any other text around it is a parse failure, as it would be for a caller
+  that hands the reply to `json.loads`). `expect` is then a list of checks,
+  each `{"op", "value", "path"}`, and every one must hold. `path` is
+  dot-separated object keys and list indexes, with `*` for every element of a
+  list (`action_items.*.owner`). Ops: `eq` (strings compared after the
+  `contains` normalization, numbers numerically, booleans and `null` exactly,
+  lists in order), `in`, `num` (a number or numeric string such as `"$1,200"`,
+  within `tol`, default 0), `keys` (exactly these keys), `set`, `len`,
+  `contains` / `not_contains` (whole words), `max_words`, `bullets`.
+  A parse failure is a miss and is also counted on its own: per item
+  `json_parse_error`, and in the summary "JSON parse failures" (shown only
+  when the set has json items).
+- `checks` — the same checks, applied to the answer text (no `path`): for
+  example planted facts with `contains`, a length limit with `max_words`, and
+  `bullets` for "exactly N bullet points and nothing else".
+
+An item may also carry what its caller would send: `system` (a system
+message before the user message), `max_tokens` (its own budget, which wins
+over `--max-tokens`) and `response_format` (added to the body; an
+`--extra-body` key of the same name still wins). An item without them is sent
+exactly as before. The summary's "Cut off share" row gives the items that
+ended with `finish_reason: length` as a share of the set.
 
 ## Running it (in-cluster, zero-dep)
 
@@ -114,6 +137,7 @@ To hit a model's Service directly instead of the proxy, pass e.g.
 - `prompts-code-hard-2.json` and `prompts-math-hard-2.json` — **held-out
   hard sets** for a pre-registered gate, below. Do not run them against a lane
   outside that gate.
+- `prompts-workhorse.json` — **workhorse-shaped work**, thinking off, below.
 
 ### Hard tiers for thinking-on comparisons
 
@@ -166,6 +190,7 @@ python3 gen/build_code_hard.py --check     # needs Python 3.12
 python3 gen/build_math_hard.py --check
 python3 gen/build_code_hard_2.py --check   # needs Python 3.12
 python3 gen/build_math_hard_2.py --check
+python3 gen/build_workhorse.py --check
 python3 -m unittest discover -s . -p 'test_*.py'
 ```
 
@@ -173,6 +198,76 @@ CI's `model_compare_test` job runs all of these on every change under
 `eval/model-compare/`. If you change a program or a problem, rebuild without
 `--check` and update the tables above. Changing a held-out set after its gate
 is frozen breaks the gate's pinned sha256.
+
+### Workhorse set (thinking off)
+
+`prompts-workhorse.json` is for one decision: on the work the always-on
+workhorse lane actually does, is Qwen4-35B-A3B with thinking off at least as
+good as Qwen3.8-27B with thinking off? The sets above are general (arithmetic,
+logic, code reading) and either at the ceiling or off the lane's profile; the
+workhorse does almost no code reading. Its 7-day traffic: prompt tokens p50
+740, p90 4.4K, p99 13.6K; answers p50 307 tokens; most requests cap
+`max_tokens` at 300 to 700, 18 % end on `length`, 9 % send a `json_schema`
+`response_format`, and most send no thinking field.
+
+Each item is a job of the shape one of the lane's callers sends, with that
+caller's system prompt, its own `max_tokens` and, where the caller uses one,
+a `response_format` (`json_object`, or `json_schema` with `strict: true`). No
+item sets a thinking field. Scoring needs no judge: `json` items check named
+fields, `checks` items check planted facts plus a length or format rule (never
+style), and router items must answer with the label alone (`exact`).
+
+| shape (`category`) | items | what it asks |
+|---|---|---|
+| `router` | 10 | one route label from six, label only, `max_tokens` 256; tempting wrong routes are settled by rules in the system prompt |
+| `news` | 10 | article summary as a JSON object with fixed keys (decision date versus publication and later dates; amount versus earlier figures); a digest with exactly one bullet per item; the final vote on a named motion from council minutes (amendment votes, deferrals, defeated motions; strict schema) |
+| `jobs` | 10 | posting to a strict schema (work-mode enum, base pay without bonuses or company averages, required versus preferred skills, minimum versus preferred years); fit classification by stated rules; short tailored text with required and banned words and a word limit |
+| `operator` | 12 | backlog triage label and priority (a security issue that looks like a feature); pass/fail against numbered criteria with the first failed criterion; grounding: is the claim supported (close but unsupported claims, one support buried mid-document) |
+| `hud` | 9 | summarise an event stream in 2 or 3 sentences (planted service, count and version); action items with owners and resolved due dates (done, declined and handed-over tasks); incident order by severity then start time |
+| `health` | 9 | HL7 v2 ADT message to a strict schema: MRN versus account number, admit time versus message time and discharge time, allergy codes and severities; four items pick one message out of a batch by control ID |
+| `election` | 8 | winner, margin, totals and turnout from tables of results (`max_tokens` 700); the large tables need the sum of one district's 3 to 6 precincts |
+| `persona` | 4 | a 23K to 41K-token journal with a question about a fact stated once near the start, and a near-miss distractor stated once near the end |
+
+| prompt size (estimated tokens) | items |
+|---|---|
+| under 1K | 38 |
+| 1K to 5K | 23 |
+| 5K to 15K | 7 |
+| 20K to 50K | 4 |
+
+72 items, 47 `json` (17 with a strict `json_schema`, 26 with `json_object`,
+4 asked for JSON in the prompt only), 15 `checks`, 10 `exact`. File sha256
+`9f187569b52b011d32c57a159101cb73cd7c9dc2fed95b45204bace574e668b1`
+(`9f187569b52b`); the description holds the sha256 of the items array.
+It has never been run on a lane.
+
+`gen/build_workhorse.py` writes the set. Every name, place and organisation
+is invented, every fact a check depends on is planted by the script, and long
+prompts are seeded filler from `gen/babble.py` with no digits, no number words
+and none of the item's key terms. Sizes are estimated without a tokenizer
+(digits count one token each, other punctuation a half, the rest a quarter)
+with margins inside each band. Each item carries `reference_answer`, a
+known-good reply the tests score as a hit; the harness never sends or scores
+it. `test_workhorse.py` checks every item's shape and schema, recomputes the
+election sums, incident orders and HL7 fields from the prompt text alone, and
+scores a hand-written right and wrong answer for each kind.
+
+Run it once per lane with thinking off, through the proxy. Leave
+`--max-tokens` alone: each item's own budget wins.
+
+```bash
+PROXY=http://flexinfer-proxy.flexinfer-system.svc:80
+for LANE in qwen4-35b-a3b-xtx qwen38-27b-xtx-warm-canary; do
+  python3 compare.py --base-url $PROXY --url-template '{base}/v1/chat/completions' \
+    --models $LANE --dataset prompts-workhorse.json \
+    --out-prefix workhorse-$LANE-nothink --timeout 600 \
+    --extra-body '{"chat_template_kwargs":{"enable_thinking":false}}'
+done
+```
+
+Compare overall accuracy, accuracy by `category`, "JSON parse failures" and
+"Cut off share" across the two JSON files. Calling a parked lane by name
+starts it, which on the XTX needs the owner's go.
 
 See `results/` for the 2026-06-17 runs and `FINDINGS-*.md` for the two-tier
 takeaway (short version: the fast lane wins easy/objective work outright; on hard
