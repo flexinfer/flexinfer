@@ -35,6 +35,8 @@
 #     server source; the gate measures it (W4).
 #   - gpu.count 1: this node advertises one amd.com/gpu (the XTX's 2 is for
 #     its iGPU). Group 5930k-textgen.
+#   - vramEstimateMB 23400, as on the XTX: the measured peak at this context
+#     is 22.8 GiB (23,347 MiB).
 #   - lane-first-byte-budget 600s: a non-streamed reply that opted into
 #     thinking can pass the proxy's 120 s default.
 #   - No `capabilities.structuredOutput` (the controller refuses it for any
@@ -49,8 +51,8 @@
 # admission and class routing will see 131,072 for this lane, not the 65,536
 # a slot holds. Only retrieval lanes divide by `parallel`
 # (pkg/modelmeta/retrieval.go:79-82). And the context-overflow reroute
-# matches only vLLM's refusal wording today. Both are prerequisites of the
-# swap, not of this staging.
+# matched only vLLM's refusal wording until !1595; that proxy build must be
+# live. Both are prerequisites of the swap, not of this staging.
 #
 # Rollback: delete this file from the kustomization. Never delete the
 # incumbent Model: deleting a Local Model removes its node cache.
@@ -86,7 +88,7 @@ spec:
     count: 1
     shared: 5930k-textgen
     priority: 850
-    vramEstimateMB: 23000
+    vramEstimateMB: 23400
   serverless:
     enabled: true
     minReplicas: 0
