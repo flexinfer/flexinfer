@@ -203,7 +203,7 @@ sequenceDiagram
         P-->>C: 503 + Retry-After
     else Ready
         P->>L: forward via routing strategy<br/>(first-byte budget, default 120 s)
-        alt 400 "maximum context length"<br/>and flexinfer.ai/context-overflow-to set
+        alt 400 prompt over the context (vLLM or llama-server)<br/>and flexinfer.ai/context-overflow-to set
             P->>O: replay once under O's budget and breaker
             O-->>C: response + X-FlexInfer-Context-Overflow
         else any other response
