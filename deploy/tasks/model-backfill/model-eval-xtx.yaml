@@ -1,5 +1,6 @@
 # Daily opportunistic evaluation against the warm 7900xtx Mills lane
-# (qwen38-27b-xtx-warm-canary: mills-warm / mills-council). Same shape as
+# (qwen4-35b-a3b-xtx since the 2026-12-15 tenant swap: mills-warm /
+# mills-council; before it, qwen38-27b-xtx-warm-canary). Same shape as
 # model-eval-qwen38-5930k: the controller copies the model-eval-gauntlet
 # CronJob template only after the lane has seen no foreground demand for 30
 # continuous minutes; the Job is CPU-side, calls the warm endpoint and never
@@ -8,6 +9,13 @@
 # 2026-09-13 (issue #74 S2): added with the lane's move to the v0.26 native
 # W4A16 runtime so the currency digest gets a coherent-answer check every day
 # it is idle long enough, not only on promotion day.
+#
+# 2026-12-15 tenant swap: the target follows the tenant to the Qwen4 lane
+# (llama.cpp). The object keeps its name, so the swap does not delete and
+# recreate it. BATCH_SIZE is the probe's max_tokens: the lane thinks by
+# default (114 reasoning tokens on a short arithmetic probe in row
+# xtx-qwen4-tenant-think-c2-2026-12-15), so 64 would end inside the thinking
+# with no answer. 1024 leaves room for it and the answer.
 apiVersion: ai.flexinfer/v1alpha2
 kind: ModelBackfill
 metadata:
@@ -17,16 +25,16 @@ metadata:
     app.kubernetes.io/part-of: flexinfer
     flexinfer.ai/purpose: idle-batch
 spec:
-  modelRef: qwen38-27b-xtx-warm-canary
+  modelRef: qwen4-35b-a3b-xtx
   templateRef: model-eval-gauntlet
   idleFor: 30m
   maxRunDuration: 15m
   repeatAfter: 24h
   env:
-    MODELS: qwen38-27b-xtx-warm-canary=vllm
+    MODELS: qwen4-35b-a3b-xtx=llamacpp
     ITERS: "3"
     MIN_DURATION: 30s
-    BATCH_SIZE: "64"
+    BATCH_SIZE: "1024"
     GAUNTLET_ENABLED: "1"
     GAUNTLET_API: chat
     GAUNTLET_MIN_TOKENS: "1"

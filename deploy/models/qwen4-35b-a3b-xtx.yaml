@@ -1,4 +1,5 @@
-# Qwen4-35B-A3B on the 7900 XTX: an on-demand text lane, called by name.
+# Qwen4-35B-A3B on the 7900 XTX: the card's always-on text tenant (since the
+# 2026-12-15 swap below; before it, an on-demand lane called by name).
 #
 # Applied 2026-12-13 after the KT-QWEN4-GGUF pass of the same day
 # (.loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-gguf-killtest-2026-12-06).
@@ -48,14 +49,33 @@
 # renders as under C1. A request still picks `reasoning_effort` low, high,
 # xhigh or off, or turns thinking off with `enable_thinking: false`.
 #
-# Placement: a text tenant between the idle tenant and the creative tier.
-#   - 400, ondemand, minReplicas 0: a request addressed to this lane takes the
-#     card from the 128K lane (300); the creative lanes (500) take it from this
-#     one; the parked voice lanes (below 300) never do.
-#   - idleTimeout 15m, as the creative tier: the 128K lane (minReplicas 1)
-#     returns by itself once this lane scales to zero.
-#   - It claims none of the workhorse or Mills labels. Nothing routes here
-#     unless a caller names `qwen4-35b-a3b-xtx` or `qwen4`.
+# 2026-12-15: the tenant swap. KT-QWEN4-TENANT-THINK passed on C2
+# (.loom/60-validation-matrix.md#xtx-qwen4-tenant-think-c2-2026-12-15), so
+# this lane takes the 128K lane's place as the card's idle tenant, and the
+# 128K lane (qwen38-27b-xtx-warm-canary) becomes the on-demand lane called by
+# name. Canary row: .loom/60-validation-matrix.md#xtx-qwen4-tenant-swap-2026-12-15.
+#   - 400 -> 300, minReplicas 0 -> 1, idleTimeout 15m -> 12h: the 128K lane's
+#     old values. Still `ondemand`, for the reason that lane gave on
+#     2026-10-30: a primary reclaims 2 min after a borrower's last request,
+#     and a studio user would pay a swap every few images. A warm-pinned
+#     ondemand tenant waits until the creative lane scales to zero, then wins
+#     the election through the warm-pinned fallback.
+#   - It takes the Mills labels and aliases (mills-warm, mills-council,
+#     xtx-warm) and the workhorse failover labels (workhorse, loom-workhorse,
+#     reasoning; the 5930k lane keeps route-priority 100, so they land here
+#     only when that lane is not Ready). Not `qwen38-27b`: that label names a
+#     model this lane is not.
+#   - The 5930k workhorse's context-overflow target moves here: 163,840 tokens
+#     against the workhorse's 65,536.
+#   - Mills sends `enable_thinking: false` on local routes; C2 answers it
+#     (row xtx-qwen4-tenant-think-c2-2026-12-15, C1).
+# Rollback: revert this change. The 128K lane is then the tenant again and
+# returns by itself (minReplicas 1); this lane parks.
+#
+# Placement since 2026-12-15: the idle tenant.
+#   - 300, ondemand, minReplicas 1: the creative lanes (500) and the on-demand
+#     128K lane (400) take the card on request; the parked voice lanes (below
+#     300) never do. This lane returns once they scale to zero.
 #
 # Spec before 2026-12-14: the kill test's 131,072 arm, one slot, f16 KV,
 # ubatch 512. Measured on the card: 22.5 GiB after load and 22.8 GiB with a
@@ -79,11 +99,10 @@ metadata:
     flexinfer.ai/serving-priority-class: flexinfer-serving-critical
     flexinfer.ai/base-model-posture: clean
     flexinfer.ai/artifact-source: "HF://unsloth/Qwen4-35B-A3B-GGUF@85a51187 (UD-IQ4_XS, two files)"
-    flexinfer.ai/purpose: "On-demand Qwen4-35B-A3B text lane on the 7900 XTX, two slots on a 160K pool, thinking on at high by default, called by name"
-    flexinfer.ai/plan: .loom/60-validation-matrix.md#xtx-qwen4-tenant-think-2026-12-14
-    flexinfer.ai/promotion-state: canary-on-demand
-    flexinfer.ai/promotion-evidence: "kill test xtx-qwen4-35b-a3b-gguf-killtest-2026-12-06 passed 2026-12-13; lane gate xtx-qwen4-35b-a3b-lane-2026-12-13 passed 2026-12-14 on one slot at 131,072 with f16 KV; the two-slot q8_0 spec failed row xtx-qwen4-tenant-2026-12-14 with thinking off; with thinking on at high it is the candidate of row xtx-qwen4-tenant-think-2026-12-14, pending"
-    flexinfer.ai/canary: "true"
+    flexinfer.ai/purpose: "Always-on Qwen4-35B-A3B text tenant on the 7900 XTX (mills-warm / mills-council), two slots on a 160K pool, thinking on at high by default"
+    flexinfer.ai/plan: .loom/60-validation-matrix.md#xtx-qwen4-tenant-swap-2026-12-15
+    flexinfer.ai/promotion-state: promoted-tenant
+    flexinfer.ai/promotion-evidence: "kill test xtx-qwen4-35b-a3b-gguf-killtest-2026-12-06 passed 2026-12-13; lane gate xtx-qwen4-35b-a3b-lane-2026-12-13 passed 2026-12-14 on one slot at 131,072 with f16 KV; the two-slot q8_0 spec failed row xtx-qwen4-tenant-2026-12-14 with thinking off; with thinking on at high it failed row xtx-qwen4-tenant-think-2026-12-14 on C1 alone (a server-wide effort broke enable_thinking=false); matrix row xtx-qwen4-tenant-think-c2-2026-12-15 passed 2026-12-15 on C2"
     # A cold 120K prompt prefills in about 92 s (1,365 tok/s).
     flexinfer.ai/lane-first-byte-budget: 600s
 spec:
@@ -100,12 +119,13 @@ spec:
     vendor: amd
     count: 2
     shared: 7900xtx-textgen
-    priority: 400
+    # 2026-12-15 swap: 400 -> 300, the idle tenant (see header).
+    priority: 300
     vramEstimateMB: 23400
   serverless:
     enabled: true
-    minReplicas: 0
-    idleTimeout: 15m
+    minReplicas: 1
+    idleTimeout: 12h
     coldStartTimeout: 15m
   config:
     dedicatedDeployment: true
@@ -155,12 +175,23 @@ spec:
       memory: 36Gi
   serviceLabels:
     - qwen4
-  # Advertised so the proxy starts the lane from parked when it is named.
+    # 2026-12-15 swap: the Mills roles, from the 128K lane.
+    - mills-warm
+    - mills-council
+    - xtx-warm
+    # Failover claims on the 5930k workhorse's labels (route-priority keeps
+    # them on that lane while it is Ready). Not added to litellm.aliases.
+    - workhorse
+    - loom-workhorse
+    - reasoning
   litellm:
     enabled: true
     servedModelName: qwen4-35b-a3b-xtx
     aliases:
       - qwen4
+      - mills-warm
+      - mills-council
+      - xtx-warm
   tolerations:
   - key: node-role.kubernetes.io/control-plane
     operator: Exists
