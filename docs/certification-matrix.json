@@ -1945,6 +1945,22 @@
       "source": "deploy/models/embeddings.yaml"
     },
     {
+      "id": "xtx-qwen4-tenant-think-c2-2026-12-15",
+      "kind": "validation",
+      "support_level": "n/a",
+      "backend": "n/a",
+      "gpu_class": "gfx1100",
+      "nodes": [
+        "7900xtx"
+      ],
+      "decision": "pass",
+      "title": "KT-QWEN4-TENANT-THINK re-gate on C2. Row xtx-qwen4-tenant-think-2026-12-14 failed on C1 alone: a server-wide LLAMA_ARG_REASONING_EFFORT made every request with chat_template_kwargs.enable_thinking…",
+      "evidenced": true,
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-tenant-think-c2-2026-12-15",
+      "date": "2026-12-15",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
       "id": "xtx-qwen4-tenant-think-2026-12-14",
       "kind": "validation",
       "support_level": "n/a",
