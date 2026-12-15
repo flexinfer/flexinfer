@@ -117,8 +117,11 @@ var certificateSuffixes = []string{"-since", "-evidence", "-artifact", "-max-mod
 
 // certificateEntries lists the backend-capability certificates. A certificate
 // key holds a digest-pinned image; a key that only appears through its -since
-// or -evidence sibling is a partial triple and renders incomplete.
-func (p profile) certificateEntries() []Entry {
+// or -evidence sibling is a partial triple and renders incomplete. A complete
+// triple whose -evidence is the anchor of a validation row without a verdict
+// (a pending kill-test) is provisional: the controller admits the feature on
+// the triple, but nothing has been measured, so it renders experimental.
+func (p profile) certificateEntries(rows []validationRow) []Entry {
 	ann := p.obj.GetAnnotations()
 	bases := map[string]bool{}
 	for k, v := range ann {
@@ -172,6 +175,13 @@ func (p profile) certificateEntries() []Entry {
 		if image != "" && !since.IsZero() && evidence != "" {
 			e.SupportLevel = SupportCertified
 			e.Evidenced = true
+			if r, ok := anchoredRow(rows, evidence); ok && !r.verdict() {
+				e.SupportLevel = SupportExperimental
+				e.Evidenced = false
+				e.Decision = r.decision
+				e.ValidationRows = []string{r.id}
+				e.EvidenceNote = "provisional certificate: its evidence row " + r.id + " has no verdict yet (" + r.decision + ")"
+			}
 		}
 		if note := refusedCertificate(backend, capability); note != "" {
 			e.SupportLevel = SupportUnsupported
@@ -181,6 +191,19 @@ func (p profile) certificateEntries() []Entry {
 		out = append(out, e)
 	}
 	return out
+}
+
+// anchoredRow finds the validation row whose anchor (source#id, the source
+// relative to the repository root with forward slashes) is exactly the
+// evidence value, ignoring surrounding space and a leading "./".
+func anchoredRow(rows []validationRow, evidence string) (validationRow, bool) {
+	evidence = strings.TrimPrefix(strings.TrimSpace(evidence), "./")
+	for _, r := range rows {
+		if r.anchor() == evidence {
+			return r, true
+		}
+	}
+	return validationRow{}, false
 }
 
 // refusedCertificate names a certificate the matrix must never show as

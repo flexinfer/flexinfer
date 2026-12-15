@@ -8,7 +8,7 @@
   },
   "rules": [
     "backend: a GPUProfile's spec.backends.<backend>.support as declared (full=supported); evidence and date are the evidence row (below) with the same GPU class and backend, else the profile file, null and evidenced=false.",
-    "certificate: a flexinfer.ai/backend-certificate-<backend>-<capability> annotation; certified only when the image, -since and -evidence keys are all present, else incomplete; a vLLM certificate naming LM-Format-Enforcer is unsupported whatever its keys (vLLM 0.33 deprecates it).",
+    "certificate: a flexinfer.ai/backend-certificate-<backend>-<capability> annotation; certified only when the image, -since and -evidence keys are all present, else incomplete; a complete triple whose -evidence anchors a validation row without a verdict (pending) is a provisional certificate, experimental and not evidenced; a vLLM certificate naming LM-Format-Enforcer is unsupported whatever its keys (vLLM 0.33 deprecates it).",
     "lane: one Model manifest; its GPU class comes from its kubernetes.io/hostname node selector via the chart's runtime.profiles, else the only GPUProfile of its GPU vendor (CPU lanes are class cpu). Its support level and decision come from the evidence row that names the lane in the artifact or canary_command cell; the evidence pointer is that row or the flexinfer.ai/promotion-evidence annotation, whichever is newer; with only the annotation it is supported; when only plan rows (pending, skip) name it, or nothing does, it is unverified.",
     "validation: one row of the validation matrix's Promotion Matrix table; support level after the last arrow of the support_level cell, decision from the promotion_decision cell, date from the row id or the first date in the row. The evidence row for a claim is the newest matching row with a verdict (promote, pass, conditional, fail, block, parked), else the newest matching row.",
     "modality: counts evidenced, non-canary GPU lanes only; supported when one of them is supported with a promote, pass or conditional decision (or carries promotion evidence and no row); experimental when one exists that did not fail or block; else unverified. rag has no lane: it needs a validation row whose artifact cell names rag or /v1/rag."
@@ -468,6 +468,42 @@
       "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx1100-llamacpp-b11847-2026-10-24",
       "date": "2026-10-24",
+      "source": "deploy/gpuprofiles/gfx1100.yaml"
+    },
+    {
+      "id": "gfx1100/llamacpp/draft-mtp-draft1-min0",
+      "kind": "certificate",
+      "support_level": "experimental",
+      "backend": "llamacpp",
+      "gpu_class": "gfx1100",
+      "capability": "draft-mtp-draft1-min0",
+      "decision": "pending",
+      "image": "registry.harbor.lan/flexinfer/llamacpp@sha256:2b732c7c8f410dc2de90eff21ea9be1f90df69e3b42fcf9c5a5a3ab33e8c2da9",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-killtest-2026-12-15",
+      "evidence_note": "provisional certificate: its evidence row xtx-qwen4-mtp-killtest-2026-12-15 has no verdict yet (pending)",
+      "validation_rows": [
+        "xtx-qwen4-mtp-killtest-2026-12-15"
+      ],
+      "date": "2026-12-15",
+      "source": "deploy/gpuprofiles/gfx1100.yaml"
+    },
+    {
+      "id": "gfx1100/llamacpp/draft-mtp-draft2-min0",
+      "kind": "certificate",
+      "support_level": "experimental",
+      "backend": "llamacpp",
+      "gpu_class": "gfx1100",
+      "capability": "draft-mtp-draft2-min0",
+      "decision": "pending",
+      "image": "registry.harbor.lan/flexinfer/llamacpp@sha256:2b732c7c8f410dc2de90eff21ea9be1f90df69e3b42fcf9c5a5a3ab33e8c2da9",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-killtest-2026-12-15",
+      "evidence_note": "provisional certificate: its evidence row xtx-qwen4-mtp-killtest-2026-12-15 has no verdict yet (pending)",
+      "validation_rows": [
+        "xtx-qwen4-mtp-killtest-2026-12-15"
+      ],
+      "date": "2026-12-15",
       "source": "deploy/gpuprofiles/gfx1100.yaml"
     },
     {
@@ -1978,6 +2014,22 @@
       "title": "KT-QWEN4-WORKHORSE, the gate for the staged lane qwen4-35b-a3b-workhorse. Question: should Qwen4-35B-A3B on llama.cpp with its MTP draft head, one slot of 131,072, thinking off by default, replace…",
       "evidenced": false,
       "evidence": ".loom/60-validation-matrix.md#gfx1100-5930k-workhorse-qwen4-2026-12-15",
+      "date": "2026-12-15",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
+      "id": "xtx-qwen4-mtp-killtest-2026-12-15",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "llamacpp",
+      "gpu_class": "gfx1100",
+      "nodes": [
+        "7900xtx"
+      ],
+      "decision": "pending",
+      "title": "KT-QWEN4-MTP, a kill test of the MTP draft head for Qwen4-35B-A3B on the flex 7900 XTX (host cblevins-7900xtx), pre-registered 2026-12-15 before anything ran. Why: the owner decided on 2026-12-15…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-killtest-2026-12-15",
       "date": "2026-12-15",
       "source": ".loom/60-validation-matrix.md"
     },

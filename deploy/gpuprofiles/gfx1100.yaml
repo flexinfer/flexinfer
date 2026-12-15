@@ -36,6 +36,21 @@ metadata:
     flexinfer.ai/backend-certificate-llamacpp-draft-mtp: registry.harbor.lan/library/llamacpp@sha256:95c1d3901faba5fbbfa9ac173c4b40c479bcc604f1a41f873a975ce0cee0f2a1
     flexinfer.ai/backend-certificate-llamacpp-draft-mtp-since: "2026-10-24T16:18:00Z"
     flexinfer.ai/backend-certificate-llamacpp-draft-mtp-evidence: .loom/60-validation-matrix.md#gfx1100-llamacpp-b11847-2026-10-24
+    # 2026-12-15: PROVISIONAL llama.cpp draft-mtp certificates for the Qwen4
+    # MTP kill-test image (b13335 / ROCm 7.2.3,
+    # flexinfer/llamacpp:rocm-gfx1100-qwen4-b13335), draft windows 2 and 1.
+    # The controller admits specType draft-mtp only with a triple for the
+    # Model's image, so the measurement itself needs them; only the one-shot
+    # deploy/debug/qwen4-35b-a3b-mtp-killtest.yaml selects this digest. Nothing
+    # is measured yet: the row named in -evidence (KT-QWEN4-MTP) is pending.
+    # No lane may set specType on this digest before that row is `pass`; if it
+    # does not pass, these triples are removed in the change that records it.
+    flexinfer.ai/backend-certificate-llamacpp-draft-mtp-draft2-min0: registry.harbor.lan/flexinfer/llamacpp@sha256:2b732c7c8f410dc2de90eff21ea9be1f90df69e3b42fcf9c5a5a3ab33e8c2da9
+    flexinfer.ai/backend-certificate-llamacpp-draft-mtp-draft2-min0-since: "2026-12-15T20:01:00Z"
+    flexinfer.ai/backend-certificate-llamacpp-draft-mtp-draft2-min0-evidence: .loom/60-validation-matrix.md#xtx-qwen4-mtp-killtest-2026-12-15
+    flexinfer.ai/backend-certificate-llamacpp-draft-mtp-draft1-min0: registry.harbor.lan/flexinfer/llamacpp@sha256:2b732c7c8f410dc2de90eff21ea9be1f90df69e3b42fcf9c5a5a3ab33e8c2da9
+    flexinfer.ai/backend-certificate-llamacpp-draft-mtp-draft1-min0-since: "2026-12-15T20:01:00Z"
+    flexinfer.ai/backend-certificate-llamacpp-draft-mtp-draft1-min0-evidence: .loom/60-validation-matrix.md#xtx-qwen4-mtp-killtest-2026-12-15
 spec:
   architecture: gfx1100
   vendor: amd
