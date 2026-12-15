@@ -70,6 +70,10 @@ reloads its own lanes into the VRAM the profiler is measuring.
      --cycles 3 --out baseline-warm.json
    ```
 
+   Since 2026-12-15 this lane is on demand (`minReplicas: 0`), so start it by
+   name before the baseline. The XTX's always-on tenant is now
+   `qwen4-35b-a3b-xtx`.
+
 2. **Swaps.** Point it at the runtime pod. A lane is a load payload (`.json`, as
    `POST .../load` takes it) or a Model manifest (`.yaml`). A manifest is
    rendered with `pkg/runtime.NewLoadPayloadForModel`, the controller's

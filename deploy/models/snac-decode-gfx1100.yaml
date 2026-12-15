@@ -63,6 +63,8 @@ spec:
     # tenant (qwen38-27b-xtx-warm-canary, now 300). Above it, every tts-lane
     # decode would preempt the 23 GB warm lane for ~3 min. It still joins a
     # creative holder by VRAM (18000 + 1500 fits the 24576 budget).
+    # 2026-12-15: the idle tenant is now qwen4-35b-a3b-xtx at 300 (!1592), so
+    # 250 still keeps this lane below it.
 
     priority: 250
     vramEstimateMB: 1500

@@ -24,6 +24,9 @@
 # KT-ASR passed 2026-10-30, docs/operations/whispercpp-asr.md). Keep this lane
 # parked; it is at most a burst tier for long recordings in a creative window
 # on the XTX flex card.
+# 2026-12-15: the card's warm tenant is now qwen4-35b-a3b-xtx (23,400 MB,
+# minReplicas 1, both device-plugin slots, !1592), so the same swap cost
+# applies. The 128K lane is on demand at 400.
 #
 # === PARKED 2026-06-23: ASR is un-servable on this card, so it is de-advertised ===
 # litellm.enabled=false (below) removes whisper from the servable fleet: it is
@@ -108,6 +111,8 @@ spec:
     # placement-2026-10-30.md §6): 340 -> 290, below the flex card's idle
     # tenant (qwen38-27b-xtx-warm-canary, now 300). Keeps the lane parked behind
     # the idle tenant, as before; it is also litellm-disabled.
+    # 2026-12-15: the idle tenant is now qwen4-35b-a3b-xtx at 300 (!1592), so
+    # 290 still parks this lane behind it.
 
     priority: 290
   serverless:

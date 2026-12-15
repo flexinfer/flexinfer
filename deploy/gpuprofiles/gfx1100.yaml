@@ -64,6 +64,8 @@ spec:
     # the serving-persona promotion. 2026-09-13 layout: the warm Mills text
     # lane (qwen38-27b-xtx-warm-canary, whole-card estimate) is a dedicated
     # pod, so the runtime pod hosts nothing until voice returns to this card.
+    # 2026-12-15: the XTX's always-on text lane is now qwen4-35b-a3b-xtx
+    # (llama.cpp, a dedicated pod, !1592); the 128K lane is on demand at 400.
     multiModel: true
   backends:
     vllm:
