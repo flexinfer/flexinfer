@@ -1,0 +1,134 @@
+# Qwen4-35B-A3B on the 5930k: the staged candidate for the always-on workhorse
+# lane. Staged 2026-12-15 and parked behind the incumbent
+# (qwen38-27b-autoround-workhorse, 900, primary, minReplicas 1), which keeps
+# serving everything. Gate: KT-QWEN4-WORKHORSE
+# (.loom/60-validation-matrix.md#gfx1100-5930k-workhorse-qwen4-2026-12-15),
+# pre-registered and pending.
+#
+# Merging this file applies a parked lane and stages its 30 GiB GGUF cache on
+# the 5930k. It starts no pod: at 850 and `ondemand` with minReplicas 0 it is
+# statically parked behind the 900 primary (the proxy answers at once and no
+# demand is recorded; controllers/placement_layout_test.go). It claims no
+# serviceLabel, no LiteLLM alias, no route-priority and no context-overflow
+# target, so only a caller that names it reaches it, and then it is refused.
+# The swap MR (C0 of the gate) adds those and moves the incumbent to
+# minReplicas 0.
+#
+# Same model, file, image and load keys as qwen4-35b-a3b-xtx (the 7900 XTX's
+# tenant). The differences, and why:
+#   - Thinking off by default (`reasoning: "off"`, no budget, no
+#     LLAMA_ARG_REASONING_EFFORT). The incumbent serves thinking off, and 82 %
+#     of its requests send no thinking field with max_tokens of 300 to 700;
+#     with thinking on they would get empty content. A request can still opt
+#     in with `chat_template_kwargs.enable_thinking: true` and
+#     `reasoning_effort`.
+#   - Two slots with separate KV: parallel 2, contextSize 131072 and no
+#     LLAMA_ARG_KV_UNIFIED, so b13034 gives each slot 65,536 tokens, the
+#     incumbent's per-request window. f16 KV: on the XTX at 131,072 f16 the
+#     card held 22.5 GiB after load and 22.8 GiB with a 126K prompt (row
+#     xtx-qwen4-35b-a3b-lane-2026-12-13). The tenant's 163,840 q8_0 pool would
+#     be slower at long context and is not needed for 65,536 per request.
+#   - batchSize 512, equal to ubatch. llama-server packs the decode tokens of
+#     active slots and prompt chunks up to n_batch into one decode before it
+#     samples, so a stream in one slot gets a token every 512 prompt tokens of
+#     the other slot's prefill instead of every 2,048. An inference from the
+#     server source; the gate measures it (W4).
+#   - gpu.count 1: this node advertises one amd.com/gpu (the XTX's 2 is for
+#     its iGPU). Group 5930k-textgen.
+#   - lane-first-byte-budget 600s: a non-streamed reply that opted into
+#     thinking can pass the proxy's 120 s default.
+#   - No `capabilities.structuredOutput` (the controller refuses it for any
+#     backend but vLLM; llama-server does json_schema itself) and no
+#     `stallWindow` (the engine-stall restart is vLLM-only).
+# Cache: Local on nvme-1r-gpu with flashLoader off, as the incumbent uses on
+# this node.
+#
+# Open, not changed here: the proxy and controller take `contextSize` as the
+# per-request window (pkg/modelmeta/limits.go:26-31, ResolveTokenLimits), so
+# the LiteLLM context-window annotation, /v1/models, the max_tokens clamp,
+# admission and class routing will see 131,072 for this lane, not the 65,536
+# a slot holds. Only retrieval lanes divide by `parallel`
+# (pkg/modelmeta/retrieval.go:79-82). And the context-overflow reroute
+# matches only vLLM's refusal wording today. Both are prerequisites of the
+# swap, not of this staging.
+#
+# Rollback: delete this file from the kustomization. Never delete the
+# incumbent Model: deleting a Local Model removes its node cache.
+apiVersion: ai.flexinfer/v1alpha2
+kind: Model
+metadata:
+  name: qwen4-35b-a3b-workhorse
+  namespace: flexinfer-system
+  annotations:
+    flexinfer.ai/base-model-source: Qwen/Qwen4-35B-A3B
+    flexinfer.ai/serving-priority-class: flexinfer-serving-critical
+    flexinfer.ai/base-model-posture: clean
+    flexinfer.ai/artifact-source: "HF://unsloth/Qwen4-35B-A3B-GGUF@85a51187 (UD-IQ4_XS, two files)"
+    flexinfer.ai/purpose: "Staged candidate for the 5930k workhorse: Qwen4-35B-A3B on llama.cpp, two slots of 65,536, thinking off by default; parked behind the incumbent"
+    flexinfer.ai/plan: .loom/60-validation-matrix.md#gfx1100-5930k-workhorse-qwen4-2026-12-15
+    flexinfer.ai/promotion-state: staged-candidate
+    flexinfer.ai/promotion-evidence: "staged, not promoted: the same model, file and image passed lane gate xtx-qwen4-35b-a3b-lane-2026-12-13 on the 7900 XTX; on this card gate gfx1100-5930k-workhorse-qwen4-2026-12-15 (KT-QWEN4-WORKHORSE) is pending"
+    # Keeps a staged lane out of the certification matrix's evidence.
+    flexinfer.ai/canary: "true"
+    flexinfer.ai/lane-first-byte-budget: 600s
+spec:
+  backend: llamacpp
+  image: registry.harbor.lan/flexinfer/llamacpp@sha256:40229dae9dc249fda2f566d228abbf5c1938d7709aebf31c72f77e69365c2703
+  source: HF://unsloth/Qwen4-35B-A3B-GGUF
+  cache:
+    strategy: Local
+    storageClass: nvme-1r-gpu
+    size: 36Gi
+    flashLoader:
+      enabled: false
+  gpu:
+    vendor: amd
+    count: 1
+    shared: 5930k-textgen
+    priority: 850
+    vramEstimateMB: 23000
+  serverless:
+    enabled: true
+    minReplicas: 0
+    idleTimeout: 15m
+    coldStartTimeout: 15m
+  config:
+    dedicatedDeployment: true
+    warmPolicy: ondemand
+    hfRevision: 85a51187d937d87d799be9a10fa30732ee31432c
+    hfAllowPatterns:
+      - "UD-IQ4_XS/*"
+    ggufFile: UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+    overrideTensor:
+      - per_layer_token_embd=CPU
+    loadMode: mmap
+    lazyMode: "on"
+    reasoning: "off"
+    reasoningFormat: auto
+    contextSize: 131072
+    nGPULayers: 999
+    batchSize: 512
+    ubatchSize: 512
+    parallel: 2
+    threads: 8
+    flashAttention: true
+    jinja: true
+    fitOff: true
+    metrics: true
+    hipVisibleDevices: '0'
+  nodeSelector:
+    kubernetes.io/hostname: cblevins-5930k
+  resources:
+    requests:
+      cpu: '4'
+      memory: 16Gi
+      ephemeral-storage: 2Gi
+    limits:
+      cpu: '8'
+      memory: 36Gi
+  litellm:
+    enabled: false
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
