@@ -1945,6 +1945,22 @@
       "source": "deploy/models/embeddings.yaml"
     },
     {
+      "id": "xtx-qwen4-mtp-killtest-2026-12-15",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "llamacpp",
+      "gpu_class": "gfx1100",
+      "nodes": [
+        "7900xtx"
+      ],
+      "decision": "pending",
+      "title": "KT-QWEN4-MTP, a kill test of the MTP draft head for Qwen4-35B-A3B on the flex 7900 XTX (host cblevins-7900xtx), pre-registered 2026-12-15 before anything ran. Why: the owner decided on 2026-12-15…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-killtest-2026-12-15",
+      "date": "2026-12-15",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
       "id": "xtx-qwen4-tenant-think-c2-2026-12-15",
       "kind": "validation",
       "support_level": "n/a",
