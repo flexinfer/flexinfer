@@ -1,0 +1,1 @@
+CI job `publish_llamacpp_rocm_gfx1100_qwen4` now builds llama.cpp b13335 for gfx1100 (tags `llamacpp:rocm-gfx1100-qwen4-b13335[-<sha>]`), the image for the KT-QWEN4-MTP kill test. The b13034 image and the digest lane `qwen4-35b-a3b-xtx` pins are unchanged; an older tag rebuilds from a web or API pipeline with `QWEN4_LLAMACPP_VERSION=<tag>`.

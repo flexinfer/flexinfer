@@ -1,16 +1,28 @@
-# The Qwen4-35B-A3B GGUF kill-test image: llama.cpp b13034 for gfx1100.
+# Qwen4-35B-A3B llama.cpp images for gfx1100, one release tag per build.
 #
 # Kept in its own file for the reason runtime-publish-qwen4.yml is: it must
 # not move anything a live lane uses. build/Dockerfile.llamacpp-rocm-gfx1100
 # is built unchanged, with one build argument, and pushed under tags of its
-# own. The Dockerfile's default pin (b11847), the `llamacpp:rocm-gfx1100` tag
-# and the digest the gfx1100 GPUProfile certifies for draft-mtp stay as they
-# are. No lane, GPUProfile or build/runtime.yaml profile names this image.
+# own (`llamacpp:rocm-gfx1100-qwen4-<version>` and `-<version>-<shortsha>`).
+# The Dockerfile's default pin (b11847), the `llamacpp:rocm-gfx1100` tag and
+# the digest the gfx1100 GPUProfile certifies for draft-mtp stay as they are.
+# Lanes pin by digest, so a new build moves no lane.
 #
-# Why b13034: llama.cpp took the Qwen4 architecture on 2026-12-03 (upstream
-# pull 33626, commit 74e7f4465), after the fleet's b11847. b13034 (commit
-# 04a0341f2, 2026-12-06) is the newest release tag at the time of writing and
-# carries the three days of Qwen4 fixes that followed.
+# History:
+# - b13034 (commit 04a0341f2, 2026-12-06): llama.cpp took the Qwen4
+#   architecture on 2026-12-03 (upstream pull 33626, commit 74e7f4465), after
+#   the fleet's b11847. Its digest,
+#   llamacpp@sha256:40229dae9dc249fda2f566d228abbf5c1938d7709aebf31c72f77e69365c2703,
+#   is what lane qwen4-35b-a3b-xtx serves today; that pin is not changed here.
+# - b13335 (commit c873d177, 2026-12-15): the build for the KT-QWEN4-MTP kill
+#   test (MTP draft head at one slot, 131,072). No MTP commits since b13034;
+#   it adds a multi-slot abort fix (upstream pull 33777), Qwen4 kernel fusions
+#   (upstream pulls 33707 and 33868) and a HIP change (upstream pull 34229)
+#   that covers the 3-6 token verify batches MTP produces on RDNA3.
+#
+# To rebuild an older version, run the pipeline from the web or API with the
+# pipeline variable QWEN4_LLAMACPP_VERSION=<tag> (a pipeline variable takes
+# precedence over the job's default below) and start the manual job.
 #
 # The build is a cold compile (about an hour, see the note on
 # publish_llamacpp_rocm_gfx1100 in .gitlab-ci.yml): the builder stage is not
@@ -24,7 +36,7 @@ publish_llamacpp_rocm_gfx1100_qwen4:
   needs: []
   resource_group: buildkit-llamacpp
   variables:
-    QWEN4_LLAMACPP_VERSION: "b13034"
+    QWEN4_LLAMACPP_VERSION: "b13335"
   retry:
     max: 1
     when: [runner_system_failure, stuck_or_timeout_failure]
@@ -38,7 +50,7 @@ publish_llamacpp_rocm_gfx1100_qwen4:
         echo "[$i/30] not ready yet"; sleep 2
       done
     - |
-      echo "Building llama.cpp ${QWEN4_LLAMACPP_VERSION} for gfx1100 (Qwen4 GGUF kill test)..."
+      echo "Building llama.cpp ${QWEN4_LLAMACPP_VERSION} for gfx1100 (Qwen4 GGUF)..."
       tag="${REGISTRY}/llamacpp:rocm-gfx1100-qwen4-${QWEN4_LLAMACPP_VERSION}"
       attempts=3
       delay=5
