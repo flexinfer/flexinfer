@@ -58,8 +58,10 @@
 #   - LLAMA_ARG_SPEC_DRAFT_P_MIN 0: the b13335 default, set so the arm does
 #     not move with a default. Upstream issue 33673 (GPU fault in long
 #     generations) reproduced on HIP only with p-min above 0.
-#   - reasoning "off": the workhorse's default. Bars that need thinking turn
-#     it on per request.
+#   - reasoning "off" with reasoningBudget 8192: thinking off by default on
+#     both cards (the owner's 2026-12-15 choice); the budget does nothing to a
+#     request that leaves thinking off and caps one that opts in with
+#     chat_template_kwargs.enable_thinking: true.
 #   - typed load keys (overrideTensor, loadMode, lazyMode), flashAttention,
 #     jinja, fitOff, metrics, batch 2048 / ubatch 512, threads 8: as the live
 #     XTX tenant, so A1 differs from today's serving spec only in build,
@@ -131,6 +133,7 @@ spec:
     loadMode: mmap
     lazyMode: "on"
     reasoning: "off"
+    reasoningBudget: 8192
     reasoningFormat: auto
     specType: draft-mtp
     draftMax: 2
