@@ -1141,7 +1141,7 @@ imagePrewarm:
         # every cold start would re-pull 18 GB. Same digest as the lane's
         # spec.image.
         - registry.harbor.lan/flexinfer/runtime@sha256:2c94c6d973fab09d9304891b26a25a026bc6e6bdecfe304b138de6c118d219cc
-        # 2026-12-15 (staged lane qwen4-35b-a3b-workhorse, row gfx1100-5930k-workhorse-qwen4-2026-12-15): llama.cpp b13034, the XTX tenant's image; held so the swap is a container start.
+        # 2026-12-15 (staged lane qwen4-35b-a3b-workhorse, row gfx1100-5930k-workhorse-qwen4-2026-12-15): llama.cpp b13034, the XTX tenant's image; held so the swap is a container start. Replaced by the b13335 digest that row xtx-qwen4-mtp-killtest-2026-12-15 certifies when the lane takes MTP.
         - registry.harbor.lan/flexinfer/llamacpp@sha256:40229dae9dc249fda2f566d228abbf5c1938d7709aebf31c72f77e69365c2703
     # 2026-09-13 (issue #74 S3'): the gfx906 runtime DaemonSet hosts the whole
     # retrieval plane (bge-large, bge-reranker, gte-qwen2) plus the only voice

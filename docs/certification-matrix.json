@@ -1975,7 +1975,7 @@
         "5930k"
       ],
       "decision": "pending",
-      "title": "KT-QWEN4-WORKHORSE, the gate for the staged lane qwen4-35b-a3b-workhorse. Question: should Qwen4-35B-A3B on llama.cpp, thinking off by default, replace Qwen3.8-27B on vLLM 0.33 with MTP as the…",
+      "title": "KT-QWEN4-WORKHORSE, the gate for the staged lane qwen4-35b-a3b-workhorse. Question: should Qwen4-35B-A3B on llama.cpp with its MTP draft head, one slot of 131,072, thinking off by default, replace…",
       "evidenced": false,
       "evidence": ".loom/60-validation-matrix.md#gfx1100-5930k-workhorse-qwen4-2026-12-15",
       "date": "2026-12-15",

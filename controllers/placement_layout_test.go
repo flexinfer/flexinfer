@@ -437,11 +437,12 @@ func TestPlacementLayoutXTXQwen4LaneRendersItsLoadFlags(t *testing.T) {
 	}
 }
 
-// The staged 5930k candidate renders the XTX tenant's load flags with the
-// workhorse's thinking and window: thinking off, two slots that each get
-// 65,536 tokens (separate KV, so no LLAMA_ARG_KV_UNIFIED), f16 KV, and a batch
-// equal to the ubatch so a stream beside a long prefill is sampled every 512
-// prompt tokens (row gfx1100-5930k-workhorse-qwen4-2026-12-15).
+// The staged 5930k candidate renders the one-slot spec the owner chose for
+// both 7900 XTX cards on 2026-12-15: the XTX tenant's load flags, one slot of
+// 131,072 tokens with q8_0 KV (the MTP draft context is sized to it, and f16
+// would not fit beside the head), thinking off, and no speculative flags until
+// KT-QWEN4-MTP certifies an image for them (row
+// gfx1100-5930k-workhorse-qwen4-2026-12-15).
 func TestPlacementLayout5930kQwen4CandidateRendersItsLoadFlags(t *testing.T) {
 	model := loadDeployModelManifest(t, filepath.Join("..", "deploy", "models", layout5930kQwen4Candidate+".yaml"))
 	if _, wrapped := modelConfigMapForTest(t, model)["command"]; wrapped {
@@ -462,15 +463,20 @@ func TestPlacementLayout5930kQwen4CandidateRendersItsLoadFlags(t *testing.T) {
 		"--lazy-mode on",
 		"--reasoning off",
 		"--ctx-size 131072",
-		"--parallel 2",
-		"--batch-size 512",
+		"--parallel 1",
+		"--cache-type-k q8_0",
+		"--cache-type-v q8_0",
+		"--batch-size 2048",
 		"--ubatch-size 512",
 	} {
 		if !strings.Contains(args, " "+want+" ") {
 			t.Fatalf("rendered args miss %q:\n%s", want, args)
 		}
 	}
-	for _, unwanted := range []string{"--cache-type-k", "--cache-type-v", "--reasoning-budget"} {
+	// --spec-type would fail the controller's certificate check on the b13034
+	// image; the MTP settings arrive with the b13335 digest KT-QWEN4-MTP
+	// certifies.
+	for _, unwanted := range []string{"--reasoning-budget", "--spec-type", "--spec-draft-n-max", "--draft-max"} {
 		if strings.Contains(args, " "+unwanted+" ") {
 			t.Fatalf("rendered args carry %q:\n%s", unwanted, args)
 		}
@@ -478,7 +484,7 @@ func TestPlacementLayout5930kQwen4CandidateRendersItsLoadFlags(t *testing.T) {
 	for _, e := range container.Env {
 		switch e.Name {
 		case "LLAMA_ARG_KV_UNIFIED":
-			t.Fatalf("LLAMA_ARG_KV_UNIFIED = %q: one shared pool lets one request take the whole context instead of 65,536 per slot", e.Value)
+			t.Fatalf("LLAMA_ARG_KV_UNIFIED = %q: the one-slot spec has no pool to share", e.Value)
 		case "LLAMA_ARG_REASONING_EFFORT":
 			t.Fatalf("LLAMA_ARG_REASONING_EFFORT = %q: a server-wide effort breaks enable_thinking=false requests", e.Value)
 		}

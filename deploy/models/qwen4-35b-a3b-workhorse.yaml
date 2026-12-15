@@ -5,38 +5,54 @@
 # (.loom/60-validation-matrix.md#gfx1100-5930k-workhorse-qwen4-2026-12-15),
 # pre-registered and pending.
 #
-# Merging this file applies a parked lane and stages its 30 GiB GGUF cache on
-# the 5930k. It starts no pod: at 850 and `ondemand` with minReplicas 0 it is
-# statically parked behind the 900 primary (the proxy answers at once and no
-# demand is recorded; controllers/placement_layout_test.go). It claims no
-# serviceLabel, no LiteLLM alias, no route-priority and no context-overflow
-# target, so only a caller that names it reaches it, and then it is refused.
-# The swap MR (C0 of the gate) adds those and moves the incumbent to
-# minReplicas 0.
+# The owner's choices of 2026-12-15: the workhorse moves to this model only
+# with the MTP draft head (without it the model decodes at about 0.90x /
+# 0.88x / 0.94x of the incumbent at 2K / 16K / 60K), and both 7900 XTX cards
+# try one spec: one slot of 131,072 tokens per card, q8_0 KV, the MTP head.
+# This file is that spec without the MTP settings, which need a certificate
+# first (see "Added once KT-QWEN4-MTP passes" below).
+#
+# Merging this file applies a parked lane, stages its ~30 GiB GGUF cache on
+# the 5930k and adds its image to the 5930k prewarm list. It starts no pod: at
+# 850 and `ondemand` with minReplicas 0 it is statically parked behind the 900
+# primary (the proxy answers at once and no demand is recorded;
+# controllers/placement_layout_test.go). It claims no serviceLabel, no LiteLLM
+# alias, no route-priority and no overflow or context-overflow target, so
+# only a caller that names it reaches it, and then it is refused. The swap MR
+# (C0 of the gate) adds those and moves the incumbent to minReplicas 0.
 #
 # Same model, file, image and load keys as qwen4-35b-a3b-xtx (the 7900 XTX's
 # tenant). The differences, and why:
+#   - One slot at 131,072 (parallel 1): the spec the flex card's lane gate
+#     passed (row xtx-qwen4-35b-a3b-lane-2026-12-13). With one slot,
+#     contextSize is the window a request gets, which is what
+#     pkg/modelmeta/limits.go ResolveTokenLimits advertises, and there is no
+#     unified-KV choice to make. The tenant still runs two unified slots at
+#     163,840; it takes this spec in its own MR, after its swap hold.
+#   - q8_0 KV, the tenant's typed keys. With MTP the draft context is sized
+#     to the main context and cannot be capped. Estimate: q8_0 main KV held
+#     21.3 GiB after load and 21.6 GiB at 126K on one slot at 131,072 (row
+#     xtx-qwen4-35b-a3b-gguf-killtest-2026-12-06); the head (566 MiB), its
+#     q8_0 KV (~170 MiB) and its compute buffer (~220 MiB) bring that to about
+#     22.3 / 22.6 GiB. f16 main KV would be about 23.6 GiB with the head and
+#     does not fit. vramEstimateMB 23200 is that estimate with headroom; the
+#     gate re-measures it (W1).
+#   - hfRevision 3260a77d: the repo revision with the retrained MTP head
+#     (part 1 re-uploaded 2026-12-07, part 2 unchanged). The trunk weights are
+#     expected identical to the tenant's 85a51187; KT-QWEN4-MTP checks it.
 #   - Thinking off by default (`reasoning: "off"`, no budget, no
 #     LLAMA_ARG_REASONING_EFFORT). The incumbent serves thinking off, and 82 %
 #     of its requests send no thinking field with max_tokens of 300 to 700;
 #     with thinking on they would get empty content. A request can still opt
 #     in with `chat_template_kwargs.enable_thinking: true` and
-#     `reasoning_effort`.
-#   - Two slots with separate KV: parallel 2, contextSize 131072 and no
-#     LLAMA_ARG_KV_UNIFIED, so b13034 gives each slot 65,536 tokens, the
-#     incumbent's per-request window. f16 KV: on the XTX at 131,072 f16 the
-#     card held 22.5 GiB after load and 22.8 GiB with a 126K prompt (row
-#     xtx-qwen4-35b-a3b-lane-2026-12-13). The tenant's 163,840 q8_0 pool would
-#     be slower at long context and is not needed for 65,536 per request.
-#   - batchSize 512, equal to ubatch. llama-server packs the decode tokens of
-#     active slots and prompt chunks up to n_batch into one decode before it
-#     samples, so a stream in one slot gets a token every 512 prompt tokens of
-#     the other slot's prefill instead of every 2,048. An inference from the
-#     server source; the gate measures it (W4).
+#     `reasoning_effort`. The tenant defaults to on (budget 8192); which
+#     default the shared spec takes is an open owner decision.
+#   - batchSize 2048 over ubatch 512, as on the tenant. The earlier two-slot
+#     draft used 512 so a stream in one slot was sampled every 512 prompt
+#     tokens of the other slot's prefill; with one slot there is no such
+#     neighbour.
 #   - gpu.count 1: this node advertises one amd.com/gpu (the XTX's 2 is for
 #     its iGPU). Group 5930k-textgen.
-#   - vramEstimateMB 23400, as on the XTX: the measured peak at this context
-#     is 22.8 GiB (23,347 MiB).
 #   - lane-first-byte-budget 600s: a non-streamed reply that opted into
 #     thinking can pass the proxy's 120 s default.
 #   - No `capabilities.structuredOutput` (the controller refuses it for any
@@ -45,14 +61,19 @@
 # Cache: Local on nvme-1r-gpu with flashLoader off, as the incumbent uses on
 # this node.
 #
-# Open, not changed here: the proxy and controller take `contextSize` as the
-# per-request window (pkg/modelmeta/limits.go:26-31, ResolveTokenLimits), so
-# the LiteLLM context-window annotation, /v1/models, the max_tokens clamp,
-# admission and class routing will see 131,072 for this lane, not the 65,536
-# a slot holds. Only retrieval lanes divide by `parallel`
-# (pkg/modelmeta/retrieval.go:79-82). And the context-overflow reroute
-# matched only vLLM's refusal wording until !1595; that proxy build must be
-# live. Both are prerequisites of the swap, not of this staging.
+# Added once KT-QWEN4-MTP passes (matrix row
+# xtx-qwen4-mtp-killtest-2026-12-15), in its own MR before the swap:
+#   - spec.image: the llama.cpp b13335 digest that row certifies (being built
+#     2026-12-15; b13034 has no MTP for this model), and the same digest in
+#     the 5930k prewarm list in place of the b13034 line;
+#   - config.specType: draft-mtp and config.draftMax: 2;
+#   - the draft KV type, q8_0 (llama-server --cache-type-k-draft /
+#     --cache-type-v-draft; no typed key renders them yet, so as the row
+#     certifies it).
+# Not set now because the controller checks speculative settings against the
+# GPUProfile's certificates for the Model's image digest
+# (controllers/model_gpu.go, validateLlamaCppFeatureCertificates): a Model
+# that sets specType before that certificate exists goes Failed.
 #
 # Rollback: delete this file from the kustomization. Never delete the
 # incumbent Model: deleting a Local Model removes its node cache.
@@ -65,11 +86,11 @@ metadata:
     flexinfer.ai/base-model-source: Qwen/Qwen4-35B-A3B
     flexinfer.ai/serving-priority-class: flexinfer-serving-critical
     flexinfer.ai/base-model-posture: clean
-    flexinfer.ai/artifact-source: "HF://unsloth/Qwen4-35B-A3B-GGUF@85a51187 (UD-IQ4_XS, two files)"
-    flexinfer.ai/purpose: "Staged candidate for the 5930k workhorse: Qwen4-35B-A3B on llama.cpp, two slots of 65,536, thinking off by default; parked behind the incumbent"
+    flexinfer.ai/artifact-source: "HF://unsloth/Qwen4-35B-A3B-GGUF@3260a77d (UD-IQ4_XS, two files, retrained MTP head)"
+    flexinfer.ai/purpose: "Staged candidate for the 5930k workhorse: Qwen4-35B-A3B on llama.cpp, one slot of 131,072 with q8_0 KV, thinking off by default, MTP added after KT-QWEN4-MTP; parked behind the incumbent"
     flexinfer.ai/plan: .loom/60-validation-matrix.md#gfx1100-5930k-workhorse-qwen4-2026-12-15
     flexinfer.ai/promotion-state: staged-candidate
-    flexinfer.ai/promotion-evidence: "staged, not promoted: the same model, file and image passed lane gate xtx-qwen4-35b-a3b-lane-2026-12-13 on the 7900 XTX; on this card gate gfx1100-5930k-workhorse-qwen4-2026-12-15 (KT-QWEN4-WORKHORSE) is pending"
+    flexinfer.ai/promotion-evidence: "staged, not promoted: the same model, quant and image (at revision 85a51187) passed lane gate xtx-qwen4-35b-a3b-lane-2026-12-13 on the 7900 XTX on this one-slot 131,072 shape; MTP waits on KT-QWEN4-MTP (row xtx-qwen4-mtp-killtest-2026-12-15); on this card gate gfx1100-5930k-workhorse-qwen4-2026-12-15 (KT-QWEN4-WORKHORSE) is pending"
     # Keeps a staged lane out of the certification matrix's evidence.
     flexinfer.ai/canary: "true"
     flexinfer.ai/lane-first-byte-budget: 600s
@@ -88,7 +109,9 @@ spec:
     count: 1
     shared: 5930k-textgen
     priority: 850
-    vramEstimateMB: 23400
+    # Estimate for q8_0 KV plus the MTP head at 131,072 (see header); W1
+    # re-measures it.
+    vramEstimateMB: 23200
   serverless:
     enabled: true
     minReplicas: 0
@@ -97,7 +120,7 @@ spec:
   config:
     dedicatedDeployment: true
     warmPolicy: ondemand
-    hfRevision: 85a51187d937d87d799be9a10fa30732ee31432c
+    hfRevision: 3260a77d6f04ad2a5b227b1915b6a1d148140fad
     hfAllowPatterns:
       - "UD-IQ4_XS/*"
     ggufFile: UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
@@ -108,10 +131,12 @@ spec:
     reasoning: "off"
     reasoningFormat: auto
     contextSize: 131072
+    cacheTypeK: q8_0
+    cacheTypeV: q8_0
     nGPULayers: 999
-    batchSize: 512
+    batchSize: 2048
     ubatchSize: 512
-    parallel: 2
+    parallel: 1
     threads: 8
     flashAttention: true
     jinja: true
