@@ -76,7 +76,10 @@ id (validation rows newest first), no timestamps.
   key that holds a digest-pinned image. `certified` only when the image,
   `-since` and `-evidence` keys are all present (the same rule
   `GetBackendCapabilityCertificate` callers apply); a triple missing one is
-  `incomplete`. `-artifact`, `-max-model-len`, `-gpu-util` are attributes, not
+  `incomplete`. A complete triple whose `-evidence` is exactly the anchor of
+  a validation row with no verdict (`pending` or another plan state) is
+  provisional: `experimental`, `evidenced: false`, with that row's decision
+  and id. `-artifact`, `-max-model-len`, `-gpu-util` are attributes, not
   certificates. The backend is the longest backend name the profile declares
   (`vllm-omni-x` → `vllm-omni`).
 - **lane**: GPU class from the `kubernetes.io/hostname` node selector via
