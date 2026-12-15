@@ -18,14 +18,17 @@ import (
 // A Model annotated with flexinfer.ai/context-overflow-to names a sibling lane
 // with a larger context window. When the Model's runtime rejects a completion
 // because the prompt does not fit (vLLM's 400 "maximum context length" /
-// "maximum model length"), the proxy replays the original request once to that
+// "maximum model length", llama-server's 400 "exceeds the available context
+// size"), the proxy replays the original request once to that
 // sibling instead of returning the 400. The runtime's own check decides, so the
 // proxy never estimates tokens, and every caller — proxy-direct clients and
 // LiteLLM, which forwards through this proxy — gets the same behaviour.
 //
 // Only 400 responses are held back; every other status, and every streamed
 // body, passes straight through. vLLM validates the prompt before it starts a
-// stream, so a context rejection always arrives as a complete JSON 400.
+// stream, and llama-server answers a streamed request whose first result is an
+// error with a plain JSON error instead of a stream, so a context rejection
+// always arrives as a complete JSON 400.
 const annotationContextOverflowTo = "flexinfer.ai/context-overflow-to"
 
 // headerContextOverflow tells the caller which lane served the request.
@@ -76,10 +79,21 @@ func (p *Proxy) contextOverflowTarget(ctx context.Context, modelName string) str
 // N tokens…" (renderer), "…longer than the maximum model length of N" (input
 // processor) or "Input length (N) exceeds model's maximum context length (N)"
 // (max_tokens resolution); max_tokens alone never errors, vLLM trims it.
+//
+// llama-server (checked at b13034) refuses a prompt that does not fit the
+// slot's context with a 400 exceed_context_size_error, worded as the retrieval
+// input window reads it (llamaCppWindowRefusal): "request (N tokens) exceeds
+// the available context size (N tokens)…" for a chat or completion prompt.
+// max_tokens alone never errors there either: generation stops at the window
+// with finish_reason "length".
 func isContextLengthError(body []byte) bool {
 	lower := bytes.ToLower(body)
-	return bytes.Contains(lower, []byte("maximum context length")) ||
-		bytes.Contains(lower, []byte("maximum model length"))
+	if bytes.Contains(lower, []byte("maximum context length")) ||
+		bytes.Contains(lower, []byte("maximum model length")) {
+		return true
+	}
+	_, over := llamaCppWindowRefusal(http.StatusBadRequest, body)
+	return over
 }
 
 // overflowCaptureWriter holds back a 400 response so the proxy can decide to

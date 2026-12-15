@@ -507,9 +507,12 @@ metadata:
 ```
 
 On `/v1/chat/completions` and `/v1/completions`, the proxy holds back the
-runtime's 400. If it is vLLM's prompt-length rejection ("maximum context
-length" / "maximum model length"), the proxy replays the original request
-once to the target. The target rewrites the model name and clamps
+runtime's 400. If it is a prompt-length rejection, from vLLM ("maximum
+context length" / "maximum model length") or llama.cpp's llama-server
+("exceeds the available context size" / "is larger than the max context
+size"), the proxy replays the original request once to the target. Both
+runtimes refuse a streamed request with the same JSON 400 before any stream
+starts, so streamed requests reroute too. The target rewrites the model name and clamps
 `max_tokens` for its own window, and the response carries
 `X-FlexInfer-Context-Overflow: <model>-><target>`.
 

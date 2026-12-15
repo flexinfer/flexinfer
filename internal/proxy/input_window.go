@@ -582,7 +582,9 @@ type engineRefusal struct {
 // llama-server's over-window messages at b11847 (server-context.cpp): an
 // input that cannot be split and is over the ubatch (HTTP 500) or over the
 // slot's context (HTTP 400), and one that can be split but leaves no room in
-// the context (HTTP 400, refused from n_ctx tokens up).
+// the context (HTTP 400, refused from n_ctx tokens up). Unchanged at b13034.
+// The context-overflow reroute reads the two 400s too (isContextLengthError):
+// a chat or completion prompt can be split, so it gets the third.
 var (
 	reOverUBatch   = regexp.MustCompile(`input \((\d+) tokens\) is too large to process\. increase the physical batch size \(current batch size: (\d+)\)`)
 	reOverContext  = regexp.MustCompile(`input \((\d+) tokens\) is larger than the max context size \((\d+) tokens\)`)
