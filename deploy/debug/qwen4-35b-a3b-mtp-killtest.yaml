@@ -9,8 +9,9 @@
 #
 # Image: llama.cpp b13335 (commit c873d177), built by CI job
 # publish_llamacpp_rocm_gfx1100_qwen4 from build/Dockerfile.llamacpp-rocm-gfx1100
-# unchanged (HIP, ROCm 7.2.3), tag llamacpp:rocm-gfx1100-qwen4-b13335. The
-# digest below is a placeholder until that build has pushed.
+# unchanged (HIP, ROCm 7.2.3), tag llamacpp:rocm-gfx1100-qwen4-b13335, pushed
+# 2026-12-15 20:01Z by master pipeline 44243 (job 571587). Not yet run on any
+# card.
 #
 # Source: unsloth/Qwen4-35B-A3B-GGUF at 3260a77d, directory UD-IQ4_XS (two
 # files). Part 1 carries the retrained MTP head (changed upstream on
@@ -23,10 +24,10 @@
 #   flexinfer.ai/backend-certificate-llamacpp-draft-mtp-draft2-min0
 #   flexinfer.ai/backend-certificate-llamacpp-draft-mtp-draft2-min0-since
 #   flexinfer.ai/backend-certificate-llamacpp-draft-mtp-draft2-min0-evidence
-# with the image equal to spec.image below. A provisional triple for the
-# b13335 digest goes in before the window (as row
-# gfx1100-llamacpp-b11847-2026-10-24 did); arm A3 needs the same for
-# draft-mtp-draft1-min0. The arms without MTP need none.
+# with the image equal to spec.image below. This MR adds a PROVISIONAL triple
+# for the b13335 digest to deploy/gpuprofiles/gfx1100.yaml (as row
+# gfx1100-llamacpp-b11847-2026-10-24 did), and the same for
+# draft-mtp-draft1-min0, which arm A3 needs. The arms without MTP need none.
 #
 # Arms, switched by the owner with merge patches on this Model (each patch
 # rolls the pod; the cache is shared because source, revision and file do not
@@ -98,8 +99,8 @@ metadata:
     flexinfer.ai/local-cache-on-delete: retain
 spec:
   backend: llamacpp
-  # PENDING: digest of rocm-gfx1100-qwen4-b13335, filled in before this MR leaves Draft
-  image: registry.harbor.lan/flexinfer/llamacpp@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  # llamacpp:rocm-gfx1100-qwen4-b13335 (master pipeline 44243, job 571587, pushed 2026-12-15 20:01Z)
+  image: registry.harbor.lan/flexinfer/llamacpp@sha256:2b732c7c8f410dc2de90eff21ea9be1f90df69e3b42fcf9c5a5a3ab33e8c2da9
   source: HF://unsloth/Qwen4-35B-A3B-GGUF
   cache:
     strategy: Local
