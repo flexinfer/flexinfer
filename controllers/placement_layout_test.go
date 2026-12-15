@@ -417,9 +417,12 @@ func TestPlacementLayoutXTXQwen4LaneRendersItsLoadFlags(t *testing.T) {
 	if env["LLAMA_ARG_KV_UNIFIED"] != "1" {
 		t.Fatalf("LLAMA_ARG_KV_UNIFIED = %q in the rendered container, want \"1\"", env["LLAMA_ARG_KV_UNIFIED"])
 	}
-	// Thinking on by default at effort high (KT-QWEN4-TENANT-THINK C1).
-	if env["LLAMA_ARG_REASONING_EFFORT"] != "high" {
-		t.Fatalf("LLAMA_ARG_REASONING_EFFORT = %q in the rendered container, want \"high\"", env["LLAMA_ARG_REASONING_EFFORT"])
+	// No server-wide effort (KT-QWEN4-TENANT-THINK C2): b13034 adds it to every
+	// request's template kwargs, and the template then raises on a request
+	// with enable_thinking=false, which Mills sends. The template's own
+	// default effort is high.
+	if v, ok := env["LLAMA_ARG_REASONING_EFFORT"]; ok {
+		t.Fatalf("LLAMA_ARG_REASONING_EFFORT = %q in the rendered container; a server-wide effort breaks enable_thinking=false requests", v)
 	}
 }
 
