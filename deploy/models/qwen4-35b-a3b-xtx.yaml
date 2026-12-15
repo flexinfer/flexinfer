@@ -28,15 +28,25 @@
 # 2026-12-14: C1 of KT-QWEN4-TENANT-THINK
 # (.loom/60-validation-matrix.md#xtx-qwen4-tenant-think-2026-12-14). The
 # owner chose thinking on by default for a tenant, at effort `high`, capped:
-#   - `reasoning: "on"` and LLAMA_ARG_REASONING_EFFORT=high. b13034 passes the
-#     effort to the chat template (`--reasoning-effort`), which accepts low,
-#     high and xhigh. A request still sets its own `reasoning_effort`, or
-#     turns thinking off with `chat_template_kwargs.enable_thinking: false`.
+#   - `reasoning: "on"`, plus LLAMA_ARG_REASONING_EFFORT=high until C2
+#     (below).
 #   - `reasoningBudget: 8192`: thinking ends after 8,192 tokens (about 2 min
 #     at 64 tok/s), so no caller waits minutes for an answer.
 # Exploration on 2026-12-14 (not a gate): at `high`, 22/31 on the hard code
 # set at a median of 730 tokens; tool calls barely think (p50 1.1 s).
 # Rollback: revert this change (thinking off again, the C0 spec).
+#
+# 2026-12-15: C2. C1's server-wide effort broke a caller's off switch: a
+# request with `chat_template_kwargs.enable_thinking: false` got HTTP 500,
+# because b13034 adds `--reasoning-effort` to every request's template
+# kwargs and the template raises on enable_thinking=false with effort high
+# ("Conflicting thinking settings"). Mills' flexinfer client sends exactly
+# that request on local routes. C2 drops the env and keeps `reasoning: "on"`,
+# which only sets the server default `enable_thinking: true`; a request's own
+# kwargs override it (b13034 server-common.cpp). With no effort given, the
+# template's default is `high`, so a request that says nothing about thinking
+# renders as under C1. A request still picks `reasoning_effort` low, high,
+# xhigh or off, or turns thinking off with `enable_thinking: false`.
 #
 # Placement: a text tenant between the idle tenant and the creative tier.
 #   - 400, ondemand, minReplicas 0: a request addressed to this lane takes the
@@ -111,8 +121,9 @@ spec:
       - per_layer_token_embd=CPU
     loadMode: mmap
     lazyMode: "on"
-    # Thinking on by default at effort high (env below), ended after 8,192
-    # tokens (C1). Before C1: `reasoning: "off"`, as on the Qwen3.8 lanes;
+    # Thinking on by default, ended after 8,192 tokens (C1). The effort is the
+    # template's default, high; no server-wide effort, so a request can still
+    # turn thinking off (C2). Before C1: `reasoning: "off"`, as on the Qwen3.8 lanes;
     # `reasoningBudget: 0` alone did not turn thinking off in the kill test.
     reasoning: "on"
     reasoningBudget: 8192
@@ -132,7 +143,6 @@ spec:
     hipVisibleDevices: '0'
     env:
       LLAMA_ARG_KV_UNIFIED: "1"
-      LLAMA_ARG_REASONING_EFFORT: high
   nodeSelector:
     kubernetes.io/hostname: cblevins-7900xtx
   resources:
