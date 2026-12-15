@@ -18,6 +18,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	aiv1alpha2 "github.com/flexinfer/flexinfer/api/v1alpha2"
@@ -29,6 +30,35 @@ const (
 	vllmInputContextError    = `{"error":{"message":"The decoder prompt (length 40001) is longer than the maximum model length of 32768. Make sure that max_model_len is no smaller than the number of text tokens.","type":"BadRequestError","code":400}}`
 	vllmMaxTokensContextErr  = `{"error":{"message":"Input length (40001) exceeds model's maximum context length (32768).","type":"BadRequestError","code":400}}`
 )
+
+// llama-server b13034's prompt-length refusals (server-context.cpp, as
+// format_error_response and server_task_result_error::to_json render them):
+// a prompt that can be split (every chat or completion prompt) and fills the
+// slot's context, and one that cannot be split and is over it. Both are 400
+// exceed_context_size_error, streamed or not.
+const (
+	llamaCppFillsContextError = `{"error":{"code":400,"message":"request (40001 tokens) exceeds the available context size (32768 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":40001,"n_ctx":32768}}`
+	llamaCppOverContextError  = `{"error":{"code":400,"message":"input (40001 tokens) is larger than the max context size (32768 tokens). skipping","type":"exceed_context_size_error","n_prompt_tokens":40001,"n_ctx":32768}}`
+)
+
+func TestIsContextLengthErrorLlamaCpp(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want bool
+	}{
+		{"fills the context", llamaCppFillsContextError, true},
+		{"over the context", llamaCppOverContextError, true},
+		// Over the ubatch is an encoder's 500, never a prompt-length 400.
+		{"over the ubatch", `{"error":{"code":500,"message":"input (40001 tokens) is too large to process. increase the physical batch size (current batch size: 512)","type":"server_error"}}`, false},
+		{"decision batch", `{"error":{"code":400,"message":"the question and its options (900 tokens) are too large to process. increase the batch size (current batch size: 512)","type":"invalid_request_error"}}`, false},
+		{"other 400", `{"error":{"code":400,"message":"\"messages\" must be an array","type":"invalid_request_error"}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, isContextLengthError([]byte(tc.body)))
+		})
+	}
+}
 
 func TestIsContextLengthError(t *testing.T) {
 	for _, body := range []string{vllmRendererContextError, vllmInputContextError, vllmMaxTokensContextErr} {
@@ -189,6 +219,25 @@ func TestServeProxyReroutesContextOverflow(t *testing.T) {
 	assert.EqualValues(t, 1, f.smallHits.Load())
 	assert.EqualValues(t, 1, f.bigHits.Load())
 	assert.Equal(t, "big-served", f.bigModel.Load(), "the replay carries the target's served name")
+	assert.Equal(t, before+1, testutil.ToFloat64(contextOverflowTotal.WithLabelValues("small", "big", "rerouted")))
+}
+
+func TestServeProxyReroutesLlamaCppContextOverflow(t *testing.T) {
+	f := newOverflowFixture(t, http.StatusBadRequest, llamaCppFillsContextError, overflowToBig, nil, aiv1alpha2.ModelPhaseReady)
+	small := &aiv1alpha2.Model{}
+	require.NoError(t, f.p.client.Get(context.Background(), client.ObjectKey{Name: "small", Namespace: "default"}, small))
+	small.Spec.Backend = "llamacpp"
+	require.NoError(t, f.p.client.Update(context.Background(), small))
+	before := testutil.ToFloat64(contextOverflowTotal.WithLabelValues("small", "big", "rerouted"))
+
+	rec := f.serve(t)
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"ok"`)
+	assert.Equal(t, "small->big", rec.Header().Get(headerContextOverflow))
+	assert.EqualValues(t, 1, f.smallHits.Load())
+	assert.EqualValues(t, 1, f.bigHits.Load())
+	assert.Equal(t, "big-served", f.bigModel.Load())
 	assert.Equal(t, before+1, testutil.ToFloat64(contextOverflowTotal.WithLabelValues("small", "big", "rerouted")))
 }
 
