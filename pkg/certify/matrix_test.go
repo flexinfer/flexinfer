@@ -142,7 +142,7 @@ func TestCertificates_RefuseLMFormatEnforcer(t *testing.T) {
 		aiv1alpha2.SetBackendCapabilityCertificate(obj, "vllm", capability, "registry.example/vllm@sha256:dddd", ".loom/so.md")
 	}
 	got := map[string]Entry{}
-	for _, e := range (profile{obj: obj, class: "gfx1100", source: "gfx1100.yaml"}).certificateEntries() {
+	for _, e := range (profile{obj: obj, class: "gfx1100", source: "gfx1100.yaml"}).certificateEntries(nil) {
 		got[e.Capability] = e
 	}
 	require.Len(t, got, 3)
@@ -152,6 +152,67 @@ func TestCertificates_RefuseLMFormatEnforcer(t *testing.T) {
 		assert.Equal(t, SupportUnsupported, e.SupportLevel, capability)
 		assert.False(t, e.Evidenced, capability)
 		assert.Contains(t, e.EvidenceNote, "LM-Format-Enforcer is never certified", capability)
+	}
+}
+
+// A complete triple whose -evidence anchors a row with no verdict (a pending
+// kill-test) is provisional, not certified. The rows' source is the matrix
+// path relative to the repository root, as loadValidationRows records it, so
+// the anchor is the annotation's own spelling.
+func TestCertificates_ProvisionalOnPendingRow(t *testing.T) {
+	const src = ".loom/60-validation-matrix.md"
+	rows := []validationRow{
+		{id: "xtx-mtp-killtest-2026-12-15", decision: DecisionPending, source: src},
+		{id: "gfx1100-llamacpp-2026-10-24", decision: DecisionPass, source: src},
+	}
+	cases := []struct {
+		name       string
+		capability string
+		evidence   string
+		support    string
+		evidenced  bool
+		decision   string
+		rowIDs     []string
+		note       string
+	}{
+		{name: "pending row", capability: "draft-mtp", evidence: src + "#xtx-mtp-killtest-2026-12-15",
+			support: SupportExperimental, decision: DecisionPending, rowIDs: []string{"xtx-mtp-killtest-2026-12-15"}, note: "provisional certificate"},
+		{name: "pending row, ./ prefix", capability: "draft-mtp", evidence: "./" + src + "#xtx-mtp-killtest-2026-12-15",
+			support: SupportExperimental, decision: DecisionPending, rowIDs: []string{"xtx-mtp-killtest-2026-12-15"}, note: "provisional certificate"},
+		{name: "pass row", capability: "draft-mtp", evidence: src + "#gfx1100-llamacpp-2026-10-24",
+			support: SupportCertified, evidenced: true},
+		{name: "not a matrix anchor", capability: "draft-mtp", evidence: ".loom/iteration-xtx-mtp-2026-12-15.md",
+			support: SupportCertified, evidenced: true},
+		{name: "anchor with trailing text", capability: "draft-mtp", evidence: src + "#xtx-mtp-killtest-2026-12-15 (window 1)",
+			support: SupportCertified, evidenced: true},
+		{name: "refused wins over pending", capability: "structured-outputs-lm-format-enforcer", evidence: src + "#xtx-mtp-killtest-2026-12-15",
+			support: SupportUnsupported, decision: DecisionPending, rowIDs: []string{"xtx-mtp-killtest-2026-12-15"}, note: "LM-Format-Enforcer is never certified"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := "llamacpp"
+			if strings.Contains(tc.capability, "lm-format-enforcer") {
+				backend = "vllm"
+			}
+			obj := &aiv1alpha2.GPUProfile{Spec: aiv1alpha2.GPUProfileSpec{
+				Architecture: "gfx1100",
+				Backends:     map[string]aiv1alpha2.BackendProfile{backend: {Support: "full"}},
+			}}
+			aiv1alpha2.SetBackendCapabilityCertificate(obj, backend, tc.capability, "registry.example/x@sha256:eeee", tc.evidence)
+			got := (profile{obj: obj, class: "gfx1100", source: "gfx1100.yaml"}).certificateEntries(rows)
+			require.Len(t, got, 1)
+			e := got[0]
+			assert.Equal(t, tc.support, e.SupportLevel)
+			assert.Equal(t, tc.evidenced, e.Evidenced)
+			assert.Equal(t, tc.decision, e.Decision)
+			assert.Equal(t, tc.rowIDs, e.ValidationRows)
+			assert.Equal(t, tc.evidence, e.Evidence, "the pointer stays the annotation's value")
+			if tc.note == "" {
+				assert.Empty(t, e.EvidenceNote)
+			} else {
+				assert.Contains(t, e.EvidenceNote, tc.note)
+			}
+		})
 	}
 }
 
