@@ -2037,9 +2037,9 @@
       "nodes": [
         "7900xtx"
       ],
-      "decision": "pending",
+      "decision": "pass",
       "title": "the XTX tenant swap canary. Row xtx-qwen4-tenant-think-c2-2026-12-15 passed, so the swap MR moves the card's always-on text tenant from the 128K Qwen3.8-27B lane to the Qwen4-35B-A3B lane: the Qwen4…",
-      "evidenced": false,
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-tenant-swap-2026-12-15",
       "date": "2026-12-15",
       "source": ".loom/60-validation-matrix.md"
