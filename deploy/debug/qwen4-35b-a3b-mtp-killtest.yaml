@@ -58,6 +58,10 @@
 #   - LLAMA_ARG_SPEC_DRAFT_P_MIN 0: the b13335 default, set so the arm does
 #     not move with a default. Upstream issue 33673 (GPU fault in long
 #     generations) reproduced on HIP only with p-min above 0.
+#   - LLAMA_ARG_LOG_VERBOSITY 4 (the -lv flag): llama-server prints the
+#     llama_kv_cache size lines only at verbosity 4, and bar P0 reads the KV
+#     types from them. Level 4 does not print the per-token debug lines
+#     (level 5). The 2026-12-13 kill test ran its arms at -lv 4 as well.
 #   - reasoning "off" with reasoningBudget 8192: thinking off by default on
 #     both cards (the owner's 2026-12-15 choice); the budget does nothing to a
 #     request that leaves thinking off and caps one that opts in with
@@ -154,6 +158,7 @@ spec:
       LLAMA_ARG_SPEC_DRAFT_CACHE_TYPE_K: q8_0
       LLAMA_ARG_SPEC_DRAFT_CACHE_TYPE_V: q8_0
       LLAMA_ARG_SPEC_DRAFT_P_MIN: "0"
+      LLAMA_ARG_LOG_VERBOSITY: "4"
   nodeSelector:
     kubernetes.io/hostname: cblevins-7900xtx
   resources:
