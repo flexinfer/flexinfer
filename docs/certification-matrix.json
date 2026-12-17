@@ -228,11 +228,11 @@
       "gpu_class": "gfx1100",
       "decision": "fail",
       "evidenced": true,
-      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-killtest-2026-12-15",
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-fit-2026-12-16",
       "validation_rows": [
-        "xtx-qwen4-mtp-killtest-2026-12-15"
+        "xtx-qwen4-mtp-fit-2026-12-16"
       ],
-      "date": "2026-12-15",
+      "date": "2026-12-16",
       "source": "deploy/gpuprofiles/gfx1100.yaml"
     },
     {
@@ -468,24 +468,6 @@
       "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx1100-llamacpp-b11847-2026-10-24",
       "date": "2026-10-24",
-      "source": "deploy/gpuprofiles/gfx1100.yaml"
-    },
-    {
-      "id": "gfx1100/llamacpp/draft-mtp-draft2-min0",
-      "kind": "certificate",
-      "support_level": "experimental",
-      "backend": "llamacpp",
-      "gpu_class": "gfx1100",
-      "capability": "draft-mtp-draft2-min0",
-      "decision": "pending",
-      "image": "registry.harbor.lan/flexinfer/llamacpp@sha256:2b732c7c8f410dc2de90eff21ea9be1f90df69e3b42fcf9c5a5a3ab33e8c2da9",
-      "evidenced": false,
-      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-fit-2026-12-16",
-      "evidence_note": "provisional certificate: its evidence row xtx-qwen4-mtp-fit-2026-12-16 has no verdict yet (pending)",
-      "validation_rows": [
-        "xtx-qwen4-mtp-fit-2026-12-16"
-      ],
-      "date": "2026-12-15",
       "source": "deploy/gpuprofiles/gfx1100.yaml"
     },
     {
@@ -1971,9 +1953,9 @@
       "nodes": [
         "7900xtx"
       ],
-      "decision": "pending",
+      "decision": "fail",
       "title": "KT-QWEN4-MTP-FIT, the re-run of KT-QWEN4-MTP (row xtx-qwen4-mtp-killtest-2026-12-15, fail on card memory alone) with a smaller micro-batch for the MTP draft context, pre-registered 2026-12-16. That…",
-      "evidenced": false,
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-fit-2026-12-16",
       "date": "2026-12-16",
       "source": ".loom/60-validation-matrix.md"
