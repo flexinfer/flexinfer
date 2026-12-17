@@ -36,16 +36,23 @@ metadata:
     flexinfer.ai/backend-certificate-llamacpp-draft-mtp: registry.harbor.lan/library/llamacpp@sha256:95c1d3901faba5fbbfa9ac173c4b40c479bcc604f1a41f873a975ce0cee0f2a1
     flexinfer.ai/backend-certificate-llamacpp-draft-mtp-since: "2026-10-24T16:18:00Z"
     flexinfer.ai/backend-certificate-llamacpp-draft-mtp-evidence: .loom/60-validation-matrix.md#gfx1100-llamacpp-b11847-2026-10-24
-    # 2026-12-17: no llama.cpp draft-mtp certificate. The Qwen4 MTP image
-    # (b13335 / ROCm 7.2.3, flexinfer/llamacpp:rocm-gfx1100-qwen4-b13335)
-    # carried a provisional draft-window-2 triple for two measurements, and
-    # both are `fail` on card memory alone: KT-QWEN4-MTP
-    # (row xtx-qwen4-mtp-killtest-2026-12-15) and its re-run KT-QWEN4-MTP-FIT
-    # (row xtx-qwen4-mtp-fit-2026-12-16). The triple is removed with the
-    # second record. The controller admits specType draft-mtp only with a
-    # triple for the Model's image, so the parked
-    # deploy/debug/qwen4-35b-a3b-mtp-killtest.yaml cannot start until a new
-    # pre-registered row brings a provisional triple back.
+    # 2026-12-17: PROVISIONAL llama.cpp draft-mtp certificate for the Qwen4
+    # MTP image (b13335 / ROCm 7.2.3,
+    # flexinfer/llamacpp:rocm-gfx1100-qwen4-b13335), draft window 2.
+    # The controller admits specType draft-mtp only with a triple for the
+    # Model's image, so the measurement itself needs it; only the one-shot
+    # deploy/debug/qwen4-35b-a3b-mtp-killtest.yaml selects this digest.
+    # Two measurements under earlier provisional triples are `fail` on card
+    # memory alone (rows xtx-qwen4-mtp-killtest-2026-12-15 and
+    # xtx-qwen4-mtp-fit-2026-12-16), and each record removed its triple.
+    # This one belongs to the confirming run named in -evidence
+    # (KT-QWEN4-MTP-FIT64, pending): the same image with a draft micro-batch
+    # of 64. No lane may set specType on this digest before that row is
+    # `pass`; if it does not pass, this triple is removed in the change that
+    # records it.
+    flexinfer.ai/backend-certificate-llamacpp-draft-mtp-draft2-min0: registry.harbor.lan/flexinfer/llamacpp@sha256:2b732c7c8f410dc2de90eff21ea9be1f90df69e3b42fcf9c5a5a3ab33e8c2da9
+    flexinfer.ai/backend-certificate-llamacpp-draft-mtp-draft2-min0-since: "2026-12-15T20:01:00Z"
+    flexinfer.ai/backend-certificate-llamacpp-draft-mtp-draft2-min0-evidence: .loom/60-validation-matrix.md#xtx-qwen4-mtp-fit64-2026-12-17
 spec:
   architecture: gfx1100
   vendor: amd
