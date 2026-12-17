@@ -104,6 +104,14 @@ func withDedicatedDeploymentConfig(t *testing.T, model *aiv1alpha2.Model, dedica
 
 func renderDedicatedFlagDeployment(t *testing.T, model *aiv1alpha2.Model) *appsv1.Deployment {
 	t.Helper()
+	return renderDedicatedFlagDeploymentOnProfile(t, model, nil)
+}
+
+// renderDedicatedFlagDeploymentOnProfile renders with the GPUProfile cache
+// primed with profile (nil: no profile), as a Model that sets a certified
+// llama.cpp feature needs: without a profile ensureDeployment refuses it.
+func renderDedicatedFlagDeploymentOnProfile(t *testing.T, model *aiv1alpha2.Model, profile *aiv1alpha2.GPUProfile) *appsv1.Deployment {
+	t.Helper()
 	s := runtime.NewScheme()
 	if err := scheme.AddToScheme(s); err != nil {
 		t.Fatalf("add k8s scheme: %v", err)
@@ -113,6 +121,11 @@ func renderDedicatedFlagDeployment(t *testing.T, model *aiv1alpha2.Model) *appsv
 	}
 	c := fake.NewClientBuilder().WithScheme(s).Build()
 	r := &ModelReconciler{Client: c, Scheme: s}
+	if profile != nil {
+		profiles := &GPUProfileReconciler{}
+		profiles.Prime(profile)
+		r.GPUProfiles = profiles
+	}
 	b, ok := backend.Get(model.Spec.Backend)
 	if !ok {
 		t.Fatalf("backend %q not registered", model.Spec.Backend)

@@ -437,11 +437,11 @@ func TestPlacementLayoutXTXQwen4LaneRendersItsLoadFlags(t *testing.T) {
 	}
 }
 
-// The staged 5930k candidate renders the one-slot spec the owner chose for
-// both 7900 XTX cards on 2026-12-15: the XTX tenant's load flags, one slot of
-// 131,072 tokens with q8_0 KV (the MTP draft context is sized to it, and f16
-// would not fit beside the head), thinking off, and no speculative flags until
-// KT-QWEN4-MTP certifies an image for them (row
+// The staged 5930k candidate renders the one spec the owner chose for both
+// 7900 XTX cards on 2026-12-15 and row xtx-qwen4-mtp-fit64-2026-12-17
+// certifies: the XTX tenant's load flags, one slot of 131,072 tokens with q8_0
+// KV for the main and the draft context, the MTP draft head with a window of
+// 2, p-min 0 and a draft micro-batch of 64, and thinking off (row
 // gfx1100-5930k-workhorse-qwen4-2026-12-15).
 func TestPlacementLayout5930kQwen4CandidateRendersItsLoadFlags(t *testing.T) {
 	model := loadDeployModelManifest(t, filepath.Join("..", "deploy", "models", layout5930kQwen4Candidate+".yaml"))
@@ -451,11 +451,16 @@ func TestPlacementLayout5930kQwen4CandidateRendersItsLoadFlags(t *testing.T) {
 	if model.Spec.GPU.Count == nil || *model.Spec.GPU.Count != 1 {
 		t.Fatalf("gpu.count must be 1: cblevins-5930k advertises one amd.com/gpu")
 	}
-	deployment := renderDedicatedFlagDeployment(t, model)
+	// The repository's gfx1100 GPUProfile: with specType set, ensureDeployment
+	// checks its draft-mtp certificate against the lane's image.
+	deployment := renderDedicatedFlagDeploymentOnProfile(t, model, loadGfx1100GPUProfile(t))
 	if n := len(deployment.Spec.Template.Spec.Containers); n == 0 {
 		t.Fatalf("rendered Deployment has no container")
 	}
 	container := deployment.Spec.Template.Spec.Containers[0]
+	if container.Image != model.Spec.Image {
+		t.Fatalf("rendered image %q, want spec.image %q", container.Image, model.Spec.Image)
+	}
 	args := " " + strings.Join(container.Args, " ") + " "
 	for _, want := range []string{
 		"--override-tensor per_layer_token_embd=CPU",
@@ -469,18 +474,28 @@ func TestPlacementLayout5930kQwen4CandidateRendersItsLoadFlags(t *testing.T) {
 		"--cache-type-v q8_0",
 		"--batch-size 2048",
 		"--ubatch-size 512",
+		"--spec-type draft-mtp",
+		"--spec-draft-n-max 2",
 	} {
 		if !strings.Contains(args, " "+want+" ") {
 			t.Fatalf("rendered args miss %q:\n%s", want, args)
 		}
 	}
-	// --spec-type would fail the controller's certificate check on the b13034
-	// image; the MTP settings arrive with the b13335 digest KT-QWEN4-MTP
-	// certifies.
-	for _, unwanted := range []string{"--spec-type", "--spec-draft-n-max", "--draft-max"} {
+	// No draftMin: the certified capability is draft-mtp-draft2-min0. The
+	// pre-b8955 spellings abort llama-server at startup.
+	for _, unwanted := range []string{"--spec-draft-n-min", "--draft-max", "--draft-min"} {
 		if strings.Contains(args, " "+unwanted+" ") {
 			t.Fatalf("rendered args carry %q:\n%s", unwanted, args)
 		}
+	}
+	// The draft context's settings are env only (no typed key renders them).
+	// The micro-batch is what row xtx-qwen4-mtp-fit64-2026-12-17 certified:
+	// at 512 and 256 the same spec failed on card memory.
+	wantEnv := map[string]string{
+		"LLAMA_ARG_SPEC_DRAFT_CACHE_TYPE_K": "q8_0",
+		"LLAMA_ARG_SPEC_DRAFT_CACHE_TYPE_V": "q8_0",
+		"LLAMA_ARG_SPEC_DRAFT_P_MIN":        "0",
+		"LLAMA_ARG_SPEC_DRAFT_N_UBATCH":     "64",
 	}
 	for _, e := range container.Env {
 		switch e.Name {
@@ -489,10 +504,42 @@ func TestPlacementLayout5930kQwen4CandidateRendersItsLoadFlags(t *testing.T) {
 		case "LLAMA_ARG_REASONING_EFFORT":
 			t.Fatalf("LLAMA_ARG_REASONING_EFFORT = %q: a server-wide effort breaks enable_thinking=false requests", e.Value)
 		}
+		if want, ok := wantEnv[e.Name]; ok {
+			if e.Value != want {
+				t.Fatalf("%s = %q, want %q", e.Name, e.Value, want)
+			}
+			delete(wantEnv, e.Name)
+		}
+	}
+	if len(wantEnv) != 0 {
+		t.Fatalf("rendered container env misses %v", wantEnv)
 	}
 	gpus := container.Resources.Limits[corev1.ResourceName("amd.com/gpu")]
 	if gpus.Value() != 1 {
 		t.Fatalf("container claims %s amd.com/gpu, want 1", gpus.String())
+	}
+}
+
+// The candidate passes the controller's two admission checks that a spec edit
+// can break, against the GPUProfile in this repository: the llama.cpp
+// draft-mtp certificate for its image digest (else the Model goes Failed), and
+// the VRAM estimate ceiling of 95 % of the profile's vramMB for one card (also
+// Failed). cblevins-5930k resolves to the same gfx1100 profile as the XTX.
+func TestPlacementLayout5930kQwen4CandidateIsAdmitted(t *testing.T) {
+	model := loadDeployModelManifest(t, filepath.Join("..", "deploy", "models", layout5930kQwen4Candidate+".yaml"))
+	profile := loadGfx1100GPUProfile(t)
+	arch := gpuArchFromNodeSelector(model.Spec.NodeSelector)
+	if arch != profile.Spec.Architecture {
+		t.Fatalf("nodeSelector resolves to %q, want the %q GPUProfile", arch, profile.Spec.Architecture)
+	}
+	if err := validateLlamaCppFeatureCertificates(model, profile, arch, model.Spec.Image); err != nil {
+		t.Fatalf("certificate check: %v", err)
+	}
+	if model.Spec.GPU.VRAMEstimateMB == nil {
+		t.Fatalf("gpu.vramEstimateMB is unset")
+	}
+	if est, ceiling := *model.Spec.GPU.VRAMEstimateMB, profile.Spec.VRAMMB*95/100; est > ceiling {
+		t.Fatalf("gpu.vramEstimateMB %d is above the controller's ceiling %d (95 %% of vramMB %d)", est, ceiling, profile.Spec.VRAMMB)
 	}
 }
 
