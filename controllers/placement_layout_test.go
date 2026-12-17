@@ -392,7 +392,9 @@ func TestPlacementLayoutXTXQwen4LaneRendersItsLoadFlags(t *testing.T) {
 	if _, wrapped := modelConfigMapForTest(t, model)["command"]; wrapped {
 		t.Fatalf("the lane must use the typed llama.cpp keys, not a command wrapper")
 	}
-	deployment := renderDedicatedFlagDeployment(t, model)
+	// The MTP opt-in renders only against a profile that certifies it: the
+	// shipped gfx1100 profile.
+	deployment := renderDedicatedFlagDeployment(t, model, loadGfx1100GPUProfile(t))
 	if n := len(deployment.Spec.Template.Spec.Containers); n == 0 {
 		t.Fatalf("rendered Deployment has no container")
 	}
@@ -410,9 +412,19 @@ func TestPlacementLayoutXTXQwen4LaneRendersItsLoadFlags(t *testing.T) {
 		"--parallel 1",
 		"--cache-type-k q8_0",
 		"--cache-type-v q8_0",
+		// The MTP draft head as certified (row xtx-qwen4-mtp-fit64-2026-12-17).
+		"--spec-type draft-mtp",
+		"--spec-draft-n-max 2",
 	} {
 		if !strings.Contains(args, want) {
 			t.Fatalf("rendered args miss %q:\n%s", want, args)
+		}
+	}
+	// The certificate is draft-mtp-draft2-min0: an explicit draftMin, or the
+	// pre-b8955 spelling that aborts b13335, must not appear.
+	for _, unwanted := range []string{"--spec-draft-n-min", "--draft-max", "--draft-min"} {
+		if strings.Contains(args, unwanted) {
+			t.Fatalf("rendered args carry %q, outside the certified draft-mtp-draft2-min0 spec:\n%s", unwanted, args)
 		}
 	}
 	env := map[string]string{}
@@ -424,12 +436,40 @@ func TestPlacementLayoutXTXQwen4LaneRendersItsLoadFlags(t *testing.T) {
 	if v, ok := env["LLAMA_ARG_KV_UNIFIED"]; ok {
 		t.Fatalf("LLAMA_ARG_KV_UNIFIED = %q in the rendered container; the one-slot spec does not set it", v)
 	}
-	// No server-wide effort (KT-QWEN4-TENANT-THINK C2): b13034 adds it to every
-	// request's template kwargs, and the template then raises on a request
-	// with enable_thinking=false, which Mills sends. The template's own
-	// default effort is high.
+	// The draft context's settings have no typed key. The micro-batch is
+	// what fits the card: at the default (512) and at 256 the spec failed on
+	// card memory, at 64 it passed (rows xtx-qwen4-mtp-fit-2026-12-16 and
+	// xtx-qwen4-mtp-fit64-2026-12-17).
+	for name, want := range map[string]string{
+		"LLAMA_ARG_SPEC_DRAFT_CACHE_TYPE_K": "q8_0",
+		"LLAMA_ARG_SPEC_DRAFT_CACHE_TYPE_V": "q8_0",
+		"LLAMA_ARG_SPEC_DRAFT_P_MIN":        "0",
+		"LLAMA_ARG_SPEC_DRAFT_N_UBATCH":     "64",
+	} {
+		if got, ok := env[name]; !ok || got != want {
+			t.Fatalf("%s = %q (set %v) in the rendered container, want %q", name, got, ok, want)
+		}
+	}
+	// No server-wide effort (KT-QWEN4-TENANT-THINK C2): llama.cpp (b13034 and
+	// b13335) adds it to every request's template kwargs, and the template
+	// then raises on a request with enable_thinking=false, which Mills sends.
+	// The template's own default effort is high.
 	if v, ok := env["LLAMA_ARG_REASONING_EFFORT"]; ok {
 		t.Fatalf("LLAMA_ARG_REASONING_EFFORT = %q in the rendered container; a server-wide effort breaks enable_thinking=false requests", v)
+	}
+}
+
+// The lane's draft-mtp opt-in is admitted only because the shipped gfx1100
+// GPUProfile certifies draft-mtp-draft2-min0 for exactly this image (row
+// xtx-qwen4-mtp-fit64-2026-12-17). A digest bump without a new certificate
+// would put the tenant in phase Failed.
+func TestPlacementLayoutXTXQwen4LaneIsCertifiedForMTP(t *testing.T) {
+	model := loadDeployModelManifest(t, filepath.Join("..", "deploy", "models", "qwen4-35b-a3b-xtx.yaml"))
+	profiles := &GPUProfileReconciler{}
+	profiles.Prime(loadGfx1100GPUProfile(t))
+	r := gpuTestReconciler(func(r *ModelReconciler) { r.GPUProfiles = profiles })
+	if err := r.validateBackendGPUCompatibility(model, &fakeGPUBackend{name: backend.NameLlamaCpp}, backend.GPUVendorAMD, "gfx1100"); err != nil {
+		t.Fatalf("the shipped gfx1100 GPUProfile does not admit the lane's MTP spec: %v", err)
 	}
 }
 

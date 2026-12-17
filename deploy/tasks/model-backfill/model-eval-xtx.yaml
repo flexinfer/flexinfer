@@ -17,7 +17,9 @@
 # probe in row xtx-qwen4-tenant-think-c2-2026-12-15), so 64 would end inside
 # the thinking with no answer. The unified spec (row
 # xtx-qwen4-tenant-unified-2026-12-15) turns thinking off by default, so a
-# probe with no thinking field answers at once; 1024 stays as headroom.
+# probe with no thinking field answers at once; 1024 stays as headroom. The
+# MTP draft head of that spec speeds decode and kept the eval score (row
+# xtx-qwen4-mtp-fit64-2026-12-17: 64/72 against 63/72 without MTP).
 apiVersion: ai.flexinfer/v1alpha2
 kind: ModelBackfill
 metadata:

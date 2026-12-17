@@ -102,7 +102,10 @@ func withDedicatedDeploymentConfig(t *testing.T, model *aiv1alpha2.Model, dedica
 	return out
 }
 
-func renderDedicatedFlagDeployment(t *testing.T, model *aiv1alpha2.Model) *appsv1.Deployment {
+// renderDedicatedFlagDeployment renders model's dedicated Deployment through
+// ensureDeployment. Pass the GPUProfiles a certified opt-in needs (draft-mtp,
+// for one); with none the reconciler has no profiles and such a Model fails.
+func renderDedicatedFlagDeployment(t *testing.T, model *aiv1alpha2.Model, profiles ...*aiv1alpha2.GPUProfile) *appsv1.Deployment {
 	t.Helper()
 	s := runtime.NewScheme()
 	if err := scheme.AddToScheme(s); err != nil {
@@ -113,6 +116,13 @@ func renderDedicatedFlagDeployment(t *testing.T, model *aiv1alpha2.Model) *appsv
 	}
 	c := fake.NewClientBuilder().WithScheme(s).Build()
 	r := &ModelReconciler{Client: c, Scheme: s}
+	if len(profiles) > 0 {
+		primed := &GPUProfileReconciler{}
+		for _, profile := range profiles {
+			primed.Prime(profile)
+		}
+		r.GPUProfiles = primed
+	}
 	b, ok := backend.Get(model.Spec.Backend)
 	if !ok {
 		t.Fatalf("backend %q not registered", model.Spec.Backend)

@@ -29,26 +29,44 @@
 #     differs; it serves without MTP too. The stage Job wipes this Model's
 #     directory and downloads both parts again (about 30 GiB), and the
 #     controller holds the lane at zero replicas while it does (see the row).
+#   - image 40229dae (llama.cpp b13034) -> 2b732c7c (b13335), and the MTP
+#     draft head: specType draft-mtp, draftMax 2, no draftMin, draft p-min 0,
+#     q8_0 KV for the draft context, draft micro-batch 64. This is the one
+#     spec the certificate covers: row
+#     .loom/60-validation-matrix.md#xtx-qwen4-mtp-fit64-2026-12-17
+#     (KT-QWEN4-MTP-FIT64, `pass` 2026-12-17, on this card) made the triple
+#     flexinfer.ai/backend-certificate-llamacpp-draft-mtp-draft2-min0 on
+#     GPUProfile gfx1100 final for this digest. The controller refuses a
+#     draft-mtp Model whose image has no such certificate.
+#   - vramEstimateMB 23,400 -> 24,064, from the MTP peak (below).
 # Consequence of (3), recorded and not argued: with thinking off on
 # 2026-12-14 this model scored 84/107 on the general sets and 16/27 on code
 # (row xtx-qwen4-tenant-2026-12-14), against 86 and 18 for the old tenant's
 # model; with thinking on it passed (row xtx-qwen4-tenant-think-c2-2026-12-15).
 #
-# Added in this MR before it leaves Draft, once KT-QWEN4-MTP is `pass`
-# (.loom/60-validation-matrix.md#xtx-qwen4-mtp-killtest-2026-12-15, Draft
-# !1599):
-#   - image -> registry.harbor.lan/flexinfer/llamacpp@sha256:2b732c7c8f410dc2de90eff21ea9be1f90df69e3b42fcf9c5a5a3ab33e8c2da9
-#     (llama.cpp b13335), here and in the XTX prewarm list in
-#     deploy/system/values-k3s.yaml (beside, not instead of, 40229dae until
-#     the gate passes);
-#   - specType: draft-mtp, draftMax: 2 (or 1 if the kill test's draft-1 arm
-#     wins);
-#   - env LLAMA_ARG_SPEC_DRAFT_CACHE_TYPE_K / _V: q8_0 and
-#     LLAMA_ARG_SPEC_DRAFT_P_MIN: "0", as the kill-test Model.
-# Why not now: the certificate for that digest on GPUProfile gfx1100 is
-# provisional until the kill test's row passes (the controller refuses an
-# MTP Model whose image has no certificate), and the kill test decides draft
-# window 2 or 1.
+# MTP on this card (rows xtx-qwen4-mtp-killtest-2026-12-15,
+# xtx-qwen4-mtp-fit-2026-12-16 and xtx-qwen4-mtp-fit64-2026-12-17):
+#   - The draft micro-batch is what makes it fit. At llama.cpp's default
+#     (512) the first run failed on card memory after a 126K prompt (23,801
+#     MiB against 23,757); at 256 the re-run failed on its peak (24,100
+#     against 24,064). At 64 the confirming run held every bar: 23,060 MiB
+#     after load, 23,576 after a 128,841-token prompt, peak 24,000 over the
+#     series (23,946 in an earlier recorded series), of the card's 24,560.
+#     Run-time growth of about 240 MiB over long generations is real and the
+#     micro-batch does not change it. Do not raise
+#     LLAMA_ARG_SPEC_DRAFT_N_UBATCH, add a slot or move any KV to f16
+#     without a new row.
+#   - Decode 100.8 / 104.0 / 88.2 tok/s on chat and 138.8 / 130.2 / 110.3 on
+#     JSON at 2K / 16K / 64K: 1.39x to 1.53x (chat) and 1.80x to 1.93x
+#     (JSON) of the same build without MTP. Prefill 0.94x; 64/72 on the
+#     workhorse set against 63/72 without MTP; tool calls 100/100.
+#   - LLAMA_ARG_LOG_VERBOSITY is not carried over from the kill-test Model.
+#     The kill test needed level 4 to read the KV size lines (its bar P0).
+#     This lane's gate reads only the MTP draft-context line (U1), which
+#     common/speculative.cpp logs at info level, plus /props and /slots. At
+#     level 4 the 35-minute kill-test window wrote 24K log lines, 4K of them
+#     graph reallocations, which an always-on lane would ship to Loki all
+#     day.
 #
 # History (the gates this lane passed or failed):
 # 2026-12-13: applied after the KT-QWEN4-GGUF pass of the same day
@@ -110,14 +128,27 @@
 # table is placed on the card and the load runs out of memory. The k3s
 # controller runs the 41f41ddf build since 2026-12-13 (!1573), which has them.
 #
-# Image: until KT-QWEN4-MTP passes, the kill test's digest, llama.cpp b13034
-# on HIP (ROCm 7.2.3). The XTX runtime pod carries b11847, which cannot read
-# this architecture, so the lane is a dedicated Deployment.
+# Image: llama.cpp b13335 (commit c873d177) on HIP (ROCm 7.2.3), tag
+# llamacpp:rocm-gfx1100-qwen4-b13335 (master pipeline 44243, job 571587),
+# the image of the MTP kill tests. It is held in the XTX prewarm list in
+# deploy/system/values-k3s.yaml beside the previous digest. The XTX runtime
+# pod carries b11847, which cannot read this architecture, so the lane is a
+# dedicated Deployment.
 #
-# Rollback: revert this change (two slots over 163,840, thinking on). A
-# full revert re-stages 85a51187 (another wipe and about 30 GiB, with the
-# lane down meanwhile); a revert that keeps hfRevision 3260a77d does not,
-# since that revision also serves without MTP.
+# Rollback. The spec before this change (the tenant since 2026-12-15):
+#   image registry.harbor.lan/flexinfer/llamacpp@sha256:40229dae9dc249fda2f566d228abbf5c1938d7709aebf31c72f77e69365c2703
+#   (b13034, still prewarmed on the XTX); hfRevision
+#   85a51187d937d87d799be9a10fa30732ee31432c; no specType, draftMax or draft
+#   env; parallel 2, contextSize 163840, env LLAMA_ARG_KV_UNIFIED "1", q8_0
+#   KV; reasoning "on" (no server-wide effort), reasoningBudget 8192;
+#   vramEstimateMB 23400.
+# A full revert of this change restores that and re-stages 85a51187 (another
+# wipe and about 30 GiB, with the lane down meanwhile). To drop only MTP,
+# remove specType, draftMax and the four LLAMA_ARG_SPEC_DRAFT_* env keys and
+# keep the image and hfRevision 3260a77d: that is arm A1 of the kill tests
+# (same build and weights without MTP, measured on this card), and it needs
+# neither a new download nor the certificate. 40229dae carries no draft-mtp
+# certificate, so going back to it means going back to no MTP.
 apiVersion: ai.flexinfer/v1alpha2
 kind: Model
 metadata:
@@ -128,15 +159,20 @@ metadata:
     flexinfer.ai/serving-priority-class: flexinfer-serving-critical
     flexinfer.ai/base-model-posture: clean
     flexinfer.ai/artifact-source: "HF://unsloth/Qwen4-35B-A3B-GGUF@3260a77d (UD-IQ4_XS, two files, retrained MTP head)"
-    flexinfer.ai/purpose: "Always-on Qwen4-35B-A3B text tenant on the 7900 XTX (mills-warm / mills-council), one slot at 131,072, thinking off by default (callers opt in per request)"
+    flexinfer.ai/purpose: "Always-on Qwen4-35B-A3B text tenant on the 7900 XTX (mills-warm / mills-council), one slot at 131,072, MTP draft head, thinking off by default (callers opt in per request)"
     flexinfer.ai/plan: .loom/60-validation-matrix.md#xtx-qwen4-tenant-unified-2026-12-15
     flexinfer.ai/promotion-state: promoted-tenant
-    flexinfer.ai/promotion-evidence: "kill test xtx-qwen4-35b-a3b-gguf-killtest-2026-12-06 passed 2026-12-13; lane gate xtx-qwen4-35b-a3b-lane-2026-12-13 passed 2026-12-14 on one slot at 131,072 with f16 KV; the two-slot q8_0 spec failed row xtx-qwen4-tenant-2026-12-14 with thinking off; with thinking on at high it failed row xtx-qwen4-tenant-think-2026-12-14 on C1 alone (a server-wide effort broke enable_thinking=false); matrix row xtx-qwen4-tenant-think-c2-2026-12-15 passed 2026-12-15 on C2"
-    # A cold 120K prompt prefills in about 92 s (1,365 tok/s).
+    flexinfer.ai/promotion-evidence: "kill test xtx-qwen4-35b-a3b-gguf-killtest-2026-12-06 passed 2026-12-13; lane gate xtx-qwen4-35b-a3b-lane-2026-12-13 passed 2026-12-14 on one slot at 131,072 with f16 KV; the two-slot q8_0 spec failed row xtx-qwen4-tenant-2026-12-14 with thinking off; with thinking on at high it failed row xtx-qwen4-tenant-think-2026-12-14 on C1 alone (a server-wide effort broke enable_thinking=false); matrix row xtx-qwen4-tenant-think-c2-2026-12-15 passed 2026-12-15 on C2; the MTP spec (b13335, one slot at 131,072, q8_0 main and draft KV, draft micro-batch 64) passed kill test xtx-qwen4-mtp-fit64-2026-12-17 on this card 2026-12-17; unified gate xtx-qwen4-tenant-unified-2026-12-15 pending"
+    # A cold 120K prompt prefilled in about 92 s (1,365 tok/s) on b13034
+    # without MTP; with MTP at a draft micro-batch of 64 a 128,841-token
+    # prompt took 110 s (1,170 tok/s), because the draft context decodes the
+    # prompt too (row xtx-qwen4-mtp-fit64-2026-12-17).
     flexinfer.ai/lane-first-byte-budget: 600s
 spec:
   backend: llamacpp
-  image: registry.harbor.lan/flexinfer/llamacpp@sha256:40229dae9dc249fda2f566d228abbf5c1938d7709aebf31c72f77e69365c2703
+  # llamacpp:rocm-gfx1100-qwen4-b13335 (llama.cpp b13335). Rollback digest
+  # and spec: header.
+  image: registry.harbor.lan/flexinfer/llamacpp@sha256:2b732c7c8f410dc2de90eff21ea9be1f90df69e3b42fcf9c5a5a3ab33e8c2da9
   source: HF://unsloth/Qwen4-35B-A3B-GGUF
   cache:
     strategy: Local
@@ -150,10 +186,16 @@ spec:
     shared: 7900xtx-textgen
     # 2026-12-15 swap: 400 -> 300, the idle tenant (see header).
     priority: 300
-    # Unified spec: estimated 22.3 GiB after load and 22.6 GiB at 126K with
-    # MTP (not measured; the gate re-measures). Kept at the kill test's
-    # value, which is also the hold bar of the 24 h canary.
-    vramEstimateMB: 23400
+    # From the MTP peak, not the load figure: on this card the certified
+    # spec held 23,060 MiB after load, 23,576 after a 126K prompt and
+    # peaked at 24,000 over a long-generation series (row
+    # xtx-qwen4-mtp-fit64-2026-12-17; 23,946 in the earlier series at 64),
+    # with about 240 MiB of run-time growth. 24,064 is that row's peak bar,
+    # the ceiling the certificate holds this spec to. Against the profile's
+    # 24,576 budget it leaves 512 for a second member. No co-residency
+    # changes: at 23,400 the smallest member (snac-decode, 1,500) already did
+    # not fit beside this lane.
+    vramEstimateMB: 24064
   serverless:
     enabled: true
     minReplicas: 1
@@ -181,6 +223,13 @@ spec:
     reasoning: "off"
     reasoningBudget: 8192
     reasoningFormat: auto
+    # MTP draft head (row xtx-qwen4-mtp-fit64-2026-12-17): renders
+    # --spec-type draft-mtp --spec-draft-n-max 2. No draftMin: the
+    # certificate is draft-mtp-draft2-min0, and llama.cpp's n_min default is
+    # 0. The draft context's KV type, p-min and micro-batch have no typed key
+    # and go by env below.
+    specType: draft-mtp
+    draftMax: 2
     contextSize: 131072
     cacheTypeK: q8_0
     cacheTypeV: q8_0
@@ -194,6 +243,17 @@ spec:
     fitOff: true
     metrics: true
     hipVisibleDevices: '0'
+    env:
+      # q8_0 for the draft context as for the main one; the draft context is
+      # sized to the main context and cannot be capped (f16 does not fit).
+      LLAMA_ARG_SPEC_DRAFT_CACHE_TYPE_K: q8_0
+      LLAMA_ARG_SPEC_DRAFT_CACHE_TYPE_V: q8_0
+      # The b13335 default, pinned: upstream issue 33673 (GPU fault in long
+      # generations) reproduced on HIP only with p-min above 0.
+      LLAMA_ARG_SPEC_DRAFT_P_MIN: "0"
+      # Draft micro-batch 64: what passed. 512 (the default) and 256 failed
+      # on card memory.
+      LLAMA_ARG_SPEC_DRAFT_N_UBATCH: "64"
   nodeSelector:
     kubernetes.io/hostname: cblevins-7900xtx
   resources:
