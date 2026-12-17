@@ -28,6 +28,11 @@
 # for the b13335 digest to deploy/gpuprofiles/gfx1100.yaml (as row
 # gfx1100-llamacpp-b11847-2026-10-24 did), and the same for
 # draft-mtp-draft1-min0, which arm A3 needs. The arms without MTP need none.
+# 2026-12-17: the kill test and its re-run are `fail` on card memory alone
+# (draft micro-batch 512 and 256). The confirming run at 64 is `pass` (row
+# xtx-qwen4-mtp-fit64-2026-12-17) and the draft2 triple is final. This
+# manifest stays parked without the key; the owner set
+# LLAMA_ARG_SPEC_DRAFT_N_UBATCH with the patch that opened each window.
 #
 # Arms, switched by the owner with merge patches on this Model (each patch
 # rolls the pod; the cache is shared because source, revision and file do not

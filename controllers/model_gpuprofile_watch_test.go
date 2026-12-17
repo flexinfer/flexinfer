@@ -185,23 +185,77 @@ func TestRequestsForGPUProfileModels_NoFanoutForNonProfileObject(t *testing.T) {
 	}
 }
 
-func TestGPUProfileSpecChangePredicate(t *testing.T) {
-	oldProfile := newGPUProfile("gfx906", "flexinfer-system", "gfx906")
-	oldProfile.Generation = 1
-	newSameGen := oldProfile.DeepCopy()
-	newSpecEdit := oldProfile.DeepCopy()
-	newSpecEdit.Generation = 2
+func TestGPUProfileModelInputChangePredicate(t *testing.T) {
+	const (
+		certKey      = "flexinfer.ai/backend-certificate-pyannote-speaker-diarization"
+		certImage    = "registry.harbor.lan/flexinfer/runtime@sha256:d5a0d5a0d5a0d5a0d5a0d5a0d5a0d5a0d5a0d5a0d5a0d5a0d5a0d5a0d5a0d5a0"
+		certImageNew = "registry.harbor.lan/flexinfer/runtime@sha256:90648c350783694d4858e88a31aefcdf682d171571801905c3ddd64c64c530d7"
+	)
+	// base is a certified profile carrying unrelated metadata, as Flux leaves it.
+	base := newGPUProfile("gfx906", "flexinfer-system", "gfx906")
+	base.Generation = 1
+	base.ResourceVersion = "100"
+	base.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": "flexinfer"}
+	base.Annotations = map[string]string{
+		"kubectl.kubernetes.io/last-applied-configuration": "{}",
+		certKey:               certImage,
+		certKey + "-since":    "2026-12-01T00:00:00Z",
+		certKey + "-evidence": ".loom/60-validation-matrix.md#gfx906-diarize-job",
+	}
+	edit := func(mutate func(p *aiv1alpha2.GPUProfile)) *aiv1alpha2.GPUProfile {
+		p := base.DeepCopy()
+		p.ResourceVersion = "101"
+		mutate(p)
+		return p
+	}
+	uncertified := edit(func(p *aiv1alpha2.GPUProfile) {
+		delete(p.Annotations, certKey)
+		delete(p.Annotations, certKey+"-since")
+		delete(p.Annotations, certKey+"-evidence")
+	})
 
-	if !gpuProfileSpecChange.Create(event.CreateEvent{Object: oldProfile}) {
+	cases := []struct {
+		name     string
+		old, new *aiv1alpha2.GPUProfile
+		want     bool
+	}{
+		{name: "spec edit (generation bump)", old: base, new: edit(func(p *aiv1alpha2.GPUProfile) { p.Generation = 2 }), want: true},
+		{name: "certificate added", old: uncertified, new: base, want: true},
+		{name: "certificate added to a profile with no annotations", old: edit(func(p *aiv1alpha2.GPUProfile) { p.Annotations = nil }), new: base, want: true},
+		{name: "certificate image changed", old: base, new: edit(func(p *aiv1alpha2.GPUProfile) { p.Annotations[certKey] = certImageNew }), want: true},
+		{name: "certificate evidence changed", old: base, new: edit(func(p *aiv1alpha2.GPUProfile) { p.Annotations[certKey+"-evidence"] = "!1600" }), want: true},
+		{name: "certificate removed", old: base, new: uncertified, want: true},
+		{name: "one companion removed", old: base, new: edit(func(p *aiv1alpha2.GPUProfile) { delete(p.Annotations, certKey+"-since") }), want: true},
+		{name: "canary marker set", old: base, new: edit(func(p *aiv1alpha2.GPUProfile) {
+			aiv1alpha2.SetBackendCanary(p, "vllm", "matrix row")
+		}), want: true},
+		{name: "unrelated annotation changed", old: base, new: edit(func(p *aiv1alpha2.GPUProfile) {
+			p.Annotations["kubectl.kubernetes.io/last-applied-configuration"] = `{"changed":true}`
+			p.Annotations["reconcile.fluxcd.io/requestedAt"] = "2026-12-17T00:00:00Z"
+		}), want: false},
+		{name: "labels changed", old: base, new: edit(func(p *aiv1alpha2.GPUProfile) { p.Labels["team"] = "gpu" }), want: false},
+		{name: "status-only update", old: base, new: edit(func(p *aiv1alpha2.GPUProfile) {
+			p.Status.Cached = true
+			now := metav1.Now()
+			p.Status.LastCachedTime = &now
+		}), want: false},
+		{name: "resync with nothing changed", old: base, new: base.DeepCopy(), want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := gpuProfileModelInputChange.Update(event.UpdateEvent{ObjectOld: tc.old, ObjectNew: tc.new}); got != tc.want {
+				t.Fatalf("Update() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	if !gpuProfileModelInputChange.Create(event.CreateEvent{Object: base}) {
 		t.Fatal("create event should fan out")
 	}
-	if gpuProfileSpecChange.Update(event.UpdateEvent{ObjectOld: oldProfile, ObjectNew: newSameGen}) {
-		t.Fatal("status-only update (same generation) should not fan out")
-	}
-	if !gpuProfileSpecChange.Update(event.UpdateEvent{ObjectOld: oldProfile, ObjectNew: newSpecEdit}) {
-		t.Fatal("spec edit (generation bump) should fan out")
-	}
-	if gpuProfileSpecChange.Delete(event.DeleteEvent{Object: oldProfile}) {
+	if gpuProfileModelInputChange.Delete(event.DeleteEvent{Object: base}) {
 		t.Fatal("delete event should not fan out (cache-prime would race removal)")
+	}
+	if gpuProfileModelInputChange.Generic(event.GenericEvent{Object: base}) {
+		t.Fatal("generic event should not fan out")
 	}
 }

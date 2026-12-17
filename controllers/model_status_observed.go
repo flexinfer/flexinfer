@@ -20,6 +20,7 @@ import (
 	"context"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	aiv1alpha2 "github.com/flexinfer/flexinfer/api/v1alpha2"
@@ -84,6 +85,27 @@ func (o *observedStatus) refresh(model *aiv1alpha2.Model) {
 		return
 	}
 	o.status = model.Status.DeepCopy()
+}
+
+// conditionsChanged reports whether any of condTypes on model differs in
+// presence, status, reason or message from the observation. Without an
+// observation it reports false, so helpers driven directly keep their
+// existing write behavior.
+func (o *observedStatus) conditionsChanged(model *aiv1alpha2.Model, condTypes ...string) bool {
+	if o == nil || o.status == nil || model == nil {
+		return false
+	}
+	for _, condType := range condTypes {
+		was := meta.FindStatusCondition(o.status.Conditions, condType)
+		now := meta.FindStatusCondition(model.Status.Conditions, condType)
+		if (was == nil) != (now == nil) {
+			return true
+		}
+		if was != nil && (was.Status != now.Status || was.Reason != now.Reason || was.Message != now.Message) {
+			return true
+		}
+	}
+	return false
 }
 
 // persistStatus writes model.Status unless it matches the status this pass

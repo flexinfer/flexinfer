@@ -228,11 +228,11 @@
       "gpu_class": "gfx1100",
       "decision": "pass",
       "evidenced": true,
-      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-35b-a3b-lane-2026-12-13",
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-fit64-2026-12-17",
       "validation_rows": [
-        "xtx-qwen4-35b-a3b-lane-2026-12-13"
+        "xtx-qwen4-mtp-fit64-2026-12-17"
       ],
-      "date": "2026-12-13",
+      "date": "2026-12-17",
       "source": "deploy/gpuprofiles/gfx1100.yaml"
     },
     {
@@ -471,38 +471,15 @@
       "source": "deploy/gpuprofiles/gfx1100.yaml"
     },
     {
-      "id": "gfx1100/llamacpp/draft-mtp-draft1-min0",
-      "kind": "certificate",
-      "support_level": "experimental",
-      "backend": "llamacpp",
-      "gpu_class": "gfx1100",
-      "capability": "draft-mtp-draft1-min0",
-      "decision": "pending",
-      "image": "registry.harbor.lan/flexinfer/llamacpp@sha256:2b732c7c8f410dc2de90eff21ea9be1f90df69e3b42fcf9c5a5a3ab33e8c2da9",
-      "evidenced": false,
-      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-killtest-2026-12-15",
-      "evidence_note": "provisional certificate: its evidence row xtx-qwen4-mtp-killtest-2026-12-15 has no verdict yet (pending)",
-      "validation_rows": [
-        "xtx-qwen4-mtp-killtest-2026-12-15"
-      ],
-      "date": "2026-12-15",
-      "source": "deploy/gpuprofiles/gfx1100.yaml"
-    },
-    {
       "id": "gfx1100/llamacpp/draft-mtp-draft2-min0",
       "kind": "certificate",
-      "support_level": "experimental",
+      "support_level": "certified",
       "backend": "llamacpp",
       "gpu_class": "gfx1100",
       "capability": "draft-mtp-draft2-min0",
-      "decision": "pending",
       "image": "registry.harbor.lan/flexinfer/llamacpp@sha256:2b732c7c8f410dc2de90eff21ea9be1f90df69e3b42fcf9c5a5a3ab33e8c2da9",
-      "evidenced": false,
-      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-killtest-2026-12-15",
-      "evidence_note": "provisional certificate: its evidence row xtx-qwen4-mtp-killtest-2026-12-15 has no verdict yet (pending)",
-      "validation_rows": [
-        "xtx-qwen4-mtp-killtest-2026-12-15"
-      ],
+      "evidenced": true,
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-fit64-2026-12-17",
       "date": "2026-12-15",
       "source": "deploy/gpuprofiles/gfx1100.yaml"
     },
@@ -2002,6 +1979,38 @@
       "source": "deploy/models/embeddings.yaml"
     },
     {
+      "id": "xtx-qwen4-mtp-fit64-2026-12-17",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "llamacpp",
+      "gpu_class": "gfx1100",
+      "nodes": [
+        "7900xtx"
+      ],
+      "decision": "pass",
+      "title": "KT-QWEN4-MTP-FIT64, the confirming run of the Qwen4 MTP spec at a fixed draft micro-batch of 64, pre-registered 2026-12-17. The re-run (row xtx-qwen4-mtp-fit-2026-12-16) is fail on the peak bar alone…",
+      "evidenced": true,
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-fit64-2026-12-17",
+      "date": "2026-12-17",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
+      "id": "xtx-qwen4-mtp-fit-2026-12-16",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "llamacpp",
+      "gpu_class": "gfx1100",
+      "nodes": [
+        "7900xtx"
+      ],
+      "decision": "fail",
+      "title": "KT-QWEN4-MTP-FIT, the re-run of KT-QWEN4-MTP (row xtx-qwen4-mtp-killtest-2026-12-15, fail on card memory alone) with a smaller micro-batch for the MTP draft context, pre-registered 2026-12-16. That…",
+      "evidenced": true,
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-fit-2026-12-16",
+      "date": "2026-12-16",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
       "id": "gfx1100-5930k-workhorse-qwen4-2026-12-15",
       "kind": "validation",
       "support_level": "experimental",
@@ -2026,9 +2035,9 @@
       "nodes": [
         "7900xtx"
       ],
-      "decision": "pending",
+      "decision": "fail",
       "title": "KT-QWEN4-MTP, a kill test of the MTP draft head for Qwen4-35B-A3B on the flex 7900 XTX (host cblevins-7900xtx), pre-registered 2026-12-15 before anything ran. Why: the owner decided on 2026-12-15…",
-      "evidenced": false,
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-killtest-2026-12-15",
       "date": "2026-12-15",
       "source": ".loom/60-validation-matrix.md"
