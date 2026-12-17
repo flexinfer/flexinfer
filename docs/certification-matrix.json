@@ -226,13 +226,13 @@
       "support_level": "supported",
       "backend": "llamacpp",
       "gpu_class": "gfx1100",
-      "decision": "fail",
+      "decision": "pass",
       "evidenced": true,
-      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-fit-2026-12-16",
+      "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-fit64-2026-12-17",
       "validation_rows": [
-        "xtx-qwen4-mtp-fit-2026-12-16"
+        "xtx-qwen4-mtp-fit64-2026-12-17"
       ],
-      "date": "2026-12-16",
+      "date": "2026-12-17",
       "source": "deploy/gpuprofiles/gfx1100.yaml"
     },
     {
@@ -473,18 +473,13 @@
     {
       "id": "gfx1100/llamacpp/draft-mtp-draft2-min0",
       "kind": "certificate",
-      "support_level": "experimental",
+      "support_level": "certified",
       "backend": "llamacpp",
       "gpu_class": "gfx1100",
       "capability": "draft-mtp-draft2-min0",
-      "decision": "pending",
       "image": "registry.harbor.lan/flexinfer/llamacpp@sha256:2b732c7c8f410dc2de90eff21ea9be1f90df69e3b42fcf9c5a5a3ab33e8c2da9",
-      "evidenced": false,
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-fit64-2026-12-17",
-      "evidence_note": "provisional certificate: its evidence row xtx-qwen4-mtp-fit64-2026-12-17 has no verdict yet (pending)",
-      "validation_rows": [
-        "xtx-qwen4-mtp-fit64-2026-12-17"
-      ],
       "date": "2026-12-15",
       "source": "deploy/gpuprofiles/gfx1100.yaml"
     },
@@ -1971,9 +1966,9 @@
       "nodes": [
         "7900xtx"
       ],
-      "decision": "pending",
+      "decision": "pass",
       "title": "KT-QWEN4-MTP-FIT64, the confirming run of the Qwen4 MTP spec at a fixed draft micro-batch of 64, pre-registered 2026-12-17. The re-run (row xtx-qwen4-mtp-fit-2026-12-16) is fail on the peak bar alone…",
-      "evidenced": false,
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-mtp-fit64-2026-12-17",
       "date": "2026-12-17",
       "source": ".loom/60-validation-matrix.md"
