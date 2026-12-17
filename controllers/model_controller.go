@@ -20,6 +20,7 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -479,6 +480,23 @@ func (r *ModelReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	// rendering; an uncertified opt-in renders nothing and never blocks.
 	applyStructuredOutputCondition(model, r.structuredOutputDecisionFor(model, b, gpuVendor, gpuArch))
 
+	// Persist a gate outcome that moved (a refusal cleared by a restored
+	// certificate or a recovered GPU, a certificate condition flipped) before
+	// anything else writes. The cache staging path patches status against a
+	// copy taken after these edits and decodes the server's reply into model,
+	// which would drop them, and the later writers compare against snapshots
+	// that already include them; without this write the Model can leave Failed
+	// while Schedulable stays False with the old refusal message.
+	if observedStatusFrom(ctx).conditionsChanged(model,
+		aiv1alpha2.ConditionModelSchedulable,
+		aiv1alpha2.ConditionBackendCertificate,
+		aiv1alpha2.ConditionStructuredOutput) {
+		if err := r.persistStatus(ctx, model); err != nil {
+			log.Error(err, "Failed to persist scheduling gate conditions")
+			return ctrl.Result{}, err
+		}
+	}
+
 	// Ensure Service exists early (needed for stable endpoints even while cache is warming).
 	if err := r.ensureService(ctx, model, b); err != nil {
 		log.Error(err, "Failed to ensure Service")
@@ -807,7 +825,7 @@ func (r *ModelReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			handler.EnqueueRequestsFromMapFunc(r.requestsForGPULeaseGroup)).
 		Watches(&aiv1alpha2.GPUProfile{},
 			handler.EnqueueRequestsFromMapFunc(r.requestsForGPUProfileModels),
-			builder.WithPredicates(gpuProfileSpecChange)).
+			builder.WithPredicates(gpuProfileModelInputChange)).
 		Watches(&aiv1alpha2.GamingSession{},
 			handler.EnqueueRequestsFromMapFunc(r.requestsForGamingSessionModels)).
 		Watches(&aiv1alpha2.LoRAAdapter{},
@@ -961,21 +979,74 @@ var serviceMeaningfulChange = predicate.Funcs{
 	},
 }
 
-// gpuProfileSpecChange admits GPUProfile events that can alter Model
-// reconcile outcomes: profile creation and spec edits (generation bumps).
+// gpuProfileModelInputChange admits GPUProfile events that can alter Model
+// reconcile outcomes: profile creation, spec edits (generation bumps), and
+// edits to the annotations the Model reconcile reads (see
+// gpuProfileModelInputAnnotations).
+//
+// The annotation half matters because backend certificates live on
+// annotations, and an annotation-only edit does not bump generation. A
+// certificate refusal fails the Model and returns without a requeue, so
+// before this predicate looked at annotations a certificate restored after a
+// removal left the Model Failed until something else touched it.
+//
 // Status-only updates (e.g. the GPUProfileReconciler's own Cached/LastCached
-// writes) bump resourceVersion but not generation and must not fan out.
+// writes) bump resourceVersion but neither generation nor annotations, and
+// metadata churn from Flux or kubectl (last-applied-configuration, managed
+// fields, labels) changes nothing the reconcile reads; neither fans out.
 // Delete is dropped: the map function primes the profile cache with the
 // observed object, and priming a deleted profile would race the cache
 // removal in GPUProfileReconciler.Reconcile; Models pick up arch defaults on
 // their next natural reconcile instead.
-var gpuProfileSpecChange = predicate.Funcs{
+var gpuProfileModelInputChange = predicate.Funcs{
 	CreateFunc: func(event.CreateEvent) bool { return true },
 	UpdateFunc: func(e event.UpdateEvent) bool {
-		return e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration()
+		if e.ObjectOld == nil || e.ObjectNew == nil {
+			return true // admit rather than risk missing a change
+		}
+		if e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration() {
+			return true
+		}
+		return !maps.Equal(gpuProfileModelInputAnnotations(e.ObjectOld), gpuProfileModelInputAnnotations(e.ObjectNew))
 	},
 	DeleteFunc:  func(event.DeleteEvent) bool { return false },
 	GenericFunc: func(event.GenericEvent) bool { return false },
+}
+
+// gpuProfileModelInputAnnotationPrefixes are the GPUProfile annotation
+// families the Model reconcile reads through GPUProfileReconciler.LookupProfile:
+//
+//   - backend capability certificates (flexinfer.ai/backend-certificate-*):
+//     the pyannote backend gate (evaluateBackendCertificate), the llama.cpp
+//     opt-in gate (validateLlamaCppFeatureCertificates, at reconcile and again
+//     at render), and the vLLM structured-output gate (evaluateStructuredOutput,
+//     which decides whether --structured-outputs-config renders);
+//   - backend canary markers (flexinfer.ai/backend-canary-*): read by
+//     validateBackendGPUCompatibility for its BackendCanary event.
+//
+// No GPUProfile label feeds a Model reconcile. Everything else the reconcile
+// reads from a profile is spec, covered by the generation check.
+var gpuProfileModelInputAnnotationPrefixes = []string{
+	aiv1alpha2.BackendCertificateAnnotationPrefix,
+	aiv1alpha2.BackendCanaryAnnotationPrefix,
+}
+
+// gpuProfileModelInputAnnotations returns the subset of obj's annotations in
+// gpuProfileModelInputAnnotationPrefixes, or nil when there are none.
+func gpuProfileModelInputAnnotations(obj client.Object) map[string]string {
+	var out map[string]string
+	for k, v := range obj.GetAnnotations() {
+		for _, prefix := range gpuProfileModelInputAnnotationPrefixes {
+			if strings.HasPrefix(k, prefix) {
+				if out == nil {
+					out = map[string]string{}
+				}
+				out[k] = v
+				break
+			}
+		}
+	}
+	return out
 }
 
 // Start implements manager.Runnable. It performs a one-time sweep after the
@@ -1222,14 +1293,6 @@ func (r *ModelReconciler) requestsForSharedGroup(ctx context.Context, namespace,
 	return requests
 }
 
-// requestsForGPUProfileModels returns reconcile requests for every Model
-// whose resolved GPU architecture matches the changed GPUProfile. Combined
-// with the create/generation-change predicate in SetupWithManager, this
-// propagates profile spec edits to dependent Models without operators
-// manually annotating CRs (DEBT-CTL-01). The map function first primes the
-// GPUProfileReconciler cache with the observed object so Model reconciles
-// fanned out by this watch never read a stale profile while the sibling
-// controller's own cache update races.
 // requestsForLoRAAdapterModel re-enqueues the parent Model when a LoRAAdapter
 // targeting it is created, changed, or deleted. Without this fan-out the
 // Deployment only gains --enable-lora / VLLM_ALLOW_RUNTIME_LORA_UPDATING if the
@@ -1246,6 +1309,15 @@ func (r *ModelReconciler) requestsForLoRAAdapterModel(ctx context.Context, obj c
 	}}}
 }
 
+// requestsForGPUProfileModels returns reconcile requests for every Model
+// whose resolved GPU architecture matches the changed GPUProfile. Combined
+// with gpuProfileModelInputChange in SetupWithManager, this propagates
+// profile spec edits and certificate/canary annotation edits to dependent
+// Models without operators manually annotating CRs (DEBT-CTL-01). The map
+// function first primes the GPUProfileReconciler cache with the observed
+// object (spec and annotations) so Model reconciles fanned out by this watch
+// never read a stale profile while the sibling controller's own cache update
+// races.
 func (r *ModelReconciler) requestsForGPUProfileModels(ctx context.Context, obj client.Object) []ctrl.Request {
 	profile, ok := obj.(*aiv1alpha2.GPUProfile)
 	if !ok || profile == nil {
