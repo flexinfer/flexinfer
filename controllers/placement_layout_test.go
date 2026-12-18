@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -49,6 +50,10 @@ const (
 	// Qwen3.8-27B lane before it.
 	layoutWarmLane = "qwen4-35b-a3b-xtx"
 	layout128KLane = "qwen38-27b-xtx-warm-canary"
+	// layout5930kQwen4Candidate is the staged candidate for the workhorse
+	// (row gfx1100-5930k-workhorse-qwen4-2026-12-15): parked behind it until
+	// the swap MR.
+	layout5930kQwen4Candidate = "qwen4-35b-a3b-workhorse"
 )
 
 var layout5930kMembers = []string{
@@ -58,6 +63,7 @@ var layout5930kMembers = []string{
 	"muse-glimmer-30b-tools",
 	"qwen35-9b-ablit-rp-5930k",
 	"qwen36-35b-mtp-uncensored-5930k",
+	layout5930kQwen4Candidate,
 }
 
 var layoutXTXCreative = []string{
@@ -456,6 +462,157 @@ func TestPlacementLayoutXTXQwen4LaneRendersItsLoadFlags(t *testing.T) {
 	// The template's own default effort is high.
 	if v, ok := env["LLAMA_ARG_REASONING_EFFORT"]; ok {
 		t.Fatalf("LLAMA_ARG_REASONING_EFFORT = %q in the rendered container; a server-wide effort breaks enable_thinking=false requests", v)
+	}
+}
+
+// The staged 5930k candidate renders the one spec the owner chose for both
+// 7900 XTX cards on 2026-12-15 and row xtx-qwen4-mtp-fit64-2026-12-17
+// certifies: the XTX tenant's load flags, one slot of 131,072 tokens with q8_0
+// KV for the main and the draft context, the MTP draft head with a window of
+// 2, p-min 0 and a draft micro-batch of 64, and thinking off (row
+// gfx1100-5930k-workhorse-qwen4-2026-12-15).
+func TestPlacementLayout5930kQwen4CandidateRendersItsLoadFlags(t *testing.T) {
+	model := loadDeployModelManifest(t, filepath.Join("..", "deploy", "models", layout5930kQwen4Candidate+".yaml"))
+	if _, wrapped := modelConfigMapForTest(t, model)["command"]; wrapped {
+		t.Fatalf("the lane must use the typed llama.cpp keys, not a command wrapper")
+	}
+	if model.Spec.GPU.Count == nil || *model.Spec.GPU.Count != 1 {
+		t.Fatalf("gpu.count must be 1: cblevins-5930k advertises one amd.com/gpu")
+	}
+	// The repository's gfx1100 GPUProfile: with specType set, ensureDeployment
+	// checks its draft-mtp certificate against the lane's image.
+	deployment := renderDedicatedFlagDeployment(t, model, loadGfx1100GPUProfile(t))
+	if n := len(deployment.Spec.Template.Spec.Containers); n == 0 {
+		t.Fatalf("rendered Deployment has no container")
+	}
+	container := deployment.Spec.Template.Spec.Containers[0]
+	if container.Image != model.Spec.Image {
+		t.Fatalf("rendered image %q, want spec.image %q", container.Image, model.Spec.Image)
+	}
+	args := " " + strings.Join(container.Args, " ") + " "
+	for _, want := range []string{
+		"--override-tensor per_layer_token_embd=CPU",
+		"--load-mode mmap",
+		"--lazy-mode on",
+		"--reasoning off",
+		"--reasoning-budget 8192",
+		"--ctx-size 131072",
+		"--parallel 1",
+		"--cache-type-k q8_0",
+		"--cache-type-v q8_0",
+		"--batch-size 2048",
+		"--ubatch-size 512",
+		"--spec-type draft-mtp",
+		"--spec-draft-n-max 2",
+	} {
+		if !strings.Contains(args, " "+want+" ") {
+			t.Fatalf("rendered args miss %q:\n%s", want, args)
+		}
+	}
+	// No draftMin: the certified capability is draft-mtp-draft2-min0. The
+	// pre-b8955 spellings abort llama-server at startup.
+	for _, unwanted := range []string{"--spec-draft-n-min", "--draft-max", "--draft-min"} {
+		if strings.Contains(args, " "+unwanted+" ") {
+			t.Fatalf("rendered args carry %q:\n%s", unwanted, args)
+		}
+	}
+	// The draft context's settings are env only (no typed key renders them).
+	// The micro-batch is what row xtx-qwen4-mtp-fit64-2026-12-17 certified:
+	// at 512 and 256 the same spec failed on card memory.
+	wantEnv := map[string]string{
+		"LLAMA_ARG_SPEC_DRAFT_CACHE_TYPE_K": "q8_0",
+		"LLAMA_ARG_SPEC_DRAFT_CACHE_TYPE_V": "q8_0",
+		"LLAMA_ARG_SPEC_DRAFT_P_MIN":        "0",
+		"LLAMA_ARG_SPEC_DRAFT_N_UBATCH":     "64",
+	}
+	for _, e := range container.Env {
+		switch e.Name {
+		case "LLAMA_ARG_KV_UNIFIED":
+			t.Fatalf("LLAMA_ARG_KV_UNIFIED = %q: the one-slot spec has no pool to share", e.Value)
+		case "LLAMA_ARG_REASONING_EFFORT":
+			t.Fatalf("LLAMA_ARG_REASONING_EFFORT = %q: a server-wide effort breaks enable_thinking=false requests", e.Value)
+		}
+		if want, ok := wantEnv[e.Name]; ok {
+			if e.Value != want {
+				t.Fatalf("%s = %q, want %q", e.Name, e.Value, want)
+			}
+			delete(wantEnv, e.Name)
+		}
+	}
+	if len(wantEnv) != 0 {
+		t.Fatalf("rendered container env misses %v", wantEnv)
+	}
+	gpus := container.Resources.Limits[corev1.ResourceName("amd.com/gpu")]
+	if gpus.Value() != 1 {
+		t.Fatalf("container claims %s amd.com/gpu, want 1", gpus.String())
+	}
+}
+
+// The candidate passes the controller's two admission checks that a spec edit
+// can break, against the GPUProfile in this repository: the llama.cpp
+// draft-mtp certificate for its image digest (else the Model goes Failed), and
+// the VRAM estimate ceiling of 95 % of the profile's vramMB for one card (also
+// Failed). cblevins-5930k resolves to the same gfx1100 profile as the XTX.
+func TestPlacementLayout5930kQwen4CandidateIsAdmitted(t *testing.T) {
+	model := loadDeployModelManifest(t, filepath.Join("..", "deploy", "models", layout5930kQwen4Candidate+".yaml"))
+	profile := loadGfx1100GPUProfile(t)
+	arch := gpuArchFromNodeSelector(model.Spec.NodeSelector)
+	if arch != profile.Spec.Architecture {
+		t.Fatalf("nodeSelector resolves to %q, want the %q GPUProfile", arch, profile.Spec.Architecture)
+	}
+	if err := validateLlamaCppFeatureCertificates(model, profile, arch, model.Spec.Image); err != nil {
+		t.Fatalf("certificate check: %v", err)
+	}
+	if model.Spec.GPU.VRAMEstimateMB == nil {
+		t.Fatalf("gpu.vramEstimateMB is unset")
+	}
+	if est, ceiling := *model.Spec.GPU.VRAMEstimateMB, profile.Spec.VRAMMB*95/100; est > ceiling {
+		t.Fatalf("gpu.vramEstimateMB %d is above the controller's ceiling %d (95 %% of vramMB %d)", est, ceiling, profile.Spec.VRAMMB)
+	}
+}
+
+// While staged, the candidate claims none of the incumbent's serviceLabels or
+// LiteLLM aliases, sets no route-priority and is no overflow target, so no
+// caller that does not name it can reach it. The swap MR adds them.
+func TestPlacementLayout5930kQwen4CandidateClaimsNoWorkhorseRoute(t *testing.T) {
+	lanes := loadLayoutGroup(t, layoutWorkhorse, layout5930kQwen4Candidate)
+	cand := lanes[layout5930kQwen4Candidate]
+	incumbent := map[string]bool{}
+	for _, l := range lanes[layoutWorkhorse].Spec.ServiceLabels {
+		incumbent[l] = true
+	}
+	if lanes[layoutWorkhorse].Spec.LiteLLM != nil {
+		for _, a := range lanes[layoutWorkhorse].Spec.LiteLLM.Aliases {
+			incumbent[a] = true
+		}
+		incumbent[lanes[layoutWorkhorse].Spec.LiteLLM.ServedModelName] = true
+	}
+	for _, l := range cand.Spec.ServiceLabels {
+		if incumbent[l] {
+			t.Errorf("%s claims the incumbent's serviceLabel %q", layout5930kQwen4Candidate, l)
+		}
+	}
+	if cand.Spec.LiteLLM != nil {
+		if cand.Spec.LiteLLM.Enabled != nil && *cand.Spec.LiteLLM.Enabled {
+			t.Errorf("%s must keep litellm disabled while staged", layout5930kQwen4Candidate)
+		}
+		for _, a := range cand.Spec.LiteLLM.Aliases {
+			if incumbent[a] {
+				t.Errorf("%s claims the incumbent's litellm alias %q", layout5930kQwen4Candidate, a)
+			}
+		}
+	}
+	if v, ok := cand.Annotations[constants.AnnotationRoutePriority]; ok {
+		t.Errorf("%s sets route-priority %q while staged", layout5930kQwen4Candidate, v)
+	}
+	if v, ok := cand.Annotations["flexinfer.ai/context-overflow-to"]; ok {
+		t.Errorf("%s sets context-overflow-to %q while staged", layout5930kQwen4Candidate, v)
+	}
+	if got := lanes[layoutWorkhorse].Annotations["flexinfer.ai/context-overflow-to"]; got == layout5930kQwen4Candidate {
+		t.Errorf("%s overflows to the staged candidate", layoutWorkhorse)
+	}
+	if isWarmPinnedSharedModel(cand) || isWarmPrimaryModel(cand) {
+		t.Errorf("%s must be minReplicas 0 and ondemand while staged", layout5930kQwen4Candidate)
 	}
 }
 

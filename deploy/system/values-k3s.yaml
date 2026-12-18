@@ -1141,6 +1141,8 @@ imagePrewarm:
         # every cold start would re-pull 18 GB. Same digest as the lane's
         # spec.image.
         - registry.harbor.lan/flexinfer/runtime@sha256:2c94c6d973fab09d9304891b26a25a026bc6e6bdecfe304b138de6c118d219cc
+        # 2026-12-15 (staged lane qwen4-35b-a3b-workhorse, row gfx1100-5930k-workhorse-qwen4-2026-12-15), 2026-12-17: llama.cpp b13335 (llamacpp:rocm-gfx1100-qwen4-b13335), the digest GPUProfile gfx1100's draft-mtp-draft2-min0 certificate names (row xtx-qwen4-mtp-fit64-2026-12-17, `pass`); held so the swap is a container start. Same digest as the lane's spec.image. It replaces the b13034 line (40229dae) the lane held before it took MTP; no other 5930k lane uses b13034.
+        - registry.harbor.lan/flexinfer/llamacpp@sha256:2b732c7c8f410dc2de90eff21ea9be1f90df69e3b42fcf9c5a5a3ab33e8c2da9
     # 2026-09-13 (issue #74 S3'): the gfx906 runtime DaemonSet hosts the whole
     # retrieval plane (bge-large, bge-reranker, gte-qwen2) plus the only voice
     # tier, and RollingUpdate terminates the old pod before the new one pulls.
