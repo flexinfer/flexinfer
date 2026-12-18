@@ -34,10 +34,12 @@
 # (C0 of the gate) adds those and moves the incumbent to minReplicas 0.
 #
 # Same model, file and load keys as qwen4-35b-a3b-xtx (the 7900 XTX's
-# tenant), which takes this same spec in its own MR. The settings, and why:
+# tenant), which has served this same spec since 2026-12-18 (!1601; its gate
+# row xtx-qwen4-tenant-unified-2026-12-15 is pending its 24 h hold). The
+# settings, and why:
 #   - Image: llama.cpp b13335 (commit c873d177), tag
 #     llamacpp:rocm-gfx1100-qwen4-b13335, the digest the certificate names.
-#     b13034 (the tenant's image until its own MR) has no MTP for this model.
+#     b13034 (the tenant's image until 2026-12-18) has no MTP for this model.
 #   - specType draft-mtp, draftMax 2, no draftMin: capability
 #     draft-mtp-draft2-min0. Without the GPUProfile triple for this exact
 #     digest the controller sets the Model Failed (controllers/model_gpu.go,
@@ -62,8 +64,8 @@
 #   - q8_0 KV for the main context: f16 with the head does not fit the card.
 #   - hfRevision 3260a77d: the repo revision with the retrained MTP head
 #     (part 1 re-uploaded 2026-12-07, part 2 unchanged). All 881 non-MTP
-#     tensors of part 1 are byte-identical to the tenant's 85a51187 (row
-#     xtx-qwen4-mtp-killtest-2026-12-15, K3).
+#     tensors of part 1 are byte-identical to 85a51187, the tenant's
+#     revision until 2026-12-18 (row xtx-qwen4-mtp-killtest-2026-12-15, K3).
 #   - Thinking off by default (`reasoning: "off"`, no
 #     LLAMA_ARG_REASONING_EFFORT). `reasoningBudget: 8192` does nothing to a
 #     request that leaves thinking off; it caps one that opts in. The
@@ -73,8 +75,8 @@
 #     `chat_template_kwargs.enable_thinking: true` (and may add
 #     `reasoning_effort`). A top-level `reasoning_effort` without
 #     `enable_thinking` returns HTTP 500 from the chat template on b13335
-#     (measured in row xtx-qwen4-mtp-killtest-2026-12-15; W6 of the gate
-#     records it on this lane).
+#     (measured in row xtx-qwen4-mtp-killtest-2026-12-15, and on the tenant's
+#     copy of this spec on 2026-12-18; W6 of the gate records it on this lane).
 #   - batchSize 2048 over ubatch 512, as on the tenant and in the kill tests.
 #   - gpu.count 1: this node advertises one amd.com/gpu (the XTX's 2 is for
 #     its iGPU). Group 5930k-textgen.
