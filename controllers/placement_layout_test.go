@@ -32,6 +32,7 @@ import (
 	aiv1alpha2 "github.com/flexinfer/flexinfer/api/v1alpha2"
 	"github.com/flexinfer/flexinfer/backend"
 	"github.com/flexinfer/flexinfer/pkg/constants"
+	"github.com/flexinfer/flexinfer/pkg/modelmeta"
 	pkgrt "github.com/flexinfer/flexinfer/pkg/runtime"
 )
 
@@ -876,6 +877,54 @@ func layoutWindow(m *aiv1alpha2.Model) int {
 		}
 	}
 	return 0
+}
+
+// The 5930k workhorse has one slot, so it spills a second request at once to
+// the XTX tenant (flexinfer.ai/overflow-to, internal/proxy/overflow_route.go).
+// The proxy moves a request only when the source declares seats and the
+// target can take it: Ready, serving the path, a window at least the
+// source's, and a free seat (class_route.go detourStayReason). The target
+// here is the warm-pinned tenant on the other card, never a lane that shares
+// the workhorse's card, and it sets no overflow of its own (a request moves
+// at most once). Depends on prerequisite (5) of row
+// gfx1100-5930k-workhorse-qwen4-2026-12-15.
+func TestPlacementLayoutWorkhorseOverflowsToTheTenant(t *testing.T) {
+	lanes := loadLayoutGroup(t, layoutWorkhorse, layoutWarmLane)
+	wh, tenant := lanes[layoutWorkhorse], lanes[layoutWarmLane]
+	if got := wh.Annotations["flexinfer.ai/overflow-to"]; got != layoutWarmLane {
+		t.Fatalf("%s overflow-to = %q, want the tenant %q", layoutWorkhorse, got, layoutWarmLane)
+	}
+	seats := func(m *aiv1alpha2.Model) int {
+		for _, k := range []string{"maxNumSeqs", "parallel"} {
+			if n := m.Spec.ConfigInt(k, 0); n > 0 {
+				return n
+			}
+		}
+		return 0
+	}
+	if seats(wh) != 1 {
+		t.Fatalf("%s declares %d seats; a lane with no seats never overflows, and the spec is one slot", layoutWorkhorse, seats(wh))
+	}
+	if seats(tenant) < 1 {
+		t.Fatalf("overflow target %s declares no seat", layoutWarmLane)
+	}
+	if !isWarmPinnedSharedModel(tenant) {
+		t.Fatalf("overflow target %s is not warm-pinned (minReplicas >= 1)", layoutWarmLane)
+	}
+	if tenant.Spec.GPU.Shared == wh.Spec.GPU.Shared {
+		t.Fatalf("overflow target %s shares the workhorse's card (%s)", layoutWarmLane, wh.Spec.GPU.Shared)
+	}
+	from := modelmeta.ResolveTokenLimits(&wh.Spec).ContextWindow
+	to := modelmeta.ResolveTokenLimits(&tenant.Spec).ContextWindow
+	if from == 0 || to < from {
+		t.Fatalf("overflow window %d -> %d: the target must hold the source's window", from, to)
+	}
+	if paths := tenant.Annotations[constants.AnnotationServePaths]; paths != "" && !strings.Contains(paths, "/v1/chat/completions") {
+		t.Fatalf("overflow target %s does not serve chat completions (serve-paths %q)", layoutWarmLane, paths)
+	}
+	if v := tenant.Annotations["flexinfer.ai/overflow-to"]; v != "" {
+		t.Fatalf("overflow target %s overflows again to %q", layoutWarmLane, v)
+	}
 }
 
 // TestPlacementLayoutDoesNotRestartTheWarmLanes proves the layout edits to the

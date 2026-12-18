@@ -416,10 +416,13 @@ card, annotate the lane with the lanes that may take its overflow, in order:
 
 ```yaml
 metadata:
-  name: qwen38-27b-autoround-workhorse
+  name: qwen4-35b-a3b-workhorse
   annotations:
-    flexinfer.ai/overflow-to: qwen38-27b-xtx-warm-canary
+    flexinfer.ai/overflow-to: qwen4-35b-a3b-xtx
 ```
+
+That is the 5930k workhorse: one slot, with the same model and spec on the
+7900 XTX's tenant.
 
 While the lane has a free seat nothing changes. Once its in-flight requests
 reach its seats (`flexinfer.ai/lane-seats`, else `spec.config.maxNumSeqs`,

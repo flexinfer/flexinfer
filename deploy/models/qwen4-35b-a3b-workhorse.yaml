@@ -25,6 +25,16 @@
 #     Model and Local cache; never delete it (that removes its node cache).
 #   - No context-overflow target: this lane and the XTX tenant both hold
 #     131,072 tokens, so there is no larger window to replay a prompt to.
+# On top of C0, its own commit (it depends on prerequisite (5) of the gate
+# row, the XTX tenant on this same spec with its gate verdict, and can be
+# dropped or split into a follow-up MR): flexinfer.ai/overflow-to names the
+# XTX tenant. With one slot, a request that finds this lane at its seat goes
+# to the tenant if the tenant is Ready, has a free seat, serves the path and
+# holds at least this lane's window (internal/proxy/overflow_route.go,
+# class_route.go detourStayReason); otherwise it waits in llama-server's
+# queue here. A request moves at most once, and a parked tenant is only
+# stamped with demand, which never takes the XTX from a higher-priority
+# creative lane. Gate bars W4 and W7 measure it.
 # What merging does on the node: the controller's election (multiModel,
 # budget 24,576) makes this lane the 5930k-textgen leader as soon as the
 # incumbent has had no demand for 2 minutes (warm-primary reclaim), or at
@@ -159,6 +169,11 @@ metadata:
     # as failover and sets none, so label requests stay here while this lane
     # is Ready and move to the tenant when it is not.
     flexinfer.ai/route-priority: "100"
+    # One slot (parallel 1): a second request at once spills to the XTX
+    # tenant, the same model, file and spec on the other card (header). The
+    # 7-day replay of the incumbent's traffic had two requests at once 1.64 %
+    # of the time, some callers in bursts. Needs prerequisite (5).
+    flexinfer.ai/overflow-to: qwen4-35b-a3b-xtx
     flexinfer.ai/lane-first-byte-budget: 600s
 spec:
   backend: llamacpp
