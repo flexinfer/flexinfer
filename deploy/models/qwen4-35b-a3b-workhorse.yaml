@@ -1,9 +1,44 @@
-# Qwen4-35B-A3B on the 5930k: the staged candidate for the always-on workhorse
-# lane. Staged 2026-12-15 and parked behind the incumbent
-# (qwen38-27b-autoround-workhorse, 900, primary, minReplicas 1), which keeps
-# serving everything. Gate: KT-QWEN4-WORKHORSE
-# (.loom/60-validation-matrix.md#gfx1100-5930k-workhorse-qwen4-2026-12-15),
-# pre-registered and pending.
+# Qwen4-35B-A3B on the 5930k: the always-on workhorse lane since the swap MR
+# (C0 of gate KT-QWEN4-WORKHORSE,
+# .loom/60-validation-matrix.md#gfx1100-5930k-workhorse-qwen4-2026-12-15).
+# Staged 2026-12-15 and parked behind the Qwen3.8-27B workhorse
+# (qwen38-27b-autoround-workhorse) until C0. The gate is pending: its bars
+# W1 to W8 run after C0, so nothing below is measured on this card.
+#
+# C0, the swap (drafted 2026-12-18; its own MR and the owner's go):
+#   - 850 -> 900, ondemand -> primary, minReplicas 0 -> 1, idleTimeout
+#     15m -> 12h: the incumbent's always-on values.
+#   - Takes the incumbent's routes: serviceLabels workhorse, loom-workhorse
+#     and reasoning, LiteLLM enabled with those as aliases, and
+#     flexinfer.ai/route-priority "100" (the XTX tenant claims the same
+#     labels as failover and has none, so the proxy keeps them here while
+#     this lane is Ready). Not `qwen38-27b`: that label names a model this
+#     lane is not, as on the XTX tenant since 2026-12-15; C0 drops it from
+#     the incumbent too, so nothing claims it after the swap.
+#   - Every serving setting below is unchanged: the pod this lane starts is
+#     the certified spec.
+#   - The incumbent goes to 850, ondemand, minReplicas 0 and gives up every
+#     label, alias, route-priority and its context-overflow target, in the
+#     same change. It must: the LiteLLM manager gives an alias to the first
+#     Deployment in name order that claims it, whatever its replicas, and
+#     qwen38-27b-autoround-workhorse sorts before this lane. It keeps its
+#     Model and Local cache; never delete it (that removes its node cache).
+#   - No context-overflow target: this lane and the XTX tenant both hold
+#     131,072 tokens, so there is no larger window to replay a prompt to.
+# What merging does on the node: the controller's election (multiModel,
+# budget 24,576) makes this lane the 5930k-textgen leader as soon as the
+# incumbent has had no demand for 2 minutes (warm-primary reclaim), or at
+# once when a request names this lane (a demanded member of higher priority
+# preempts a Ready one, busy or not). The incumbent scales to zero and this
+# lane's pod waits for the one amd.com/gpu, so the card is empty from the
+# incumbent's exit to this lane's load. While it is empty, label callers
+# reach the XTX tenant (it claims the same labels); callers that name this
+# lane queue on its cold start. The swap starts a 5-minute cooldown in which
+# nothing else is elected. controllers/placement_layout_test.go pins it.
+# Rollback: revert C0. The incumbent is 900, primary and minReplicas 1 again
+# and reclaims the card once this lane has been idle 2 minutes (its labels
+# leave with the revert, so label callers move off it); its warm boot is
+# about 2 to 3 minutes from its kept cache and compile cache.
 #
 # The owner's choices of 2026-12-15: the workhorse moves to this model only
 # with the MTP draft head (without it the model decodes at about 0.90x /
@@ -24,14 +59,12 @@
 # xtx-qwen4-mtp-fit-2026-12-16), and the controller checks only the image
 # and the capability, not the env keys.
 #
-# Merging this file applies a parked lane, stages its ~30 GiB GGUF cache on
-# the 5930k and adds its image to the 5930k prewarm list. It starts no pod: at
-# 850 and `ondemand` with minReplicas 0 it is statically parked behind the 900
-# primary (the proxy answers at once and no demand is recorded;
-# controllers/placement_layout_test.go). It claims no serviceLabel, no LiteLLM
-# alias, no route-priority and no overflow or context-overflow target, so
-# only a caller that names it reaches it, and then it is refused. The swap MR
-# (C0 of the gate) adds those and moves the incumbent to minReplicas 0.
+# Staging (2026-12-15, !1596): merging the file applied a parked lane,
+# staged its ~30 GiB GGUF cache on the 5930k and added its image to the 5930k
+# prewarm list. It started no pod: at 850 and `ondemand` with minReplicas 0
+# it was statically parked behind the 900 primary, and it claimed no
+# serviceLabel, LiteLLM alias, route-priority or overflow target. C0 (above)
+# gives it the incumbent's place.
 #
 # Same model, file and load keys as qwen4-35b-a3b-xtx (the 7900 XTX's
 # tenant), which has served this same spec since 2026-12-18 (!1601; its gate
@@ -95,9 +128,11 @@
 # Cache: Local on nvme-1r-gpu with flashLoader off, as the incumbent uses on
 # this node.
 #
-# Rollback: delete this file from the kustomization (that deletes this Local
-# Model and its node cache, which only this lane uses). Never delete the
-# incumbent Model: deleting a Local Model removes its node cache.
+# Rollback: revert C0 (above); this lane parks with its cache kept. Removing
+# the lane altogether means first reverting C0, then deleting this file from
+# the kustomization (that deletes this Local Model and its node cache, which
+# only this lane uses). Never delete the incumbent Model: deleting a Local
+# Model removes its node cache.
 apiVersion: ai.flexinfer/v1alpha2
 kind: Model
 metadata:
@@ -108,16 +143,22 @@ metadata:
     flexinfer.ai/serving-priority-class: flexinfer-serving-critical
     flexinfer.ai/base-model-posture: clean
     flexinfer.ai/artifact-source: "HF://unsloth/Qwen4-35B-A3B-GGUF@3260a77d (UD-IQ4_XS, two files, retrained MTP head)"
-    flexinfer.ai/purpose: "Staged candidate for the 5930k workhorse: Qwen4-35B-A3B on llama.cpp b13335 with the MTP draft head, one slot of 131,072 with q8_0 KV, thinking off by default; parked behind the incumbent"
+    flexinfer.ai/purpose: "Always-on 5930k workhorse (workhorse / loom-workhorse / reasoning): Qwen4-35B-A3B on llama.cpp b13335 with the MTP draft head, one slot of 131,072 with q8_0 KV, thinking off by default (callers opt in per request); gate pending"
     flexinfer.ai/plan: .loom/60-validation-matrix.md#gfx1100-5930k-workhorse-qwen4-2026-12-15
-    flexinfer.ai/promotion-state: staged-candidate
+    flexinfer.ai/promotion-state: swapped-in-gate-pending
     # No dated row id in this value: `flexinfer certify render` takes the
     # first date it finds here as the evidence date, and one later than the
-    # gate row's would mark this staged lane evidenced. The rows are named in
-    # flexinfer.ai/plan and in the header.
-    flexinfer.ai/promotion-evidence: "staged, not promoted: this spec (image, revision, one slot of 131,072, q8_0 KV main and draft, draft-mtp 2, draft micro-batch 64) passed kill test KT-QWEN4-MTP-FIT64 on the 7900 XTX; on this card gate KT-QWEN4-WORKHORSE (see flexinfer.ai/plan) is pending"
-    # Keeps a staged lane out of the certification matrix's evidence.
+    # gate row's would mark this lane evidenced before its gate has a
+    # verdict. The rows are named in flexinfer.ai/plan and in the header.
+    flexinfer.ai/promotion-evidence: "swapped in by C0, not yet evidenced: this spec (image, revision, one slot of 131,072, q8_0 KV main and draft, draft-mtp 2, draft micro-batch 64) passed kill test KT-QWEN4-MTP-FIT64 on the 7900 XTX; on this card gate KT-QWEN4-WORKHORSE (see flexinfer.ai/plan) is pending"
+    # Keeps the lane out of the certification matrix's evidence until its
+    # gate has a verdict (bars W1 to W8 run after C0). The MR that records the
+    # verdict drops it.
     flexinfer.ai/canary: "true"
+    # C0: the incumbent's value. The XTX tenant claims the same three labels
+    # as failover and sets none, so label requests stay here while this lane
+    # is Ready and move to the tenant when it is not.
+    flexinfer.ai/route-priority: "100"
     flexinfer.ai/lane-first-byte-budget: 600s
 spec:
   backend: llamacpp
@@ -136,7 +177,10 @@ spec:
     vendor: amd
     count: 1
     shared: 5930k-textgen
-    priority: 850
+    # C0: 850 -> 900, the top of 5930k-textgen. With warmPolicy primary and
+    # minReplicas 1 no member can preempt this lane, and every member below
+    # 900 is statically parked behind it (the incumbent at 850 included).
+    priority: 900
     # 23300 is close to the most this field may say for one gfx1100 card: the
     # controller sets a Model Failed (VRAMInsufficient) when the estimate is
     # above 95 % of the GPUProfile's vramMB times gpu.count
@@ -150,12 +194,15 @@ spec:
     vramEstimateMB: 23300
   serverless:
     enabled: true
-    minReplicas: 0
-    idleTimeout: 15m
+    # C0: 0 -> 1 and 15m -> 12h, always on.
+    minReplicas: 1
+    idleTimeout: 12h
     coldStartTimeout: 15m
   config:
     dedicatedDeployment: true
-    warmPolicy: ondemand
+    # C0: ondemand -> primary, the group's designated tenant. Controller-only
+    # key: it does not render into the pod.
+    warmPolicy: primary
     hfRevision: 3260a77d6f04ad2a5b227b1915b6a1d148140fad
     hfAllowPatterns:
       - "UD-IQ4_XS/*"
@@ -197,8 +244,21 @@ spec:
     limits:
       cpu: '8'
       memory: 36Gi
+  # C0: the incumbent's roles. The controller advertises serviceLabels and
+  # aliases together as this Deployment's LiteLLM aliases, and the LiteLLM
+  # manager gives each to the first claimant in name order: this lane sorts
+  # before the XTX tenant, which claims the same three labels.
+  serviceLabels:
+    - workhorse
+    - loom-workhorse
+    - reasoning
   litellm:
-    enabled: false
+    enabled: true
+    servedModelName: qwen4-35b-a3b-workhorse
+    aliases:
+      - workhorse
+      - loom-workhorse
+      - reasoning
   tolerations:
     - key: node-role.kubernetes.io/control-plane
       operator: Exists

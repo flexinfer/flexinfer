@@ -19,6 +19,7 @@ package controllers
 import (
 	"encoding/json"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -44,26 +45,28 @@ import (
 
 const (
 	layoutGFX1100BudgetMB = 24576 // deploy/gpuprofiles/gfx1100.yaml vramMB
-	layoutWorkhorse       = "qwen38-27b-autoround-workhorse"
+	// layoutWorkhorse is the 5930k's always-on workhorse: the Qwen4 lane since
+	// the swap MR (C0 of row gfx1100-5930k-workhorse-qwen4-2026-12-15), the
+	// Qwen3.8-27B lane before it.
+	layoutWorkhorse = "qwen4-35b-a3b-workhorse"
+	// layout5930kParkedWorkhorse is the Qwen3.8-27B workhorse C0 parked: kept
+	// with its Model and Local cache as the rollback.
+	layout5930kParkedWorkhorse = "qwen38-27b-autoround-workhorse"
 	// layoutWarmLane is the XTX's always-on text tenant: the Qwen4 lane since
 	// the 2026-12-15 swap (row xtx-qwen4-tenant-swap-2026-12-15), the 128K
 	// Qwen3.8-27B lane before it.
 	layoutWarmLane = "qwen4-35b-a3b-xtx"
 	layout128KLane = "qwen38-27b-xtx-warm-canary"
-	// layout5930kQwen4Candidate is the staged candidate for the workhorse
-	// (row gfx1100-5930k-workhorse-qwen4-2026-12-15): parked behind it until
-	// the swap MR.
-	layout5930kQwen4Candidate = "qwen4-35b-a3b-workhorse"
 )
 
 var layout5930kMembers = []string{
 	layoutWorkhorse,
+	layout5930kParkedWorkhorse,
 	"qwen36-27b-autoround-workhorse",
 	"qwen36-27b-fable-gptq",
 	"muse-glimmer-30b-tools",
 	"qwen35-9b-ablit-rp-5930k",
 	"qwen36-35b-mtp-uncensored-5930k",
-	layout5930kQwen4Candidate,
 }
 
 var layoutXTXCreative = []string{
@@ -202,6 +205,102 @@ func TestPlacementLayout5930kWorkhorseIsNeverPreempted(t *testing.T) {
 				t.Fatalf("%s is not statically parked behind %s", name, layoutWorkhorse)
 			}
 		})
+	}
+}
+
+// The C0 cutover on the 5930k (row gfx1100-5930k-workhorse-qwen4-2026-12-15),
+// run on the real manifests from the state C0 merges into: the Qwen3.8-27B
+// lane Ready and Active, the Qwen4 lane staged (cache ready, no pod).
+//   - While the Qwen3.8-27B lane has demand inside the 2-minute window it
+//     keeps the card: nothing is cut mid-request by the warm-primary reclaim.
+//   - A request that names the Qwen4 lane swaps at once: a demanded member of
+//     higher priority preempts a Ready one, busy or not.
+//   - Once the Qwen3.8-27B lane has been idle 2 minutes the Qwen4 primary
+//     reclaims the card with no demand of its own.
+//   - The two never share the card (23,300 + 22,000 MiB is over the budget).
+//   - If the Qwen4 lane cannot run (Failed), the parked lane is the member the
+//     election falls back to, and it is not statically parked.
+//   - A revert of C0's role fields brings the Qwen3.8-27B lane back by itself
+//     once the Qwen4 lane has been idle 2 minutes.
+func TestPlacementLayout5930kQwen4SwapCutover(t *testing.T) {
+	now := time.Now()
+	elect := func(group map[string]*aiv1alpha2.Model) []*aiv1alpha2.Model {
+		return chooseSharedGroupLeaders(layoutMembers(group), now, true, layoutGFX1100BudgetMB, false)
+	}
+	staged := func(m *aiv1alpha2.Model) {
+		m.Status.Phase = aiv1alpha2.ModelPhaseIdle
+		m.Status.Cache = &aiv1alpha2.CacheStatus{Ready: true}
+		m.Status.SharedGroup = &aiv1alpha2.SharedGroupStatus{GroupName: m.Spec.GPU.Shared, State: "Queued"}
+	}
+
+	// Busy incumbent, nobody names the Qwen4 lane: the incumbent keeps the
+	// card, and the Qwen4 lane is not statically parked behind it.
+	busy := loadLayoutGroup(t, layout5930kMembers...)
+	last := now.Add(-30 * time.Second)
+	layoutReady(busy[layout5930kParkedWorkhorse], &last)
+	staged(busy[layoutWorkhorse])
+	active := elect(busy)
+	if got := layoutNames(active); len(got) != 1 || got[0] != layout5930kParkedWorkhorse {
+		t.Fatalf("busy incumbent: Active set %v, want [%s]", got, layout5930kParkedWorkhorse)
+	}
+	if staticallyParkedInGroup(busy[layoutWorkhorse], active[0], active, true, layoutGFX1100BudgetMB) {
+		t.Fatalf("%s is statically parked behind the busy incumbent: a request naming it could not start the swap", layoutWorkhorse)
+	}
+
+	// A request names the Qwen4 lane while the incumbent is busy: swap now.
+	named := loadLayoutGroup(t, layout5930kMembers...)
+	layoutReady(named[layout5930kParkedWorkhorse], &last)
+	layoutDemanded(named[layoutWorkhorse], now)
+	named[layoutWorkhorse].Status.Cache = &aiv1alpha2.CacheStatus{Ready: true}
+	if got := layoutNames(elect(named)); len(got) != 1 || got[0] != layoutWorkhorse {
+		t.Fatalf("demand on %s: Active set %v, want [%s]", layoutWorkhorse, got, layoutWorkhorse)
+	}
+
+	// Incumbent idle past the 2-minute window: the primary reclaims the card.
+	idle := loadLayoutGroup(t, layout5930kMembers...)
+	last = now.Add(-3 * time.Minute)
+	layoutReady(idle[layout5930kParkedWorkhorse], &last)
+	staged(idle[layoutWorkhorse])
+	active = elect(idle)
+	if got := layoutNames(active); len(got) != 1 || got[0] != layoutWorkhorse {
+		t.Fatalf("idle incumbent: Active set %v, want [%s] alone", got, layoutWorkhorse)
+	}
+	if !staticallyParkedInGroup(idle[layout5930kParkedWorkhorse], active[0], active, true, layoutGFX1100BudgetMB) {
+		t.Fatalf("%s is not statically parked behind %s after the swap", layout5930kParkedWorkhorse, layoutWorkhorse)
+	}
+
+	// The Qwen4 lane Failed: the parked lane is elected and can be named.
+	failed := loadLayoutGroup(t, layout5930kMembers...)
+	failed[layoutWorkhorse].Status.Phase = aiv1alpha2.ModelPhaseFailed
+	failed[layout5930kParkedWorkhorse].Status.Phase = aiv1alpha2.ModelPhasePreempted
+	failed[layout5930kParkedWorkhorse].Status.Cache = &aiv1alpha2.CacheStatus{Ready: true}
+	if got := layoutNames(elect(failed)); len(got) == 0 || got[0] != layout5930kParkedWorkhorse {
+		t.Fatalf("with %s Failed the election chose %v, want %s first", layoutWorkhorse, got, layout5930kParkedWorkhorse)
+	}
+
+	// Revert: the pre-C0 role fields on both lanes, the Qwen4 lane Ready and
+	// idle 3 minutes (its labels left with the revert).
+	revert := loadLayoutGroup(t, layout5930kMembers...)
+	setRoles := func(m *aiv1alpha2.Model, priority, minReplicas int32, policy string) {
+		m.Spec.GPU.Priority = &priority
+		m.Spec.Serverless.MinReplicas = &minReplicas
+		cfg := map[string]any{}
+		for k, v := range m.Spec.GetConfigMap() {
+			cfg[k] = v
+		}
+		cfg["warmPolicy"] = policy
+		raw, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatalf("encode config: %v", err)
+		}
+		m.Spec.Config = &apiextensionsv1.JSON{Raw: raw}
+	}
+	setRoles(revert[layout5930kParkedWorkhorse], 900, 1, "primary")
+	setRoles(revert[layoutWorkhorse], 850, 0, "ondemand")
+	layoutReady(revert[layoutWorkhorse], &last)
+	staged(revert[layout5930kParkedWorkhorse])
+	if got := layoutNames(elect(revert)); len(got) != 1 || got[0] != layout5930kParkedWorkhorse {
+		t.Fatalf("after a revert of C0 the Active set is %v, want [%s]", got, layout5930kParkedWorkhorse)
 	}
 }
 
@@ -465,14 +564,15 @@ func TestPlacementLayoutXTXQwen4LaneRendersItsLoadFlags(t *testing.T) {
 	}
 }
 
-// The staged 5930k candidate renders the one spec the owner chose for both
-// 7900 XTX cards on 2026-12-15 and row xtx-qwen4-mtp-fit64-2026-12-17
-// certifies: the XTX tenant's load flags, one slot of 131,072 tokens with q8_0
-// KV for the main and the draft context, the MTP draft head with a window of
-// 2, p-min 0 and a draft micro-batch of 64, and thinking off (row
-// gfx1100-5930k-workhorse-qwen4-2026-12-15).
-func TestPlacementLayout5930kQwen4CandidateRendersItsLoadFlags(t *testing.T) {
-	model := loadDeployModelManifest(t, filepath.Join("..", "deploy", "models", layout5930kQwen4Candidate+".yaml"))
+// The 5930k workhorse (the Qwen4 lane since C0; staged before it) renders the
+// one spec the owner chose for both 7900 XTX cards on 2026-12-15 and row
+// xtx-qwen4-mtp-fit64-2026-12-17 certifies: the XTX tenant's load flags, one
+// slot of 131,072 tokens with q8_0 KV for the main and the draft context, the
+// MTP draft head with a window of 2, p-min 0 and a draft micro-batch of 64,
+// and thinking off (row gfx1100-5930k-workhorse-qwen4-2026-12-15). C0 moved
+// only its role fields, so the pod it starts is this spec.
+func TestPlacementLayout5930kQwen4WorkhorseRendersItsLoadFlags(t *testing.T) {
+	model := loadDeployModelManifest(t, filepath.Join("..", "deploy", "models", layoutWorkhorse+".yaml"))
 	if _, wrapped := modelConfigMapForTest(t, model)["command"]; wrapped {
 		t.Fatalf("the lane must use the typed llama.cpp keys, not a command wrapper")
 	}
@@ -548,13 +648,13 @@ func TestPlacementLayout5930kQwen4CandidateRendersItsLoadFlags(t *testing.T) {
 	}
 }
 
-// The candidate passes the controller's two admission checks that a spec edit
-// can break, against the GPUProfile in this repository: the llama.cpp
+// The Qwen4 workhorse passes the controller's two admission checks that a spec
+// edit can break, against the GPUProfile in this repository: the llama.cpp
 // draft-mtp certificate for its image digest (else the Model goes Failed), and
 // the VRAM estimate ceiling of 95 % of the profile's vramMB for one card (also
 // Failed). cblevins-5930k resolves to the same gfx1100 profile as the XTX.
-func TestPlacementLayout5930kQwen4CandidateIsAdmitted(t *testing.T) {
-	model := loadDeployModelManifest(t, filepath.Join("..", "deploy", "models", layout5930kQwen4Candidate+".yaml"))
+func TestPlacementLayout5930kQwen4WorkhorseIsAdmitted(t *testing.T) {
+	model := loadDeployModelManifest(t, filepath.Join("..", "deploy", "models", layoutWorkhorse+".yaml"))
 	profile := loadGfx1100GPUProfile(t)
 	arch := gpuArchFromNodeSelector(model.Spec.NodeSelector)
 	if arch != profile.Spec.Architecture {
@@ -571,48 +671,98 @@ func TestPlacementLayout5930kQwen4CandidateIsAdmitted(t *testing.T) {
 	}
 }
 
-// While staged, the candidate claims none of the incumbent's serviceLabels or
-// LiteLLM aliases, sets no route-priority and is no overflow target, so no
-// caller that does not name it can reach it. The swap MR adds them.
-func TestPlacementLayout5930kQwen4CandidateClaimsNoWorkhorseRoute(t *testing.T) {
-	lanes := loadLayoutGroup(t, layoutWorkhorse, layout5930kQwen4Candidate)
-	cand := lanes[layout5930kQwen4Candidate]
-	incumbent := map[string]bool{}
-	for _, l := range lanes[layoutWorkhorse].Spec.ServiceLabels {
-		incumbent[l] = true
+// workhorseRouteNames are the names the 5930k workhorse answers besides its
+// served name: its serviceLabels, which the controller also advertises to
+// LiteLLM as aliases (controllers/model_litellm.go litellmAliases).
+var workhorseRouteNames = []string{"workhorse", "loom-workhorse", "reasoning"}
+
+// C0 of row gfx1100-5930k-workhorse-qwen4-2026-12-15 moved every workhorse
+// route to the Qwen4 lane. It replaces the staging MR's test that the
+// candidate claimed none of them. The parked Qwen3.8-27B lane must claim no
+// label, alias or route-priority at all: the LiteLLM manager gives an alias to
+// the first Deployment in name order that claims it, whatever its replicas,
+// and qwen38-27b-autoround-workhorse sorts before qwen4-35b-a3b-workhorse, so
+// a kept alias would hold its callers on a parked lane.
+func TestPlacementLayout5930kQwen4WorkhorseTakesTheWorkhorseRoutes(t *testing.T) {
+	lanes := loadLayoutGroup(t, layoutWorkhorse, layout5930kParkedWorkhorse)
+	wh, parked := lanes[layoutWorkhorse], lanes[layout5930kParkedWorkhorse]
+
+	labels := map[string]bool{}
+	for _, l := range wh.Spec.ServiceLabels {
+		labels[l] = true
 	}
-	if lanes[layoutWorkhorse].Spec.LiteLLM != nil {
-		for _, a := range lanes[layoutWorkhorse].Spec.LiteLLM.Aliases {
-			incumbent[a] = true
-		}
-		incumbent[lanes[layoutWorkhorse].Spec.LiteLLM.ServedModelName] = true
+	if !litellmEnabled(wh) {
+		t.Fatalf("%s must advertise to LiteLLM", layoutWorkhorse)
 	}
-	for _, l := range cand.Spec.ServiceLabels {
-		if incumbent[l] {
-			t.Errorf("%s claims the incumbent's serviceLabel %q", layout5930kQwen4Candidate, l)
+	aliases := map[string]bool{}
+	for _, a := range litellmAliases(wh, litellmServedModel(wh)) {
+		aliases[a] = true
+	}
+	for _, name := range workhorseRouteNames {
+		if !labels[name] {
+			t.Errorf("%s does not claim serviceLabel %q", layoutWorkhorse, name)
+		}
+		if !aliases[name] {
+			t.Errorf("%s does not advertise LiteLLM alias %q", layoutWorkhorse, name)
 		}
 	}
-	if cand.Spec.LiteLLM != nil {
-		if cand.Spec.LiteLLM.Enabled != nil && *cand.Spec.LiteLLM.Enabled {
-			t.Errorf("%s must keep litellm disabled while staged", layout5930kQwen4Candidate)
+	if got := modelRoutePriorityForTest(wh); got != 100 {
+		t.Errorf("%s route-priority = %d, want 100 (the incumbent's)", layoutWorkhorse, got)
+	}
+
+	if len(parked.Spec.ServiceLabels) != 0 {
+		t.Errorf("%s still claims serviceLabels %v", layout5930kParkedWorkhorse, parked.Spec.ServiceLabels)
+	}
+	if litellmEnabled(parked) {
+		if got := litellmAliases(parked, litellmServedModel(parked)); len(got) != 0 {
+			t.Errorf("%s still advertises LiteLLM aliases %v", layout5930kParkedWorkhorse, got)
 		}
-		for _, a := range cand.Spec.LiteLLM.Aliases {
-			if incumbent[a] {
-				t.Errorf("%s claims the incumbent's litellm alias %q", layout5930kQwen4Candidate, a)
+	}
+	for _, key := range []string{constants.AnnotationRoutePriority, "flexinfer.ai/context-overflow-to", "flexinfer.ai/overflow-to"} {
+		if v, ok := parked.Annotations[key]; ok {
+			t.Errorf("%s keeps %s %q while parked", layout5930kParkedWorkhorse, key, v)
+		}
+	}
+}
+
+// No LiteLLM alias is advertised by two Deployments on the 5930k, and every
+// workhorse name, wherever else it is claimed (the XTX tenant claims the
+// labels as failover), goes to the Qwen4 workhorse under the LiteLLM
+// manager's first-in-name-order rule.
+func TestPlacementLayoutWorkhorseAliasesResolveToTheQwen4Workhorse(t *testing.T) {
+	claims := map[string][]string{}
+	for name, m := range loadLayoutGroup(t, layout5930kMembers...) {
+		if !litellmEnabled(m) {
+			continue
+		}
+		for _, a := range litellmAliases(m, litellmServedModel(m)) {
+			claims[a] = append(claims[a], name)
+		}
+	}
+	for alias, owners := range claims {
+		if len(owners) > 1 {
+			t.Errorf("LiteLLM alias %q is advertised by %v on the 5930k", alias, owners)
+		}
+	}
+
+	all := append(append(append(append([]string{}, layout5930kMembers...), layoutWarmLane, layout128KLane, "qwen35-9b-ablit-rp"), layoutXTXCreative...), layoutXTXParked...)
+	lanes := loadLayoutGroup(t, all...)
+	for _, alias := range workhorseRouteNames {
+		var owners []string
+		for name, m := range lanes {
+			if !litellmEnabled(m) {
+				continue
+			}
+			for _, a := range litellmAliases(m, litellmServedModel(m)) {
+				if a == alias {
+					owners = append(owners, name)
+				}
 			}
 		}
-	}
-	if v, ok := cand.Annotations[constants.AnnotationRoutePriority]; ok {
-		t.Errorf("%s sets route-priority %q while staged", layout5930kQwen4Candidate, v)
-	}
-	if v, ok := cand.Annotations["flexinfer.ai/context-overflow-to"]; ok {
-		t.Errorf("%s sets context-overflow-to %q while staged", layout5930kQwen4Candidate, v)
-	}
-	if got := lanes[layoutWorkhorse].Annotations["flexinfer.ai/context-overflow-to"]; got == layout5930kQwen4Candidate {
-		t.Errorf("%s overflows to the staged candidate", layoutWorkhorse)
-	}
-	if isWarmPinnedSharedModel(cand) || isWarmPrimaryModel(cand) {
-		t.Errorf("%s must be minReplicas 0 and ondemand while staged", layout5930kQwen4Candidate)
+		sort.Strings(owners)
+		if len(owners) == 0 || owners[0] != layoutWorkhorse {
+			t.Errorf("LiteLLM alias %q: claimants in name order %v, want %s first", alias, owners, layoutWorkhorse)
+		}
 	}
 }
 
@@ -660,18 +810,19 @@ func TestPlacementLayoutWorkhorseLabelsFailOverAcrossCards(t *testing.T) {
 			t.Errorf("%s must also claim %q so the proxy can fail the label over", layoutWarmLane, want)
 		}
 	}
-	// `qwen38-27b` names the 5930k lane's model, which the Qwen4 tenant is not
-	// (2026-12-15 swap): a request for it gets the 5930k lane or an error.
-	if !shared["qwen38-27b"] {
-		t.Fatalf("%s lost serviceLabel %q", layoutWorkhorse, "qwen38-27b")
-	}
-	for _, l := range lanes[layoutWarmLane].Spec.ServiceLabels {
-		if l == "qwen38-27b" {
-			t.Errorf("%s must not claim %q: it serves another model", layoutWarmLane, l)
+	// `qwen38-27b` names the Qwen3.8-27B model, which neither Qwen4 lane is
+	// (the 2026-12-15 tenant swap, then C0 of the 5930k swap): nothing claims
+	// it, and a request for it is not found.
+	for _, lane := range []string{layoutWorkhorse, layoutWarmLane} {
+		for _, l := range lanes[lane].Spec.ServiceLabels {
+			if l == "qwen38-27b" {
+				t.Errorf("%s must not claim %q: it serves another model", lane, l)
+			}
 		}
 	}
-	// The aliases stay single-claimant: the proxy alias cache and LiteLLM keep
-	// resolving them to the 5930k lane.
+	// The tenant's explicit aliases do not include the workhorse names. Its
+	// failover labels are still advertised to LiteLLM, where the 5930k lane
+	// wins them by name (TestPlacementLayoutWorkhorseAliasesResolveToTheQwen4Workhorse).
 	for _, a := range lanes[layoutWarmLane].Spec.LiteLLM.Aliases {
 		if shared[a] {
 			t.Errorf("%s must not take litellm alias %q (alias claims are first-wins)", layoutWarmLane, a)
@@ -697,46 +848,56 @@ func modelRoutePriorityForTest(m *aiv1alpha2.Model) int {
 	return v
 }
 
-// The 5930k workhorse replays prompts that do not fit its window to the XTX
-// tenant, which must hold a longer prompt than the workhorse, and must not be
-// an on-demand lane whose start would take the card from the tenant
-// (2026-12-15 swap).
-func TestPlacementLayoutWorkhorseOverflowsToTheTenant(t *testing.T) {
-	lanes := loadLayoutGroup(t, layoutWorkhorse, layoutWarmLane)
-	if got := lanes[layoutWorkhorse].Annotations["flexinfer.ai/context-overflow-to"]; got != layoutWarmLane {
-		t.Fatalf("%s context-overflow-to = %q, want the tenant %q", layoutWorkhorse, got, layoutWarmLane)
-	}
-	if !isWarmPinnedSharedModel(lanes[layoutWarmLane]) {
-		t.Fatalf("overflow target %s is not warm-pinned (minReplicas >= 1)", layoutWarmLane)
-	}
-	window := func(m *aiv1alpha2.Model) int {
-		cfg := m.Spec.GetConfigMap()
-		for _, k := range []string{"maxModelLen", "contextSize"} {
-			if v, ok := cfg[k].(float64); ok {
-				return int(v)
-			}
+// Since C0 the 5930k workhorse holds the same window as the XTX tenant
+// (131,072, one slot each), so neither 5930k lane sets
+// flexinfer.ai/context-overflow-to: a replay to an equal window gets the same
+// prompt-length 400. Before C0 the Qwen3.8-27B workhorse (65,536) replayed
+// longer prompts to the tenant; this test replaces the one that pinned that.
+func TestPlacementLayoutWorkhorseNeedsNoContextOverflow(t *testing.T) {
+	lanes := loadLayoutGroup(t, layoutWorkhorse, layout5930kParkedWorkhorse, layoutWarmLane)
+	for _, name := range []string{layoutWorkhorse, layout5930kParkedWorkhorse} {
+		if v, ok := lanes[name].Annotations["flexinfer.ai/context-overflow-to"]; ok {
+			t.Errorf("%s sets context-overflow-to %q", name, v)
 		}
-		return 0
 	}
-	from, to := window(lanes[layoutWorkhorse]), window(lanes[layoutWarmLane])
-	if from == 0 || to <= from {
-		t.Fatalf("overflow window %d -> %d: the target must hold a longer prompt", from, to)
+	from, to := layoutWindow(lanes[layoutWorkhorse]), layoutWindow(lanes[layoutWarmLane])
+	if from == 0 || from != to {
+		t.Fatalf("windows: %s %d, %s %d; the unified spec holds the same window on both cards", layoutWorkhorse, from, layoutWarmLane, to)
 	}
+}
+
+// layoutWindow is a lane's configured context window: vLLM maxModelLen or
+// llama.cpp contextSize.
+func layoutWindow(m *aiv1alpha2.Model) int {
+	cfg := m.Spec.GetConfigMap()
+	for _, k := range []string{"maxModelLen", "contextSize"} {
+		if v, ok := cfg[k].(float64); ok {
+			return int(v)
+		}
+	}
+	return 0
 }
 
 // TestPlacementLayoutDoesNotRestartTheWarmLanes proves the layout edits to the
 // two Ready 27B lanes (priority, minReplicas, warmPolicy, serviceLabels,
 // route-priority) leave their pod templates byte-identical, so applying the
-// layout does not restart either lane.
+// layout does not restart either lane. For the Qwen3.8-27B workhorse the
+// "before" is the state C0 of the Qwen4 swap changes (900, primary,
+// minReplicas 1, four labels and aliases, route-priority and a
+// context-overflow target): C0 must not roll its pod while it still serves,
+// and a revert of C0 boots the same pod (the 2026-10-30 layout edit to this
+// lane, from 500 / ondemand / minReplicas 0, was the same kind of change).
 func TestPlacementLayoutDoesNotRestartTheWarmLanes(t *testing.T) {
 	cases := map[string]struct {
 		priority    int32
 		minReplicas int32
 		warmPolicy  string
 		labels      []string
+		annotations map[string]string
 	}{
-		layoutWorkhorse: {500, 0, "ondemand", []string{"qwen38-27b", "workhorse", "loom-workhorse", "reasoning"}},
-		layout128KLane:  {470, 1, "primary", []string{"mills-warm", "mills-council", "xtx-warm"}},
+		layout5930kParkedWorkhorse: {900, 1, "primary", []string{"qwen38-27b", "workhorse", "loom-workhorse", "reasoning"},
+			map[string]string{constants.AnnotationRoutePriority: "100", "flexinfer.ai/context-overflow-to": layoutWarmLane}},
+		layout128KLane: {470, 1, "primary", []string{"mills-warm", "mills-council", "xtx-warm"}, nil},
 	}
 	for name, before := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -745,7 +906,13 @@ func TestPlacementLayoutDoesNotRestartTheWarmLanes(t *testing.T) {
 			prior.Spec.GPU.Priority = &before.priority
 			prior.Spec.Serverless.MinReplicas = &before.minReplicas
 			prior.Spec.ServiceLabels = before.labels
+			if prior.Spec.LiteLLM != nil {
+				prior.Spec.LiteLLM.Aliases = before.labels
+			}
 			delete(prior.Annotations, constants.AnnotationRoutePriority)
+			for k, v := range before.annotations {
+				prior.Annotations[k] = v
+			}
 			cfg := map[string]any{}
 			for k, v := range after.Spec.GetConfigMap() {
 				cfg[k] = v

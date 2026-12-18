@@ -53,8 +53,11 @@ spec:
             # codebase-answer actually uses), pinned by name so a mid-run label
             # re-election can't switch answerers. Judge on the OTHER GPU (5930k).
             # Repointed 2026-08-16: the old 35B/gemma4-gfx1100 pair was parked.
+            # Repointed by C0 of the Qwen4 swap (row
+            # gfx1100-5930k-workhorse-qwen4-2026-12-15): loom-workhorse moved to
+            # the Qwen4 lane and the Qwen3.8-27B lane is parked (503 by name).
             - name: CHAT_MODEL
-              value: "qwen38-27b-autoround-workhorse"
+              value: "qwen4-35b-a3b-workhorse"
             - name: JUDGE_MODEL
               value: "gemma4-26b-a4b-gptq-5930k"
             - name: QUESTIONS_FILE
