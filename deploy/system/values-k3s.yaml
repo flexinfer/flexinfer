@@ -1373,8 +1373,19 @@ imagePrewarm:
         # 115.9 s, 46.8 s and 153.8 s against a 180 s bar; the two slow ones
         # pulled the image again for 69 s and 95 s. Held here, a start is a
         # container start and a load. 3.8 GiB compressed, on the nvme image
-        # store.
+        # store. Since the unified spec (row
+        # xtx-qwen4-tenant-unified-2026-12-15) it is the lane's rollback
+        # digest: kept until that gate passes and has held.
         - registry.harbor.lan/flexinfer/llamacpp@sha256:40229dae9dc249fda2f566d228abbf5c1938d7709aebf31c72f77e69365c2703
+        # Unified spec (lane qwen4-35b-a3b-xtx, row
+        # xtx-qwen4-tenant-unified-2026-12-15): llama.cpp b13335 for gfx1100
+        # (tag rocm-gfx1100-qwen4-b13335), the image the MTP draft-mtp
+        # certificate on GPUProfile gfx1100 names (row
+        # xtx-qwen4-mtp-fit64-2026-12-17). The tenant scales to zero whenever
+        # a creative lane or the 128K lane takes the card, and the hourly
+        # cleanup would then remove the image. 3.8 GiB; already on the node
+        # from the kill-test windows (node image list, 2026-12-17).
+        - registry.harbor.lan/flexinfer/llamacpp@sha256:2b732c7c8f410dc2de90eff21ea9be1f90df69e3b42fcf9c5a5a3ab33e8c2da9
 quantization:
   # Python 3.14 candidate promoted after the isolated ModelCache validator and
   # publisher canary passed. The former Python 3.11 digest remains the rollback
