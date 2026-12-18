@@ -12,10 +12,14 @@
 #
 # 2026-12-15 tenant swap: the target follows the tenant to the Qwen4 lane
 # (llama.cpp). The object keeps its name, so the swap does not delete and
-# recreate it. BATCH_SIZE is the probe's max_tokens: the lane thinks by
-# default (114 reasoning tokens on a short arithmetic probe in row
-# xtx-qwen4-tenant-think-c2-2026-12-15), so 64 would end inside the thinking
-# with no answer. 1024 leaves room for it and the answer.
+# recreate it. BATCH_SIZE is the probe's max_tokens. Under the two-slot spec
+# the lane thought by default (114 reasoning tokens on a short arithmetic
+# probe in row xtx-qwen4-tenant-think-c2-2026-12-15), so 64 would end inside
+# the thinking with no answer. The unified spec (row
+# xtx-qwen4-tenant-unified-2026-12-15) turns thinking off by default, so a
+# probe with no thinking field answers at once; 1024 stays as headroom. The
+# MTP draft head of that spec speeds decode and kept the eval score (row
+# xtx-qwen4-mtp-fit64-2026-12-17: 64/72 against 63/72 without MTP).
 apiVersion: ai.flexinfer/v1alpha2
 kind: ModelBackfill
 metadata:
