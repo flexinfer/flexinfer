@@ -66,7 +66,8 @@ func NewModelResolver(c client.Client, namespace string) *ModelResolver {
 // this returns only the first claimant. Callers that need to load-balance
 // across all claimants should use ResolveServiceLabelGroup.
 func (r *ModelResolver) ResolveServiceLabel(ctx context.Context, labelOrModelName string) string {
-	// First check cache
+	// A hit must not outlive the TTL: see tryRefreshServiceLabelCache.
+	r.tryRefreshServiceLabelCache(ctx)
 	if modelName, ok := r.labelSnapshot().first[labelOrModelName]; ok {
 		return modelName
 	}
@@ -94,6 +95,7 @@ func (r *ModelResolver) ResolveServiceLabel(ctx context.Context, labelOrModelNam
 // For single-claimant labels this returns a one-element slice; the routing
 // path can treat that as a no-op pick.
 func (r *ModelResolver) ResolveServiceLabelGroup(ctx context.Context, labelOrModelName string) ([]string, bool) {
+	r.tryRefreshServiceLabelCache(ctx)
 	if members, ok := r.labelSnapshot().groups[labelOrModelName]; ok {
 		return members, true
 	}
@@ -119,7 +121,27 @@ func (r *ModelResolver) labelSnapshot() *labelSnapshot {
 func (r *ModelResolver) refreshServiceLabelCache(ctx context.Context) {
 	r.serviceLabelCacheMu.Lock()
 	defer r.serviceLabelCacheMu.Unlock()
+	r.refreshServiceLabelCacheLocked(ctx)
+}
 
+// tryRefreshServiceLabelCache refreshes a stale label cache on the hit path.
+// Without it a label that resolves on every request is never refreshed --
+// the miss path below is the only other caller -- so a shared-group leader
+// change stayed invisible until some unrelated name missed the cache (5 min
+// 42 s on 2026-12-19, ended by a half-hourly embeddings cron). It never
+// blocks: when another request is already refreshing, the caller reads the
+// published snapshot.
+func (r *ModelResolver) tryRefreshServiceLabelCache(ctx context.Context) {
+	if !r.serviceLabelCacheMu.TryLock() {
+		return
+	}
+	defer r.serviceLabelCacheMu.Unlock()
+	r.refreshServiceLabelCacheLocked(ctx)
+}
+
+// refreshServiceLabelCacheLocked rebuilds the label snapshot when it is older
+// than serviceLabelCacheTTL. The caller holds serviceLabelCacheMu.
+func (r *ModelResolver) refreshServiceLabelCacheLocked(ctx context.Context) {
 	// Skip if recently refreshed
 	if time.Since(r.lastCacheRefresh) < serviceLabelCacheTTL {
 		return
@@ -229,7 +251,8 @@ func (r *ModelResolver) refreshServiceLabelCache(ctx context.Context) {
 // ResolveModelAlias resolves a servedModelName or alias to the K8s Model resource name.
 // Returns the K8s name if the alias was resolved, or the original input if no mapping found.
 func (r *ModelResolver) ResolveModelAlias(ctx context.Context, nameOrAlias string) string {
-	// Check cache first
+	// A hit must not outlive the TTL either (an alias moved to another Model).
+	r.tryRefreshModelAliasCache(ctx)
 	if k8sName, ok := r.aliasSnapshot()[nameOrAlias]; ok {
 		return k8sName
 	}
@@ -250,7 +273,21 @@ func (r *ModelResolver) ResolveModelAlias(ctx context.Context, nameOrAlias strin
 func (r *ModelResolver) refreshModelAliasCache(ctx context.Context) {
 	r.modelAliasCacheMu.Lock()
 	defer r.modelAliasCacheMu.Unlock()
+	r.refreshModelAliasCacheLocked(ctx)
+}
 
+// tryRefreshModelAliasCache is tryRefreshServiceLabelCache for aliases.
+func (r *ModelResolver) tryRefreshModelAliasCache(ctx context.Context) {
+	if !r.modelAliasCacheMu.TryLock() {
+		return
+	}
+	defer r.modelAliasCacheMu.Unlock()
+	r.refreshModelAliasCacheLocked(ctx)
+}
+
+// refreshModelAliasCacheLocked rebuilds the alias map when it is older than
+// modelAliasCacheTTL. The caller holds modelAliasCacheMu.
+func (r *ModelResolver) refreshModelAliasCacheLocked(ctx context.Context) {
 	if time.Since(r.lastAliasRefresh) < modelAliasCacheTTL {
 		return
 	}
