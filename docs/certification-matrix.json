@@ -2035,9 +2035,9 @@
       "nodes": [
         "7900xtx"
       ],
-      "decision": "pending",
+      "decision": "pass",
       "title": "KT-QWEN4-TENANT-UNIFIED, the gate for moving the flex 7900 XTX's always-on text tenant (host cblevins-7900xtx, Qwen4-35B-A3B on llama.cpp) to the unified spec. Pre-registered 2026-12-15, before…",
-      "evidenced": false,
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#xtx-qwen4-tenant-unified-2026-12-15",
       "date": "2026-12-15",
       "source": ".loom/60-validation-matrix.md"
