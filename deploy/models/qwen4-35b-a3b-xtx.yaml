@@ -122,6 +122,15 @@
 #   - 300, ondemand, minReplicas 1: the creative lanes (500) and the on-demand
 #     128K lane (400) take the card on request; the parked voice lanes (below
 #     300) never do. This lane returns once they scale to zero.
+#   - The 5930k swap (C0 of row gfx1100-5930k-workhorse-qwen4-2026-12-15):
+#     the 5930k workhorse is qwen4-35b-a3b-workhorse, this lane's spec on the
+#     other card. This lane keeps its failover claims on workhorse,
+#     loom-workhorse and reasoning (that lane has route-priority 100) and is
+#     no longer a context-overflow target: both cards hold 131,072 tokens.
+#     It is that lane's flexinfer.ai/overflow-to target: a request that finds
+#     the 5930k's one slot busy is served here when this lane is Ready with
+#     its own slot free. It sets no overflow of its own, so a request moves
+#     at most once.
 #
 # The four typed keys below replace the kill test's command wrapper (!1566).
 # A controller build before 2308eeb9 ignores them, and then the 11 GiB n-gram
@@ -271,7 +280,11 @@ spec:
     - mills-council
     - xtx-warm
     # Failover claims on the 5930k workhorse's labels (route-priority keeps
-    # them on that lane while it is Ready). Not added to litellm.aliases.
+    # them on that lane while it is Ready). Not added to litellm.aliases, but
+    # the controller advertises serviceLabels to LiteLLM as aliases too; the
+    # LiteLLM manager gives each alias to the first claimant in name order,
+    # which is the 5930k lane (qwen38-27b-autoround-workhorse before C0 of
+    # the 5930k swap, qwen4-35b-a3b-workhorse after it), not this one.
     - workhorse
     - loom-workhorse
     - reasoning

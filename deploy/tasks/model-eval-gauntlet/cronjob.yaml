@@ -110,8 +110,11 @@ spec:
                 # 07-11 on a faulted cache PVC; utilization slice 1), so only the
                 # 5930k sister remains. ModelBackfill declarations override this
                 # list per lane (deploy/tasks/model-backfill/).
+                # Qwen4 swap (C0, row gfx1100-5930k-workhorse-qwen4-2026-12-15):
+                # the 5930k workhorse is qwen4-35b-a3b-workhorse on llama.cpp;
+                # its parked predecessor would answer 503 by name.
                 - name: MODELS
-                  value: "qwen38-27b-autoround-workhorse=vllm"
+                  value: "qwen4-35b-a3b-workhorse=llamacpp"
                 - name: ITERS
                   value: "3"
                 - name: MIN_DURATION

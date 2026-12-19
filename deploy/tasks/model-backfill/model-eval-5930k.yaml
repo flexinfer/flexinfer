@@ -13,6 +13,17 @@
 # lane. The workhorse is the lane Mills depends on and the one that is Ready
 # whenever the card is idle; the explicit MODELS override keeps this Job
 # single-target. New object name so the controller starts from a clean phase.
+#
+# Qwen4 swap (C0 of gate KT-QWEN4-WORKHORSE, row
+# gfx1100-5930k-workhorse-qwen4-2026-12-15): the target follows the workhorse
+# to qwen4-35b-a3b-workhorse (llama.cpp), as model-eval-qwen38-xtx followed
+# the XTX tenant on 2026-12-15. The object keeps its name. The edit changes
+# the spec's generation, so the controller resets this declaration, which has
+# been terminal Failed since 2026-09-22 (attempt 10), and it runs again when
+# the lane next has 30 idle minutes. BATCH_SIZE (the probe's max_tokens) stays
+# 64: the lane serves thinking off by default, so a probe with no thinking
+# field answers at once (the XTX sibling's 1024 was for the thinking-on spec
+# it had on 2026-12-15).
 apiVersion: ai.flexinfer/v1alpha2
 kind: ModelBackfill
 metadata:
@@ -22,13 +33,13 @@ metadata:
     app.kubernetes.io/part-of: flexinfer
     flexinfer.ai/purpose: idle-batch
 spec:
-  modelRef: qwen38-27b-autoround-workhorse
+  modelRef: qwen4-35b-a3b-workhorse
   templateRef: model-eval-gauntlet
   idleFor: 30m
   maxRunDuration: 15m
   repeatAfter: 24h
   env:
-    MODELS: qwen38-27b-autoround-workhorse=vllm
+    MODELS: qwen4-35b-a3b-workhorse=llamacpp
     ITERS: "3"
     MIN_DURATION: 30s
     BATCH_SIZE: "64"

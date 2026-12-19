@@ -416,10 +416,13 @@ card, annotate the lane with the lanes that may take its overflow, in order:
 
 ```yaml
 metadata:
-  name: qwen38-27b-autoround-workhorse
+  name: qwen4-35b-a3b-workhorse
   annotations:
-    flexinfer.ai/overflow-to: qwen38-27b-xtx-warm-canary
+    flexinfer.ai/overflow-to: qwen4-35b-a3b-xtx
 ```
+
+That is the 5930k workhorse: one slot, with the same model and spec on the
+7900 XTX's tenant.
 
 While the lane has a free seat nothing changes. Once its in-flight requests
 reach its seats (`flexinfer.ai/lane-seats`, else `spec.config.maxNumSeqs`,
@@ -506,8 +509,10 @@ metadata:
     flexinfer.ai/context-overflow-to: qwen4-35b-a3b-xtx
 ```
 
-The 5930k workhorse sets this to `qwen4-35b-a3b-xtx`, the 7900 XTX's
-always-on tenant since 2026-12-15.
+The 5930k workhorse set this to `qwen4-35b-a3b-xtx`, the 7900 XTX's
+always-on tenant, from 2026-12-15 until the Qwen4 swap on the 5930k (C0 of
+row `gfx1100-5930k-workhorse-qwen4-2026-12-15`). Both gfx1100 cards now hold
+131,072 tokens, so no lane sets it.
 
 On `/v1/chat/completions` and `/v1/completions`, the proxy holds back the
 runtime's 400. If it is a prompt-length rejection, from vLLM ("maximum

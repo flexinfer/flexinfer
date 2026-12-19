@@ -1,4 +1,33 @@
-# Qwen3.8-27B dense INT4 AutoRound — the Mills/Council QUALITY workhorse.
+# Qwen3.8-27B dense INT4 AutoRound — the 5930k workhorse until the Qwen4 swap
+# (C0 below); since then parked, with its Model and Local cache kept as the
+# rollback.
+#
+# C0, the Qwen4 swap (drafted 2026-12-18; gate KT-QWEN4-WORKHORSE,
+# .loom/60-validation-matrix.md#gfx1100-5930k-workhorse-qwen4-2026-12-15).
+# qwen4-35b-a3b-workhorse takes this lane's place: 900, primary, minReplicas
+# 1, the workhorse labels, aliases and route-priority. This lane:
+#   - 900 -> 850, primary -> ondemand, minReplicas 1 -> 0 (idleTimeout 12h
+#     kept). minReplicas 0 alone is not enough: as a primary at 900 a Ready
+#     incumbent keeps the card (warm-primary reclaim never fires against a
+#     primary, controllers/model_shared_gpu.go), and once idle it would win
+#     the tie by name ("qwen38..." sorts first). At 850 it is strictly below
+#     the new primary, so it is statically parked: a request that names it
+#     gets 503 at once and records no demand, so it cannot take the card
+#     back. 850 is still the highest of the other 5930k members (the next is
+#     550), so if the Qwen4 lane cannot run (Failed, cache not ready) this
+#     lane is the one the election falls back to.
+#   - No serviceLabels, no LiteLLM aliases (it keeps litellm enabled under
+#     its served name), no route-priority, no context-overflow target. The
+#     LiteLLM manager maps an alias to the first Deployment in name order
+#     that claims it, and this name sorts before the Qwen4 lane's, so any kept
+#     alias would hold its callers here on a parked lane. `qwen38-27b` is
+#     dropped, not moved: it names this model, which nothing else serves.
+#   - Pod template unchanged (controllers/placement_layout_test.go), so a
+#     revert boots the same lane from its kept cache and compile cache.
+# Rollback = revert C0: this lane is 900 / primary / minReplicas 1 again and
+# reclaims the card once the Qwen4 lane has been idle 2 minutes.
+#
+# Before C0, the Mills/Council QUALITY workhorse:
 #
 # Successor to qwen36-27b-autoround-workhorse (parked as fallback until soak):
 # identical serving contract (Qwen3_5ForConditionalGeneration / qwen3_5, 64
@@ -41,30 +70,13 @@ metadata:
     flexinfer.ai/base-model-posture: clean
     flexinfer.ai/artifact-source: HF://biMEMO/Qwen3.8-27B-int4-AutoRound
     flexinfer.ai/plan: ".loom/10-research-gfx1100-next-feature-2026-10-23.md"
-    # 2026-12-15 tenant swap: the target is the Qwen4 tenant (131,072 tokens,
-    # deploy/models/qwen4-35b-a3b-xtx.yaml); the 128K lane is on demand, and
-    # a reroute to it would take the card from the tenant. The tenant is a
-    # different model (Qwen4-35B-A3B on llama.cpp), not the same Qwen3.8-27B
-    # artifact the S4 note below describes.
-    # 2026-11-22: the window is 64K (see maxModelLen) and the target is the
-    # 128K lane (!1383), so this route now carries 64K-128K prompts.
-    # S4: prompts that no longer fit the 32K window (vLLM's context-length
-    # 400) are replayed once by flexinfer-proxy to the warm XTX lane: same
-    # Qwen3.8-27B artifact and recipe at 64K, warmPolicy primary. Needs the
-    # proxy with CC-6a-3 (feat/proxy-context-overflow) rolled first. The main
-    # consumer is psyche-simulation (consolidates around 58.9K through the
-    # `workhorse` alias). If the XTX lane is down, those requests get the
-    # original 400. Counted in flexinfer_proxy_context_overflow_total.
-    flexinfer.ai/context-overflow-to: qwen4-35b-a3b-xtx
-    # 2026-12-15 tenant swap: the XTX tenant is now the Qwen4 lane, and it
-    # claims workhorse / loom-workhorse / reasoning (not qwen38-27b).
-    # 2026-10-30 placement layout (.loom/10-research-voice-stack-and-gpu-
-    # placement-2026-10-30.md §6): the XTX warm lane also claims the
-    # workhorse / loom-workhorse / reasoning / qwen38-27b labels, so a
-    # label-addressed request fails over to it when this lane is not Ready.
-    # This tier keeps those labels here while this lane is Ready. It only
-    # affects label groups that contain this lane; aliases are unchanged.
-    flexinfer.ai/route-priority: "100"
+    # C0 (Qwen4 swap): flexinfer.ai/context-overflow-to (last target
+    # qwen4-35b-a3b-xtx, since the 2026-12-15 tenant swap; the 128K lane from
+    # 2026-11-22, !1383; the warm XTX lane since S4) and
+    # flexinfer.ai/route-priority "100" (since the 2026-10-30 placement
+    # layout) are removed. A parked lane reroutes nothing, and the route
+    # priority moved with the labels to qwen4-35b-a3b-workhorse. A revert of
+    # C0 restores both.
     # 2026-11-22 (owner decision): promoted straight to 64K on the evidence
     # in the image comment below; row
     # gfx1100-5930k-workhorse-v033-s7-64k-2026-11-22 records the live checks.
@@ -202,14 +214,17 @@ spec:
     # Rollback: 500, minReplicas 0, warmPolicy ondemand (the borrow-idle
     # posture: equal-priority creative lanes took the card only when this lane
     # was idle 2 min, so Qwen-Image made 3 successful renders in a week).
-    priority: 900
+    # C0 (Qwen4 swap): 900 -> 850, strictly below qwen4-35b-a3b-workhorse, so
+    # this lane is statically parked behind it (header). Revert C0 for 900.
+    priority: 850
     vramEstimateMB: 22000
   serverless:
     enabled: true
     # 2026-10-30 placement layout: 0 -> 1, always on (see gpu.priority). The
     # 2026-09-13 note below describes the ondemand posture this replaces; the
     # creative lanes it protected now live on the 7900xtx.
-    minReplicas: 1
+    # C0 (Qwen4 swap): 1 -> 0, parked (header). Revert C0 for 1.
+    minReplicas: 0
     # 2026-09-13 (utilization slice 1, .loom/10-research-flexinfer-utilization-
     # loom-mills-2026-09-13.md): 30m -> 12h. Every recorded cold start of this
     # lane exceeded 300 s (12/12 in flexinfer_model_cold_start_duration_seconds)
@@ -280,7 +295,9 @@ spec:
     # designated tenant and reclaims the card if anything ever holds it (an
     # operator activation, a forcePromotion canary). Controller-only key: it
     # does not render into the pod, so this edit does not restart the lane.
-    warmPolicy: primary
+    # C0 (Qwen4 swap): primary -> ondemand. qwen4-35b-a3b-workhorse is the
+    # group's primary now; two primaries would tie on name (header).
+    warmPolicy: ondemand
     # vLLM 0.23 resolves quant_method "auto-round" to "inc" (rejected on
     # ROCm) before honoring --quantization. hfOverrides therefore rewrites
     # quantization_config wholesale to plain GPTQ form; the checkpoint's
@@ -497,19 +514,14 @@ spec:
   # 2026-10-03, 32K since S4 — see maxModelLen above).
   # 2026-12-15: mills-council and mills-warm moved to the new XTX tenant,
   # qwen4-35b-a3b-xtx (!1592). The 128K lane is on demand at 400.
-  serviceLabels:
-    - qwen38-27b
-    - workhorse
-    - loom-workhorse
-    - reasoning
+  # C0 (Qwen4 swap): no service labels and no aliases. workhorse,
+  # loom-workhorse and reasoning moved to qwen4-35b-a3b-workhorse;
+  # qwen38-27b is dropped (header). LiteLLM stays enabled under the served
+  # name only, so the proxy answers a caller that names this lane with the
+  # parked status (503) instead of not-found, and a revert re-advertises it.
   litellm:
     enabled: true
     servedModelName: qwen38-27b-autoround-workhorse
-    aliases:
-      - qwen38-27b
-      - workhorse
-      - loom-workhorse
-      - reasoning
   tolerations:
     - key: node-role.kubernetes.io/control-plane
       operator: Exists
