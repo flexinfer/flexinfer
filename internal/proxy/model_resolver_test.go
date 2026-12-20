@@ -213,3 +213,96 @@ func TestModelResolverRefreshIsInvisibleToConcurrentReaders(t *testing.T) {
 	refresher.Wait()
 	assert.Zero(t, misses.Load(), "a reader saw a cache that was being rebuilt")
 }
+
+// TestResolveServiceLabelGroup_LeaderChangeVisibleWithoutMiss reproduces the
+// 2026-12-19 workhorse swap: two members of a shared-GPU group trade the
+// active service labels while a failover lane on another node also claims
+// them. Every request names the label, so the label cache never misses. Once
+// the TTL has passed, the next resolution of the label itself must see the
+// new leader; before the fix it kept returning the old claimant set until an
+// unrelated name missed the cache.
+func TestResolveServiceLabelGroup_LeaderChangeVisibleWithoutMiss(t *testing.T) {
+	ctx := context.Background()
+	const labels = "workhorse,loom-workhorse,reasoning"
+	svc := func(name, active string) *corev1.Service {
+		return &corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:        name,
+				Namespace:   "default",
+				Annotations: map[string]string{AnnotationActiveServiceLabels: active},
+			},
+			Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 8000}}},
+		}
+	}
+	cl := newModelResolverTestClient(t,
+		svc("old-leader", labels),
+		svc("new-leader", ""),
+		svc("failover-xtx", labels),
+	)
+	resolver := NewModelResolver(cl, "default")
+
+	members, ok := resolver.ResolveServiceLabelGroup(ctx, "workhorse")
+	require.True(t, ok)
+	require.Equal(t, []string{"failover-xtx", "old-leader"}, members)
+
+	// The controller's election moves the active labels to the new leader.
+	setActive := func(name, active string) {
+		t.Helper()
+		s := &corev1.Service{}
+		require.NoError(t, cl.Get(ctx, client.ObjectKey{Namespace: "default", Name: name}, s))
+		s.Annotations[AnnotationActiveServiceLabels] = active
+		require.NoError(t, cl.Update(ctx, s))
+	}
+	setActive("old-leader", "")
+	setActive("new-leader", labels)
+
+	// Inside the TTL the published snapshot still answers.
+	members, ok = resolver.ResolveServiceLabelGroup(ctx, "workhorse")
+	require.True(t, ok)
+	assert.Equal(t, []string{"failover-xtx", "old-leader"}, members)
+
+	// Past the TTL, a hit on the label itself refreshes: no other name needed.
+	resolver.expireCachesForTest()
+	members, ok = resolver.ResolveServiceLabelGroup(ctx, "workhorse")
+	require.True(t, ok)
+	assert.Equal(t, []string{"failover-xtx", "new-leader"}, members)
+
+	// The single-claimant path and the reverse index follow the same refresh.
+	setActive("new-leader", "")
+	setActive("failover-xtx", "")
+	setActive("old-leader", labels)
+	resolver.expireCachesForTest()
+	assert.Equal(t, "old-leader", resolver.ResolveServiceLabel(ctx, "reasoning"))
+	_, inGroup := resolver.lookupGroupModelsForTest("new-leader")
+	assert.False(t, inGroup, "a member that lost its labels must leave the reverse index")
+}
+
+// TestResolveModelAlias_HitRefreshesPastTTL: an alias that keeps resolving is
+// still re-read after the TTL, so moving it to another Model takes effect
+// without waiting for some other name to miss.
+func TestResolveModelAlias_HitRefreshesPastTTL(t *testing.T) {
+	ctx := context.Background()
+	model := func(name string, aliases ...string) *aiv1alpha2.Model {
+		return &aiv1alpha2.Model{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+			Spec: aiv1alpha2.ModelSpec{
+				Backend: "vllm",
+				Source:  "HF://test/" + name,
+				LiteLLM: &aiv1alpha2.LiteLLMSpec{Aliases: aliases},
+			},
+		}
+	}
+	cl := newModelResolverTestClient(t, model("model-a", "moving-alias"), model("model-b"))
+	resolver := NewModelResolver(cl, "default")
+	require.Equal(t, "model-a", resolver.ResolveModelAlias(ctx, "moving-alias"))
+
+	for name, aliases := range map[string][]string{"model-a": nil, "model-b": {"moving-alias"}} {
+		m := &aiv1alpha2.Model{}
+		require.NoError(t, cl.Get(ctx, client.ObjectKey{Namespace: "default", Name: name}, m))
+		m.Spec.LiteLLM.Aliases = aliases
+		require.NoError(t, cl.Update(ctx, m))
+	}
+
+	resolver.expireCachesForTest()
+	assert.Equal(t, "model-b", resolver.ResolveModelAlias(ctx, "moving-alias"))
+}
