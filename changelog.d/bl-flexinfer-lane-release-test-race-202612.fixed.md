@@ -1,0 +1,1 @@
+- Fixed a data race in `TestPassKeepsALaneAQueuedJobWithAFreeSlotNeeds` (`internal/proxy/lane_release_test.go`): the test now reads the job runner's `releasable` map under the runner mutex, since the job goroutine started by `pass` writes it on exit (services/flexinfer#76).

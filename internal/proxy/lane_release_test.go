@@ -232,7 +232,10 @@ func TestPassKeepsALaneAQueuedJobWithAFreeSlotNeeds(t *testing.T) {
 	t.Cleanup(func() { f.stopRunning(t) })
 
 	assert.Nil(t, f.lane(t, "qwen-image").Status.ReleasedAt)
+	// The job goroutine pass started writes releasable under mu when it ends.
+	f.p.jobs.mu.Lock()
 	_, stillRecorded := f.p.jobs.releasable["qwen-image"]
+	f.p.jobs.mu.Unlock()
 	assert.True(t, stillRecorded)
 }
 
