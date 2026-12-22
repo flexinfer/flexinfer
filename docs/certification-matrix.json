@@ -81,7 +81,7 @@
       "modality": "chat",
       "level": "supported",
       "lanes": 43,
-      "evidenced_lanes": 23,
+      "evidenced_lanes": 24,
       "gpu_classes": [
         "gfx1100",
         "gfx906"
@@ -871,7 +871,7 @@
     {
       "id": "qwen4-35b-a3b-workhorse",
       "kind": "lane",
-      "support_level": "unverified",
+      "support_level": "experimental",
       "backend": "llamacpp",
       "gpu_class": "gfx1100",
       "nodes": [
@@ -880,8 +880,8 @@
       "model": "qwen4-35b-a3b-workhorse",
       "modality": "chat",
       "canary": true,
-      "decision": "pending",
-      "evidenced": false,
+      "decision": "fail",
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx1100-5930k-workhorse-qwen4-2026-12-15",
       "validation_rows": [
         "gfx1100-5930k-workhorse-qwen4-2026-12-15"
@@ -2019,9 +2019,9 @@
       "nodes": [
         "5930k"
       ],
-      "decision": "pending",
+      "decision": "fail",
       "title": "KT-QWEN4-WORKHORSE, the gate for the staged lane qwen4-35b-a3b-workhorse. Question: should Qwen4-35B-A3B on llama.cpp with its MTP draft head, one slot of 131,072, thinking off by default, replace…",
-      "evidenced": false,
+      "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx1100-5930k-workhorse-qwen4-2026-12-15",
       "date": "2026-12-15",
       "source": ".loom/60-validation-matrix.md"
