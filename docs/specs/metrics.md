@@ -195,6 +195,13 @@ Defined in `services/flexinfer/internal/proxy/metrics.go`:
   A high streaming share whose usage chunks are absent means the shape data is
   biased and the verdict must be read with caution. Streaming usage-chunk capture
   shipped in `internal/proxy/usage_log.go` (`usageSniffingBody`).
+- `flexinfer_proxy_completion_finish_reasons_total{model,finish_reason,stream}` (counter) — successful
+  completions by resolved model, finish reason and `stream` flag. `finish_reason` is `stop`, `length`,
+  `tool_calls`, `content_filter`, `function_call` or `other`. Streams are counted when they end, with or
+  without `stream_options.include_usage`. A completion that reported no finish reason (usually a caller
+  that disconnected mid-stream) is not counted, so the gap to `flexinfer_proxy_completions_total` is the
+  number of those. A lane's share of truncated answers is
+  `sum(rate(flexinfer_proxy_completion_finish_reasons_total{model="M",finish_reason="length"}[1d])) / sum(rate(flexinfer_proxy_completion_finish_reasons_total{model="M"}[1d]))`.
 - `flexinfer_proxy_schema_constrained_requests_total{model,constraint,code}` (counter) — forwarded
   chat, completions and responses requests that constrain their output, by resolved model,
   constraint kind (`response_format.json_schema`, `structured_outputs.json`, `text.format.json_schema`,
@@ -225,6 +232,20 @@ Defined in `services/flexinfer/internal/proxy/metrics.go`:
 > (`ngram-sd-workload-conditional`), so the completion-token distribution and the
 > prompt:completion ratio per lane decide whether SD should stay on. Example:
 > `histogram_quantile(0.5, sum by (le) (rate(flexinfer_proxy_request_completion_tokens_bucket{model="gemma4-26b-a4b-gptq"}[1d])))`.
+
+**Log lines behind these metrics.** `request_id` joins the three lines of one completion:
+
+- `event=request_start` — written when the request enters forwarding.
+- `event=request_usage` — written when the response headers arrive. For a non-streaming completion it
+  carries `prompt_tokens`, `completion_tokens` and `finish_reason`; for a stream it cannot.
+- `event=request_stream_end` — written when a streamed completion's body closes: `request_id`,
+  `requested_model`, `resolved_model`, `finish_reason`, and `prompt_tokens` and `completion_tokens`
+  when the stream carried a usage chunk. A stream that ended without a finish reason has an empty
+  `finish_reason` and `finish_reason_missing=true`.
+
+All three carry `requested_model`, the model name as the caller sent it, before QoS-suffix, label, alias,
+LoRA or overflow resolution. `model` and `resolved_model` name the serving lane once a request has been
+rerouted, so filter on `requested_model` to find the requests sent to a name.
 
 ### Async jobs (`internal/proxy/jobs_metrics.go`)
 
