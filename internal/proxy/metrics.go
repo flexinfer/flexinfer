@@ -596,6 +596,7 @@ func RegisterMetrics() {
 		prometheus.MustRegister(requestPromptTokens)
 		prometheus.MustRegister(requestCompletionTokens)
 		prometheus.MustRegister(completionsTotal)
+		prometheus.MustRegister(finishReasonsTotal)
 		prometheus.MustRegister(schemaConstrainedRequestsTotal)
 		prometheus.MustRegister(observedPromptTokensTotal)
 		prometheus.MustRegister(cachedPromptTokensTotal)

@@ -328,6 +328,7 @@ func (p *Proxy) serveProxy(w http.ResponseWriter, r *http.Request, modelName str
 			"resolved_model", resolvedModel,
 			"path", r.URL.Path,
 			"qos_class", qosClassLabel(ctx),
+			"requested_model", requestedModelFrom(ctx),
 		}, callerIdentityFrom(r).logAttrs()...)...)
 	}
 

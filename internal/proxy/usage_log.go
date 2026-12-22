@@ -222,12 +222,20 @@ const streamUsageTailCap = 32 * 1024
 // unmodified and unbuffered while retaining a bounded tail of the most recent
 // bytes. On Close it parses that tail for the terminal streaming `usage` chunk
 // and records the token-shape histograms once — closing the non-streaming-only
-// blind spot of logUpstreamUsage without delaying the stream.
+// blind spot of logUpstreamUsage without delaying the stream. The finish reason
+// is picked up as the bytes pass (finishReasonScanner), not from the tail; on
+// Close it is counted and logged as event=request_stream_end.
 type usageSniffingBody struct {
 	rc     io.ReadCloser
 	model  string
 	tail   []byte
 	parsed bool
+	finish finishReasonScanner
+
+	// requestID and requestedModel identify the request on the
+	// request_stream_end line.
+	requestID      string
+	requestedModel string
 }
 
 func newUsageSniffingBody(rc io.ReadCloser, model string) *usageSniffingBody {
@@ -237,6 +245,7 @@ func newUsageSniffingBody(rc io.ReadCloser, model string) *usageSniffingBody {
 func (b *usageSniffingBody) Read(p []byte) (int, error) {
 	n, err := b.rc.Read(p)
 	if n > 0 {
+		b.finish.scan(p[:n])
 		b.appendTail(p[:n])
 	}
 	return n, err
@@ -259,15 +268,19 @@ func (b *usageSniffingBody) Close() error {
 	return b.rc.Close()
 }
 
-// sniff parses the retained tail once and records the token-shape histograms
-// and the prefix-cache counters when a usage chunk is present. Best-effort: a
-// parse miss leaves both untouched.
+// sniff runs once, at the end of the stream. It counts the finish reason,
+// writes the request_stream_end line, and records the token-shape histograms
+// and the prefix-cache counters when the retained tail holds a usage chunk.
+// Best-effort: a parse miss leaves those untouched.
 func (b *usageSniffingBody) sniff() {
 	if b.parsed {
 		return
 	}
 	b.parsed = true
 	pt, ct, cached, cachedOK, ok := extractStreamingUsage(b.tail)
+	reason := b.finish.reason()
+	recordFinishReason(b.model, reason, "true")
+	logStreamEnd(b.requestID, b.requestedModel, b.model, reason, pt, ct, ok)
 	if !ok {
 		return
 	}
@@ -490,7 +503,8 @@ func prefixHitOptIn(v string) bool {
 // non-streaming OpenAI completion endpoints it buffers the response body to
 // extract token usage, then restores the body so the downstream client
 // receives it unchanged. Streaming responses (text/event-stream) are logged
-// without usage — we deliberately do not buffer SSE.
+// without usage — we deliberately do not buffer SSE; how a stream ended goes
+// on a second line, event=request_stream_end, once its body closes.
 //
 // Beyond logging, this hook emits X-Flexinfer-Upstream-Ms on every
 // completion response and X-Flexinfer-Cached-Tokens when the engine
@@ -530,6 +544,7 @@ func (p *Proxy) logUpstreamUsage(resp *http.Response) error {
 		}
 	}
 
+	requestedModel := requestedModelFrom(resp.Request.Context())
 	args := []any{
 		"event", "request_usage",
 		"model", lc.model,
@@ -541,6 +556,7 @@ func (p *Proxy) logUpstreamUsage(resp *http.Response) error {
 		"user_agent", lc.userAgent,
 		"request_id", lc.requestID,
 		"duration_ms", durMs,
+		"requested_model", requestedModel,
 	}
 	if lc.qosClass != "" {
 		args = append(args, "qos_class", lc.qosClass, "qos_source", lc.qosSource, "caller", lc.caller)
@@ -579,7 +595,9 @@ func (p *Proxy) logUpstreamUsage(resp *http.Response) error {
 		if shapeModel == "" {
 			shapeModel = lc.model
 		}
-		resp.Body = newUsageSniffingBody(resp.Body, shapeModel)
+		body := newUsageSniffingBody(resp.Body, shapeModel)
+		body.requestID, body.requestedModel = lc.requestID, requestedModel
+		resp.Body = body
 	}
 
 	contentType := resp.Header.Get("Content-Type")
@@ -619,6 +637,7 @@ func (p *Proxy) logUpstreamUsage(resp *http.Response) error {
 			}
 			requestPromptTokens.WithLabelValues(shapeModel).Observe(float64(pt))
 			requestCompletionTokens.WithLabelValues(shapeModel).Observe(float64(ct))
+			recordFinishReason(shapeModel, fr, "false")
 			resp.Header.Set(headerPromptTokens, strconv.Itoa(pt))
 			if fr != "" {
 				resp.Header.Set(headerFinishReason, fr)

@@ -835,6 +835,9 @@ func (p *Proxy) handleRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Keep the name as sent for the logs; everything below may replace it.
+	r = r.WithContext(withRequestedModel(r.Context(), modelName))
+
 	// 1a. Caller QoS class (D3, qos.go). A LiteLLM alias suffix
 	// (workhorse-background) routes to its base name and selects the class
 	// when neither the header nor the caller map does.
