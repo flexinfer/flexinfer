@@ -12,7 +12,8 @@ import (
 //
 // The proxy rewrites three top-level fields on the way to a lane: "model"
 // (alias to served name), "max_tokens" (context-window clamp) and "priority"
-// (QoS class on a vLLM priority lane). Re-encoding the body through
+// (QoS class on a vLLM priority lane). On a lane that opts in it also edits
+// the reasoning fields (reasoning_compat.go). Re-encoding the body through
 // map[string]any for those edits sorts every nested object's keys and
 // HTML-escapes strings. That is harmless for a chat history, but not for a
 // structured-output request: xgrammar emits object fields in the order a
@@ -96,6 +97,33 @@ func setTopLevelField(body []byte, key string, value []byte) ([]byte, bool) {
 	out = append(out, ':')
 	out = append(out, value...)
 	return append(out, body[len(head):]...), true
+}
+
+// deleteTopLevelField returns body without any occurrence of the top-level
+// key, which must not contain a quote. Every byte outside the removed members
+// is preserved. body is returned unchanged when it is not one JSON object or
+// does not have the key.
+func deleteTopLevelField(body []byte, key string) []byte {
+	for {
+		start, end, found, ok := topLevelField(body, key)
+		if !ok || !found {
+			return body
+		}
+		// Only whitespace and a colon separate the key from its value, and
+		// the key holds no quote, so the two quotes before the value are its.
+		keyEnd := bytes.LastIndexByte(body[:start], '"')
+		start = bytes.LastIndexByte(body[:keyEnd], '"')
+		const space = " \t\r\n"
+		if rest := bytes.TrimLeft(body[end:], space); rest[0] == ',' {
+			// Drop the comma after the member and the space up to the next.
+			end = len(body) - len(bytes.TrimLeft(rest[1:], space))
+		} else if head := bytes.TrimRight(body[:start], space); head[len(head)-1] == ',' {
+			start = len(head) - 1 // the last member: drop the comma before it
+		}
+		out := make([]byte, 0, len(body)-(end-start))
+		out = append(out, body[:start]...)
+		body = append(out, body[end:]...)
+	}
 }
 
 // Schema-constraint kinds, the value of the usage log's `constraint` field and

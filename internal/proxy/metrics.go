@@ -207,6 +207,17 @@ var (
 		[]string{"model", "reason"},
 	)
 
+	// reasoningCompatTotal counts chat completions whose reasoning_effort or
+	// thinking switch the proxy edited for the serving lane
+	// (reasoning_compat.go), by the rule applied.
+	reasoningCompatTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "flexinfer_proxy_reasoning_compat_total",
+			Help: "Chat completions whose reasoning_effort was normalized, by serving lane and rule.",
+		},
+		[]string{"model", "rule"},
+	)
+
 	// contextOverflowTotal counts runtime context-length rejections on a Model
 	// with a flexinfer.ai/context-overflow-to lane, by outcome: "rerouted" (the
 	// request was replayed to the target) or "target_unavailable" (the target
@@ -589,6 +600,7 @@ func RegisterMetrics() {
 		prometheus.MustRegister(proxyShutdownsTotal)
 		prometheus.MustRegister(proxyShutdownDuration)
 		prometheus.MustRegister(maxTokensClampedTotal)
+		prometheus.MustRegister(reasoningCompatTotal)
 		prometheus.MustRegister(contextOverflowTotal)
 		prometheus.MustRegister(swapReplaysTotal)
 		prometheus.MustRegister(inputWindowTotal)

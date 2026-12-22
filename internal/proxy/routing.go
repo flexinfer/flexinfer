@@ -385,6 +385,10 @@ func (p *Proxy) serveProxy(w http.ResponseWriter, r *http.Request, modelName str
 		// A lane on vLLM priority scheduling takes the request's QoS class as
 		// its per-request priority (qos_priority.go); other lanes are untouched.
 		forwardBody = p.applyQoSPriority(ctx, resolvedModel, r.URL.Path, forwardBody)
+
+		// A lane that opts in has a standard reasoning_effort translated to
+		// what its chat template accepts (reasoning_compat.go).
+		forwardBody = p.applyReasoningCompat(w, r, resolvedModel, forwardBody)
 	}
 
 	// A retrieval lane with a known input window bounds the batch and answers

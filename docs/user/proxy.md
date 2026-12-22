@@ -43,6 +43,8 @@ The proxy forwards the request to the backend Service for that model.
 
 If a client sends `max_tokens` equal to the model's full advertised context window, the proxy clamps it before forwarding so the backend still has prompt-token headroom. Clamped responses include `X-FlexInfer-MaxTokens-Clamped: <original>-><clamped>`, and the behavior is controlled by `PROXY_MAX_TOKENS_CLAMP_ENABLED` plus `PROXY_MAX_TOKENS_CLAMP_PROMPT_RESERVE_TOKENS`.
 
+On a lane annotated `flexinfer.ai/reasoning-effort-compat`, the proxy also translates a chat completion's `reasoning_effort` for a chat template that refuses it while thinking is off, and names the rule in `X-FlexInfer-Reasoning-Compat`. Off by default; see `docs/specs/labels-and-annotations.md`.
+
 ## Scale-to-zero behavior
 
 When a model is idle (replicas = 0), the proxy:
