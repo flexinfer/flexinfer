@@ -71,6 +71,8 @@ pins:
   - registry.harbor.lan/flexinfer/flexinfer-proxy@sha256:07964cdd4ba970b7ddc6dd7bd98f755a97aaa36d4ec171ec27b9707edcd9e7ca
   # Proxy: master e80eac71 (tag 20261212-184509), the 2026-12-12 repin target (standby copies !1550, overflow by name !1551, lane saturation metrics !1555, speech segment spread !1556, Go 1.26.12 !1553).
   - registry.harbor.lan/flexinfer/flexinfer-proxy@sha256:609c91793692d7289a1af0496e326e455a78992bb1ec369a2a9ac71fd6b98f5e
+  # Proxy: master badb630f (tag 20261222-163650), the 2026-12-22 repin target (label cache refresh !1614, llama-server context overflow !1595, reasoning-effort compat !1622, finish reasons !1623); e80eac71 above is its rollback.
+  - registry.harbor.lan/flexinfer/flexinfer-proxy@sha256:08335698e9d0181b4a5b0269742f5d3c5310e8bec55f3e8a4a5c672f033fb0c8
   # Agent: master ac73e607 (tag 20261104-190946), pinned in values-k3s since !1243; the rollback for the a541c524 roll.
   - registry.harbor.lan/flexinfer/flexinfer-agent@sha256:6b832f384c69063dc33248709ae715f3398190b8ed00990501bcca3a139d7b8a
   # Agent: master a541c524 (tag 20261120-220622), the 2026-11-20 repin target (probe-timeout streak, !1365).

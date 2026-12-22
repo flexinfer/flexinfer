@@ -746,7 +746,51 @@ proxy:
     # about a minute); a job in progress is claimed again by the new pod.
     # Rollback = the e5322d12 digest
     # sha256:07964cdd4ba970b7ddc6dd7bd98f755a97aaa36d4ec171ec27b9707edcd9e7ca.
-    digest: "sha256:609c91793692d7289a1af0496e326e455a78992bb1ec369a2a9ac71fd6b98f5e"
+    # 2026-12-22 (in place of the e80eac71 pin): master badb630f (tag
+    # 20261222-163650, master pipeline 45225: proxy_test, race_test,
+    # govulncheck, publish and trivy_scan_proxy green, 0 HIGH/CRITICAL).
+    # Proxy only; the controller pin does not move. Since e80eac71 the
+    # proxy's dependency tree changed in twelve source files (ten in
+    # internal/proxy, backend/llamacpp.go, pkg/constants/annotations.go);
+    # go.mod and the toolchain did not change:
+    #   !1614 (label cache). A label or alias that resolves from the cache
+    #   now refreshes once its entry is past the TTL; before, only a miss
+    #   refreshed, so a shared-GPU leader change could stay unseen. At the
+    #   2026-12-19 workhorse swap the `workhorse` label went to the
+    #   overflow lane for 5 min 42 s after the new leader was Ready.
+    #   !1595 (context overflow on llama-server). A Model with a
+    #   context-overflow lane that is served by llama-server now replays
+    #   an over-window 400 to that lane; only vLLM's wording matched before.
+    #   !1622 (reasoning effort). A Model annotated
+    #   flexinfer.ai/reasoning-effort-compat has a standard
+    #   reasoning_effort translated to what its chat template accepts
+    #   instead of the template's HTTP 500. Never run against a real
+    #   llama-server; annotating a lane needs its own validation row.
+    #   !1623 (finish reasons). New counter
+    #   flexinfer_proxy_completion_finish_reasons_total{model,
+    #   finish_reason,stream}; a request_stream_end log line when a streamed
+    #   completion's body closes; requested_model (the name the caller
+    #   sent) on the request_start and request_usage lines.
+    #   !1562 and !1566: backend/llamacpp.go builds llama-server arguments
+    #   as the controller's 41f41ddf build already does (no --device from
+    #   gpuDeviceOrdinal, typed load keys). Read from the code, not
+    #   exercised: this matters only to a runtime load of an in-pod
+    #   llama.cpp Model that the proxy posts itself.
+    # Live read 2026-12-22 (35 Models): one carries overflow-to (the
+    # workhorse lane, as on the e80eac71 build); none has a
+    # context-overflow lane or reasoning-effort-compat, so no request is
+    # edited or rerouted differently. What does change at the roll:
+    #   - Labels and aliases follow a leader change within the cache TTL.
+    #   - Every streamed completion's bytes pass a finish-reason scanner
+    #     (no buffering, no allocation; about 175 ns per small chunk on a
+    #     workstation) and add one log line when the stream ends.
+    #   - The new counter starts for every lane.
+    # The roll restarts the proxy pod once (maxSurge: the new pod starts
+    # first); a job in progress is claimed again by the new pod. Requests
+    # in flight on the old pod are not checked by any test here.
+    # Rollback = the e80eac71 digest
+    # sha256:609c91793692d7289a1af0496e326e455a78992bb1ec369a2a9ac71fd6b98f5e.
+    digest: "sha256:08335698e9d0181b4a5b0269742f5d3c5310e8bec55f3e8a4a5c672f033fb0c8"
     pullPolicy: Always
   service:
     type: ClusterIP
