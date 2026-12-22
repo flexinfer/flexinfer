@@ -143,6 +143,47 @@ metadata:
     flexinfer.ai/overflow-to: qwen38-27b-xtx-warm-canary
 ```
 
+### `flexinfer.ai/reasoning-effort-compat`
+
+For a lane that serves with thinking off by default and whose chat template raises when a request
+carries a reasoning effort while thinking is off (llama-server answers that with HTTP 500). The
+proxy edits a `/v1/chat/completions` JSON body so a standard `reasoning_effort` does what the caller
+asked for (`internal/proxy/reasoning_compat.go`).
+
+| Annotation value | Effect |
+|---|---|
+| `"true"` | the rules below; an effort is never replaced by another |
+| a comma list from `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | the rules below, and an effort outside the list is replaced by the nearest listed one, the lower of two equally near. For a template that refuses some efforts even with thinking on |
+| absent, empty or anything else | the body is forwarded untouched |
+
+The thinking switch is `chat_template_kwargs.enable_thinking`, else a top-level `enable_thinking`;
+`null` counts as unset.
+
+| Thinking switch | `reasoning_effort` | Edit | Rule |
+|---|---|---|---|
+| unset or `false` | `none`, `off`, `disabled` | `reasoning_effort` removed | `effort_none` |
+| `false` | any other string | `reasoning_effort` removed | `thinking_off_wins` |
+| unset, or `true` only at the top level | any other string | `chat_template_kwargs.enable_thinking` set to `true`, other kwargs kept | `effort_enables_thinking` |
+| `true` in `chat_template_kwargs` | a known effort outside the lane's list | `reasoning_effort` replaced | `effort_mapped` |
+| anything else, including a missing, `null`, empty or non-string effort and malformed JSON | | none | |
+
+Every byte outside the edited fields is kept. The setting is the serving lane's: a request that
+overflow, class or context-overflow routing moves is edited from the caller's original body for the
+lane it reaches, so annotate each lane that needs it. Use it only on a lane whose default is
+thinking off, since removing an effort leaves the lane's default in force. The response carries
+`X-FlexInfer-Reasoning-Compat: <rule>`, with `;effort=<sent>-><forwarded>` when the effort was
+replaced, and `flexinfer_proxy_reasoning_compat_total{model,rule}` counts the edits.
+
+Turning this on for a live lane is a lane change: it needs its own row in
+`.loom/60-validation-matrix.md`.
+
+```yaml
+metadata:
+  name: my-thinking-off-lane
+  annotations:
+    flexinfer.ai/reasoning-effort-compat: "low,high,xhigh"
+```
+
 ### `flexinfer.ai/qos` and `flexinfer.ai/qos-interactive-reserve`
 
 Caller QoS enforcement on a lane (`internal/proxy/qos_gate.go`, `docs/specs/proxy-api.md` "Caller

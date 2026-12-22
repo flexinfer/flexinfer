@@ -60,6 +60,17 @@ const (
 	// self-referencing, on a scale-to-zero member, or naming a Model that is
 	// up: no effect.
 	AnnotationFailoverFor = "flexinfer.ai/failover-for"
+
+	// AnnotationReasoningEffortCompat opts a lane that serves with thinking off
+	// into the proxy's reasoning_effort normalization for chat completions: an
+	// effort turns thinking on for that request, and one that means "no
+	// reasoning" or contradicts enable_thinking=false is dropped, instead of
+	// reaching a chat template that raises on the pair. The value is "true", or
+	// a comma-separated list of the efforts the lane's template takes (from
+	// minimal, low, medium, high, xhigh, max); with a list, any other effort is
+	// replaced by the nearest listed one. Absent, empty or anything else: the
+	// body is forwarded untouched.
+	AnnotationReasoningEffortCompat = "flexinfer.ai/reasoning-effort-compat"
 )
 
 // Node annotations written by the flexinfer-agent for scheduler scoring.
