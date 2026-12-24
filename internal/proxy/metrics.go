@@ -499,7 +499,9 @@ var (
 	// outcome is rerouted (served on the target), skipped (the target could
 	// not take it; reason says why, one count per target tried) or fallback
 	// (the target failed before the first byte and the source served it;
-	// reason is the target's status).
+	// reason is the target's status). A request the source keeps for its
+	// cached prompt (warm_prefix.go) is skipped once, with target none and
+	// reason warm_prefix.
 	overflowRouteTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "flexinfer_proxy_overflow_route_total",
