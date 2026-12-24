@@ -884,7 +884,8 @@
       "evidenced": true,
       "evidence": ".loom/60-validation-matrix.md#gfx1100-5930k-workhorse-qwen4-2026-12-15",
       "validation_rows": [
-        "gfx1100-5930k-workhorse-qwen4-2026-12-15"
+        "gfx1100-5930k-workhorse-qwen4-2026-12-15",
+        "gfx1100-5930k-workhorse-qwen4-hold2-2026-12-24"
       ],
       "date": "2026-12-15",
       "source": "deploy/models/qwen4-35b-a3b-workhorse.yaml"
@@ -1977,6 +1978,22 @@
       "evidence": "",
       "date": null,
       "source": "deploy/models/embeddings.yaml"
+    },
+    {
+      "id": "gfx1100-5930k-workhorse-qwen4-hold2-2026-12-24",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "llamacpp",
+      "gpu_class": "gfx1100",
+      "nodes": [
+        "5930k"
+      ],
+      "decision": "pending",
+      "title": "KT-QWEN4-WORKHORSE-HOLD2, a second 24 h hold of the live lane qwen4-35b-a3b-workhorse on its regular traffic, pre-registered 2026-12-24 before its window opens. Question: does the lane hold a day of…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#gfx1100-5930k-workhorse-qwen4-hold2-2026-12-24",
+      "date": "2026-12-24",
+      "source": ".loom/60-validation-matrix.md"
     },
     {
       "id": "xtx-qwen4-mtp-fit64-2026-12-17",
