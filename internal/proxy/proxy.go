@@ -454,6 +454,11 @@ type Proxy struct {
 	// (lane_saturation.go).
 	laneSaturation laneSaturation
 
+	// seatHolds are the requests held for a free seat
+	// (flexinfer.ai/overflow-wait, overflow_wait.go); use overflowHolds().
+	seatHolds     *seatHolds
+	seatHoldsOnce sync.Once
+
 	// warmPrefixes records the chat prompts sent to lanes that set
 	// flexinfer.ai/overflow-warm-stay (warm_prefix.go).
 	warmPrefixes warmPrefixStore

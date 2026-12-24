@@ -502,12 +502,36 @@ var (
 	// reason is the target's status). A request the source keeps for its
 	// cached prompt (warm_prefix.go) is skipped once, with target none and
 	// reason warm_prefix.
+	// A request held for a free seat (overflow_wait.go) that did not go to a
+	// target counts as held, with an empty target and reason source, timeout,
+	// client_gone or queue_full (not held: the lane already held its maximum).
 	overflowRouteTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "flexinfer_proxy_overflow_route_total",
 			Help: "Overflow routing of a full lane by source lane, target lane, outcome and reason.",
 		},
 		[]string{"source", "target", "outcome", "reason"},
+	)
+
+	// Requests held for the first free seat of a lane with
+	// flexinfer.ai/overflow-wait or its overflow targets (overflow_wait.go).
+	// outcome is where the hold ended: source, target, timeout (forwarded to
+	// the source) or client_gone.
+	overflowWaitDepth = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Name: "flexinfer_proxy_overflow_wait_depth",
+			Help: "Requests the proxy holds for a free seat on a full lane or its overflow targets, by source lane.",
+		},
+		[]string{"source"},
+	)
+
+	overflowWaitDuration = prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Name:    "flexinfer_proxy_overflow_wait_duration_seconds",
+			Help:    "Time the proxy held a request for a free seat, by source lane and outcome (source, target, timeout, client_gone).",
+			Buckets: []float64{0.1, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300},
+		},
+		[]string{"source", "outcome"},
 	)
 
 	// standbyWakeTotal counts what a saturated label group did about its
@@ -623,6 +647,7 @@ func RegisterMetrics() {
 		prometheus.MustRegister(qosDecisionsTotal, qosTTFT, qosRequestDuration)
 		prometheus.MustRegister(callerWorkloadLookupsTotal, classRouteTotal)
 		prometheus.MustRegister(standbyWakeTotal, overflowRouteTotal)
+		prometheus.MustRegister(overflowWaitDepth, overflowWaitDuration)
 		prometheus.MustRegister(laneArrivalsTotal, laneSaturationCollector{source: scrapedLaneSaturation.Load})
 	})
 }

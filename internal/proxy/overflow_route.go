@@ -51,6 +51,10 @@ import (
 // (jobs and prewarm), LoRA adapters and requests whose body the proxy did
 // not buffer (anything but JSON) are never moved. Seats are counted in this
 // proxy replica, and the check and the forward are not atomic.
+//
+// A Model that also sets flexinfer.ai/overflow-wait has the proxy hold a
+// request that finds the Model and its targets full, and serve it on
+// whichever has a free seat first (overflow_wait.go).
 const annotationOverflowTo = "flexinfer.ai/overflow-to"
 
 // headerOverflowRoute tells the caller how overflow routing treated a
@@ -60,6 +64,10 @@ const annotationOverflowTo = "flexinfer.ai/overflow-to"
 //	<source>-><target>;fallback=<status>   the target failed before the first byte; the source served it
 //	<source>;stayed=<reason>               no target could take it (reason is the first target's); the source served it
 //	<source>;stayed=warm_prefix            the source has read enough of the conversation to keep it; no target was tried
+//
+// A request the proxy held for a free seat (overflow_wait.go) adds
+// ";waited=<ms>" at the end of any of these. A held request the source
+// served keeps stayed=<reason>, whether the source freed or the wait ran out.
 const headerOverflowRoute = "X-FlexInfer-Overflow-Route"
 
 // Outcomes of flexinfer_proxy_overflow_route_total.
@@ -67,6 +75,7 @@ const (
 	overflowRouteRerouted = "rerouted"
 	overflowRouteSkipped  = "skipped"
 	overflowRouteFallback = "fallback"
+	overflowRouteHeld     = "held"
 )
 
 // overflowTargets parses m's flexinfer.ai/overflow-to into lane names, in
@@ -90,22 +99,24 @@ func (p *Proxy) overflowTargets(ctx context.Context, m *aiv1alpha2.Model) []stri
 	return targets
 }
 
-// laneHasSeat reports whether m has a seat for one more request of d's
-// class: this replica's in-flight requests on m are below its seats. For a
-// background or batch request on a lane that enforces classes, the seats are
-// those the class may use (the interactive reserve is held back). A lane that
-// declares no seats always has one.
-func (p *Proxy) laneHasSeat(m *aiv1alpha2.Model, d *qosDecision) bool {
-	seats := laneSeats(m)
+// classSeats is how many of m's seats a request of d's class may use: all of
+// them, or, for a background or batch request on a lane that enforces
+// classes, those left after the interactive reserve. Zero is undeclared.
+func classSeats(m *aiv1alpha2.Model, d *qosDecision) int {
 	if d != nil && (d.class == qosBackground || d.class == qosBatch) {
 		if policy := qosLanePolicyFor(m); policy.gated() {
-			seats = policy.backgroundSeats()
+			return policy.backgroundSeats()
 		}
 	}
-	if seats <= 0 {
-		return true
-	}
-	return p.GetActiveConnections(m.Name) < int64(seats)
+	return laneSeats(m)
+}
+
+// laneHasSeat reports whether m has a seat for one more request of d's
+// class: this replica's load on m (laneLoad) is below the seats the class may
+// use (classSeats). A lane that declares no seats always has one.
+func (p *Proxy) laneHasSeat(m *aiv1alpha2.Model, d *qosDecision) bool {
+	seats := classSeats(m, d)
+	return seats <= 0 || p.laneLoad(m.Name) < int64(seats)
 }
 
 // routeOverflow serves a request for m on one of m's
@@ -159,7 +170,7 @@ func (p *Proxy) routeOverflow(w http.ResponseWriter, r *http.Request, m *aiv1alp
 	if len(parked) > 0 && (d == nil || d.class == qosInteractive) {
 		p.wakeStandby(ctx, m.Name, parked)
 	}
-	return false
+	return p.waitForOverflowSeat(w, r, m, targets, body, start)
 }
 
 // serveOverflow serves r on target and reports whether the caller has its
@@ -196,7 +207,7 @@ func (p *Proxy) serveOverflow(w http.ResponseWriter, r *http.Request, source, ta
 			"status", cw.status,
 		}, callerIdentityFrom(r).logAttrs()...)...)
 	overflowRouteTotal.WithLabelValues(source, target, overflowRouteFallback, status).Inc()
-	w.Header().Set(headerOverflowRoute, source+"->"+target+";fallback="+status)
+	w.Header().Set(headerOverflowRoute, source+"->"+target+";fallback="+status+waitedSuffix(ctx))
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	r.ContentLength = int64(len(body))
 	return false

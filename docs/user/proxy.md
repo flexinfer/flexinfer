@@ -47,6 +47,8 @@ On a lane annotated `flexinfer.ai/reasoning-effort-compat`, the proxy also trans
 
 A lane with `flexinfer.ai/overflow-to` hands requests to another lane while it is full. Add `flexinfer.ai/overflow-warm-stay: "<bytes>"` to keep a long conversation on the lane that has already read it: a chat completion stays, and waits for a slot, when at least that many bytes of its `messages` were recently sent to the lane. The response then carries `X-FlexInfer-Overflow-Route: <lane>;stayed=warm_prefix`. The wait has no bound of its own, and the record is kept per proxy replica. Off by default; see `docs/specs/labels-and-annotations.md`.
 
+On a lane annotated `flexinfer.ai/overflow-to` and `flexinfer.ai/overflow-wait: "60s"`, a request that finds the lane and its overflow targets full is held in the proxy, in arrival order, and served on whichever has a free seat first; after the duration it goes to the lane it named. `X-FlexInfer-Overflow-Route` then ends with `;waited=<ms>`. Off by default; see `docs/specs/labels-and-annotations.md`.
+
 ## Scale-to-zero behavior
 
 When a model is idle (replicas = 0), the proxy:
