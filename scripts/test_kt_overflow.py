@@ -75,6 +75,12 @@ class PureFunctions(unittest.TestCase):
         self.assertEqual(
             (r["kind"], r["target"], r["status"]), ("fallback", TGT, "503")
         )
+        r = kt.parse_overflow_route(f"{SRC}->{TGT};fallback=503;waited=12")
+        self.assertEqual((r["kind"], r["status"]), ("fallback", "503"))
+        r = kt.parse_overflow_route(f"{SRC}->{TGT};waited=12")
+        self.assertEqual((r["kind"], r["target"]), ("rerouted", TGT))
+        r = kt.parse_overflow_route(f"{SRC};stayed=target_no_seat;waited=12")
+        self.assertEqual((r["kind"], r["reason"]), ("stayed", "target_no_seat"))
         r = kt.parse_overflow_route(f"{SRC};stayed=target_no_seat")
         self.assertEqual(
             (r["kind"], r["source"], r["target"], r["reason"]),

@@ -175,7 +175,7 @@ func (p *Proxy) classTargetHasSeat(ctx context.Context, tm *aiv1alpha2.Model) bo
 	if seats <= 0 {
 		return tm.Spec.ConfigInt("maxNumSeqs", 0) <= 0
 	}
-	return p.GetActiveConnections(tm.Name) < int64(seats)
+	return p.laneLoad(tm.Name) < int64(seats)
 }
 
 // routeByClass serves a background or batch request for m on m's
@@ -257,7 +257,7 @@ func (p *Proxy) serveDetour(w http.ResponseWriter, r *http.Request, source, targ
 
 	cw := newSwapCaptureWriter(w)
 	cw.hold = classRouteHold
-	cw.Header().Set(header, source+"->"+target)
+	cw.Header().Set(header, source+"->"+target+waitedSuffix(ctx))
 	p.trackAndServe(cw, tr, target, start)
 	return cw
 }

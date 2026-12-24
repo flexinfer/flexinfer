@@ -116,12 +116,15 @@ def parse_overflow_route(value):
     <source>-><target>;fallback=<status>  kind fallback (the source served it)
     <source>;stayed=<reason>              kind stayed (the source served it)
     absent                                kind None (the lane had a free seat)
+
+    A request the proxy held for a free seat ends any of the three with
+    ;waited=<ms> (overflow_wait.go); it is dropped here.
     """
     out = {"kind": None, "source": None, "target": None, "status": None, "reason": None}
     value = (value or "").strip()
     if not value:
         return out
-    head, _, tail = value.partition(";")
+    head, _, tail = value.partition(";waited=")[0].partition(";")
     key, _, arg = tail.partition("=")
     if "->" in head:
         out["source"], _, out["target"] = head.partition("->")

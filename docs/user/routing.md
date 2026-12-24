@@ -456,6 +456,26 @@ counts `rerouted`, `fallback` and `skipped`; `skipped` is counted once per
 target that could not take the request, with the same reasons as class
 routing (`target_not_ready`, `target_no_seat`, `target_window`, ...).
 
+Two more annotations on the same lane change what a full lane does, and both
+are off unless set (`docs/specs/labels-and-annotations.md`):
+
+- `flexinfer.ai/overflow-warm-stay: "<bytes>"` keeps a chat completion on the
+  lane when the lane was recently sent at least that many bytes of the same
+  conversation. A spill would make the other lane read the whole prompt again;
+  the lane that has it cached picks it up when its slot frees. The header reads
+  `<source>;stayed=warm_prefix`, and the counter has `outcome="skipped"`,
+  `reason="warm_prefix"`, `target="none"`.
+- `flexinfer.ai/overflow-wait: "<duration>"` holds a request that finds the
+  lane and its targets full, and serves it on whichever has a free seat first,
+  in arrival order. The header ends with `;waited=<ms>`. Held requests show in
+  `flexinfer_proxy_overflow_wait_depth{source}` and
+  `flexinfer_proxy_overflow_wait_duration_seconds{source,outcome}`. Keep the
+  duration under your callers' first-byte timeouts: a held request gets no
+  bytes.
+
+With both set, a conversation the lane has read stays on it and is not held;
+other requests are held for the first free seat.
+
 List only lanes that serve the same model: the request body is forwarded
 unchanged apart from the served name.
 
