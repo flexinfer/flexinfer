@@ -390,6 +390,13 @@ func (p *Proxy) serveProxy(w http.ResponseWriter, r *http.Request, modelName str
 		// A lane that opts in has a standard reasoning_effort translated to
 		// what its chat template accepts (reasoning_compat.go).
 		forwardBody = p.applyReasoningCompat(w, r, resolvedModel, forwardBody)
+
+		// A lane with an overflow-warm-stay threshold remembers the prompts
+		// it is sent, as the caller sent them (warm_prefix.go). A LoRA
+		// adapter's prompt is cached apart from the base model's.
+		if !isLoRA {
+			p.recordWarmPrefix(r, resolvedModel, routeBody)
+		}
 	}
 
 	// A retrieval lane with a known input window bounds the batch and answers
