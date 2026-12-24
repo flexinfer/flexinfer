@@ -937,6 +937,12 @@ one target at a time), and the shared-GPU election decides whether it runs.
 (`reason="none"`), `skipped` (one count per target that could not take the request, `reason` as
 for class routing's `stayed`) or `fallback` (`reason` the target's status, or `client_gone`).
 
+With `flexinfer.ai/overflow-wait` on the source, a request that finds the source and its targets
+full is held for the first free seat among them (`docs/specs/labels-and-annotations.md`), and any
+of the three forms ends with `;waited=<ms>`. The counter has `outcome="held"`, with an empty
+`target`, for a held request that did not go to a target: `reason` is `source`, `timeout`,
+`client_gone`, or `queue_full` for a request that was not held because the lane held its maximum.
+
 ### Enforcement
 
 A lane enforces classes only when it opts in (`docs/specs/labels-and-annotations.md`,

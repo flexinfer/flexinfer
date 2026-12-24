@@ -34,6 +34,7 @@ func (p *Proxy) trackAndServeWithDemand(w http.ResponseWriter, r *http.Request, 
 	// Track connection
 	p.incrementConnections(modelName)
 	defer p.decrementConnections(modelName)
+	seatClaimFrom(r.Context()).release() // counted in flight now (overflow_wait.go)
 
 	if recordDemand {
 		stopHeartbeat := p.startLastAccessHeartbeat(r.Context(), modelName)
@@ -264,6 +265,7 @@ func (p *Proxy) decrementConnections(modelName string) {
 		atomic.AddInt64(count, -1)
 		activeConnections.WithLabelValues(modelName).Dec()
 		p.laneSaturation.observe(modelName, count)
+		p.overflowHolds().wake()
 	}
 }
 

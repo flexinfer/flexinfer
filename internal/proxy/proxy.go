@@ -454,6 +454,11 @@ type Proxy struct {
 	// (lane_saturation.go).
 	laneSaturation laneSaturation
 
+	// seatHolds are the requests held for a free seat
+	// (flexinfer.ai/overflow-wait, overflow_wait.go); use overflowHolds().
+	seatHolds     *seatHolds
+	seatHoldsOnce sync.Once
+
 	// Configured label-group routing mode. Validated at startup. Default
 	// empty = legacy per-label round-robin. See F4-proxy-prefix-pinning in
 	// `.loom/brainstorm-f4-long-context-agent-2026-05-25.md`.

@@ -71,6 +71,14 @@ const (
 	// replaced by the nearest listed one. Absent, empty or anything else: the
 	// body is forwarded untouched.
 	AnnotationReasoningEffortCompat = "flexinfer.ai/reasoning-effort-compat"
+
+	// AnnotationOverflowWait, on a lane with flexinfer.ai/overflow-to, has the
+	// proxy hold a request that finds the lane and its overflow targets full,
+	// and serve it on whichever has a free seat first. The value is the longest
+	// hold as a Go duration ("60s"); the request is then forwarded to the lane.
+	// Absent, empty, zero, negative or unparsable: no hold, the request is
+	// forwarded to the lane at once.
+	AnnotationOverflowWait = "flexinfer.ai/overflow-wait"
 )
 
 // Node annotations written by the flexinfer-agent for scheduler scoring.

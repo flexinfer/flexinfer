@@ -45,6 +45,8 @@ If a client sends `max_tokens` equal to the model's full advertised context wind
 
 On a lane annotated `flexinfer.ai/reasoning-effort-compat`, the proxy also translates a chat completion's `reasoning_effort` for a chat template that refuses it while thinking is off, and names the rule in `X-FlexInfer-Reasoning-Compat`. Off by default; see `docs/specs/labels-and-annotations.md`.
 
+On a lane annotated `flexinfer.ai/overflow-to` and `flexinfer.ai/overflow-wait: "60s"`, a request that finds the lane and its overflow targets full is held in the proxy, in arrival order, and served on whichever has a free seat first; after the duration it goes to the lane it named. `X-FlexInfer-Overflow-Route` then ends with `;waited=<ms>`. Off by default; see `docs/specs/labels-and-annotations.md`.
+
 ## Scale-to-zero behavior
 
 When a model is idle (replicas = 0), the proxy:

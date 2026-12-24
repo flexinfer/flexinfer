@@ -143,6 +143,36 @@ metadata:
     flexinfer.ai/overflow-to: qwen38-27b-xtx-warm-canary
 ```
 
+### `flexinfer.ai/overflow-wait`
+
+First free seat for a lane with `flexinfer.ai/overflow-to` (`internal/proxy/overflow_wait.go`). The
+value is a Go duration such as `"60s"`. A request that finds the Model at its seats, with no target
+able to take it and at least one target refused only for having no free seat, is held in the proxy
+and served on whichever of those lanes has a free seat first. Without it the request is forwarded to
+the Model and waits in that engine's queue, even when the target frees first.
+
+- **Order.** A free seat goes to the oldest held request that can use it, and a new arrival sees a
+  free seat only when no held request can use it. On a lane that enforces classes, a held background
+  or batch request cannot use the interactive reserve, so an interactive request may be served ahead
+  of it.
+- **Bounds.** After the duration the request is forwarded to the Model. A Model holds at most 64
+  requests per proxy replica; the next one is forwarded to the Model at once.
+- **Lanes.** The set is fixed when the hold begins: the Model and the targets that lacked only a
+  seat. A target that has left its card or opened its breaker when its seat frees is dropped from
+  the set and the request keeps its place.
+- **Not held back:** requests that name the target lane. They are forwarded to it at once, as ever.
+
+Nothing is written to the caller while a request is held, so the duration must stay below the
+callers' own time-to-first-byte timeouts. Absent, empty, zero, negative or unparsable, or on a Model
+without `flexinfer.ai/overflow-to`: no effect.
+
+```yaml
+metadata:
+  annotations:
+    flexinfer.ai/overflow-to: my-lane-on-the-other-card
+    flexinfer.ai/overflow-wait: "60s"
+```
+
 ### `flexinfer.ai/reasoning-effort-compat`
 
 For a lane that serves with thinking off by default and whose chat template raises when a request
