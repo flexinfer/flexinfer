@@ -171,6 +171,48 @@ metadata:
   annotations:
     flexinfer.ai/overflow-to: my-lane-on-the-other-card
     flexinfer.ai/overflow-wait: "60s"
+
+### `flexinfer.ai/overflow-warm-stay`
+
+Keeps a continuing long conversation on a full lane that `flexinfer.ai/overflow-to` would otherwise
+move (`internal/proxy/warm_prefix.go`). The target has never seen the conversation and reads the
+whole prompt again; the source still has it in its prompt cache and resumes it once a slot frees.
+Set it on the source lane, next to `overflow-to`.
+
+| Annotation value | Effect |
+|---|---|
+| a positive integer, in bytes | a `/v1/chat/completions` request that finds the lane at its seats is not moved when at least this much of its `messages` was already sent to the lane |
+| absent, empty or `"0"` | every request overflows as `overflow-to` describes |
+| anything else | same as absent, and logged once as a warning |
+
+For each request forwarded to the lane, whether it named the lane or overflow or class routing moved
+it there, the proxy records a hash of the whole `messages` array. A later turn has that array as a
+prefix, and the longest recorded prefix is the request's warm byte count. The hash covers each
+message's raw JSON bytes as sent, so a caller that changes the whitespace or key order of its history
+between turns never matches. The count is bytes of JSON, not tokens, and includes inline image data.
+Only `messages` is compared, not `tools` or `chat_template_kwargs`.
+
+A request that stays carries `X-FlexInfer-Overflow-Route: <lane>;stayed=warm_prefix`, is counted on
+`flexinfer_proxy_overflow_route_total` with `target="none"`, `outcome="skipped"`,
+`reason="warm_prefix"`, and does not wake a parked target.
+
+Limits:
+
+- A request that stays waits for the request in flight on its lane, however long that takes: the
+  proxy does not know the remaining time. On a lane that enforces QoS classes, a background or batch
+  request that stays waits at the seat gate, under the gate's queue bounds.
+- The record is an estimate of the engine's cache. It holds the last 512 prompts per lane for 30
+  minutes each, and is dropped when a request finds the lane not Ready. An engine restart that no
+  request notices is only covered by the 30 minutes.
+- Seats and the record are per proxy replica: a turn that reaches another replica than the turn
+  before it has no match there.
+
+```yaml
+metadata:
+  name: my-chat-lane
+  annotations:
+    flexinfer.ai/overflow-to: my-chat-lane-twin
+    flexinfer.ai/overflow-warm-stay: "32768"
 ```
 
 ### `flexinfer.ai/reasoning-effort-compat`

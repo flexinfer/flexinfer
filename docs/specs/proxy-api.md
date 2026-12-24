@@ -943,6 +943,11 @@ of the three forms ends with `;waited=<ms>`. The counter has `outcome="held"`, w
 `target`, for a held request that did not go to a target: `reason` is `source`, `timeout`,
 `client_gone`, or `queue_full` for a request that was not held because the lane held its maximum.
 
+With `flexinfer.ai/overflow-warm-stay` on the source, a chat completion whose earlier turns the
+source was recently sent is not moved and no target is tried: the header is
+`<source>;stayed=warm_prefix` and the counter has `outcome="skipped"`, `reason="warm_prefix"`,
+`target="none"`. It is checked before the hold above, so such a request is never held.
+
 ### Enforcement
 
 A lane enforces classes only when it opts in (`docs/specs/labels-and-annotations.md`,

@@ -247,6 +247,7 @@ func (p *Proxy) finishContextOverflow(
 		_ = cw.flushCaptured()
 		return
 	}
+	p.forgetWarmPrefix(modelName, originalBody)
 	tm, err := p.getModel(ctx, target)
 	if err != nil || tm.Status.Phase != aiv1alpha2.ModelPhaseReady {
 		// Never cold-start the overflow lane from here: on a shared GPU that

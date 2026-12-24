@@ -499,10 +499,12 @@ var (
 	// outcome is rerouted (served on the target), skipped (the target could
 	// not take it; reason says why, one count per target tried) or fallback
 	// (the target failed before the first byte and the source served it;
-	// reason is the target's status). A request held for a free seat
-	// (overflow_wait.go) that did not go to a target counts as held, with an
-	// empty target and reason source, timeout, client_gone or queue_full (not
-	// held: the lane already held its maximum).
+	// reason is the target's status). A request the source keeps for its
+	// cached prompt (warm_prefix.go) is skipped once, with target none and
+	// reason warm_prefix.
+	// A request held for a free seat (overflow_wait.go) that did not go to a
+	// target counts as held, with an empty target and reason source, timeout,
+	// client_gone or queue_full (not held: the lane already held its maximum).
 	overflowRouteTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "flexinfer_proxy_overflow_route_total",

@@ -79,6 +79,14 @@ const (
 	// Absent, empty, zero, negative or unparsable: no hold, the request is
 	// forwarded to the lane at once.
 	AnnotationOverflowWait = "flexinfer.ai/overflow-wait"
+
+	// AnnotationOverflowWarmStay keeps continuing chat conversations on a lane
+	// that flexinfer.ai/overflow-to would otherwise move while it is full. The
+	// value is a positive number of bytes: a chat completion stays when the
+	// proxy recently sent the lane at least that much of its messages array as
+	// an earlier request. Absent, empty, "0" or unparseable: every request
+	// overflows as without it.
+	AnnotationOverflowWarmStay = "flexinfer.ai/overflow-warm-stay"
 )
 
 // Node annotations written by the flexinfer-agent for scheduler scoring.

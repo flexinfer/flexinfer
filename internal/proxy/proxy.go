@@ -459,6 +459,10 @@ type Proxy struct {
 	seatHolds     *seatHolds
 	seatHoldsOnce sync.Once
 
+	// warmPrefixes records the chat prompts sent to lanes that set
+	// flexinfer.ai/overflow-warm-stay (warm_prefix.go).
+	warmPrefixes warmPrefixStore
+
 	// Configured label-group routing mode. Validated at startup. Default
 	// empty = legacy per-label round-robin. See F4-proxy-prefix-pinning in
 	// `.loom/brainstorm-f4-long-context-agent-2026-05-25.md`.
@@ -1010,6 +1014,9 @@ func (p *Proxy) handleRequest(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+
+		// A lane that is not Ready comes back with an empty prompt cache.
+		p.warmPrefixes.lanes.Delete(lookupName)
 
 		// Background work may consume only an already-warm model. It must never
 		// create demand, enter the cold-start queue, or activate a parked model.

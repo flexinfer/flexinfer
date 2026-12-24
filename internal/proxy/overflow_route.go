@@ -43,6 +43,10 @@ import (
 // card's Ready leader never takes the card from it. Background and batch
 // requests, and the proxy-internal background workload, never wake a target.
 //
+// A Model that also carries flexinfer.ai/overflow-warm-stay keeps a chat
+// completion whose earlier turns it was sent lately, whatever its targets
+// could do (warm_prefix.go).
+//
 // Every request class overflows. The proxy-internal background workload
 // (jobs and prewarm), LoRA adapters and requests whose body the proxy did
 // not buffer (anything but JSON) are never moved. Seats are counted in this
@@ -59,9 +63,10 @@ const annotationOverflowTo = "flexinfer.ai/overflow-to"
 //	<source>-><target>                     served on the target
 //	<source>-><target>;fallback=<status>   the target failed before the first byte; the source served it
 //	<source>;stayed=<reason>               no target could take it (reason is the first target's); the source served it
+//	<source>;stayed=warm_prefix            the source has read enough of the conversation to keep it; no target was tried
 //
 // A request the proxy held for a free seat (overflow_wait.go) adds
-// ";waited=<ms>" at the end of any of the three. A held request the source
+// ";waited=<ms>" at the end of any of these. A held request the source
 // served keeps stayed=<reason>, whether the source freed or the wait ran out.
 const headerOverflowRoute = "X-FlexInfer-Overflow-Route"
 
@@ -132,6 +137,11 @@ func (p *Proxy) routeOverflow(w http.ResponseWriter, r *http.Request, m *aiv1alp
 	}
 	d := qosDecisionFrom(ctx)
 	if p.laneHasSeat(m, d) {
+		return false
+	}
+	// A lane that has already read most of this conversation keeps it
+	// (flexinfer.ai/overflow-warm-stay, warm_prefix.go).
+	if p.staysForWarmPrefix(w, r, m, body) {
 		return false
 	}
 	targets := p.overflowTargets(ctx, m)
