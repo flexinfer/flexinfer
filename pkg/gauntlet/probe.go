@@ -61,6 +61,14 @@ type ProbeRequest struct {
 // rough decode throughput. Transport/parse failures populate Sample.Err with
 // Served=false rather than returning an error; a non-nil error is reserved for
 // caller-side programming mistakes (e.g. a malformed request).
+//
+// Chat lanes that stream reasoning (delta.reasoning_content or delta.reasoning)
+// keep that text out of CompletionText, and TTFT stays the time to the first
+// content delta; a reasoning-only stream still fails as an empty completion.
+// Because usage.completion_tokens includes reasoning tokens, the decode window
+// for TokensPerSecond then runs from the first delta of either kind to the
+// last. Without usage the approxTokens fallback counts content words only, so
+// the window stays content-only.
 func Probe(ctx context.Context, client *http.Client, endpointURL string, pr ProbeRequest, now func() time.Time) (Sample, error) {
 	if client == nil {
 		client = http.DefaultClient
@@ -118,6 +126,9 @@ func Probe(ctx context.Context, client *http.Client, endpointURL string, pr Prob
 		text         strings.Builder
 		firstTokenAt time.Time
 		lastTokenAt  time.Time
+		// firstDeltaAt/lastDeltaAt also cover reasoning deltas.
+		firstDeltaAt time.Time
+		lastDeltaAt  time.Time
 		usageTokens  int
 	)
 
@@ -125,13 +136,20 @@ func Probe(ctx context.Context, client *http.Client, endpointURL string, pr Prob
 	for {
 		line, err := reader.ReadString('\n')
 		if line != "" {
-			if t, usage, ok := parseSSEChunk(line); ok {
-				if t != "" {
-					if firstTokenAt.IsZero() {
-						firstTokenAt = now()
+			if t, reasoning, usage, ok := parseSSEChunk(line); ok {
+				if t != "" || reasoning {
+					at := now()
+					if firstDeltaAt.IsZero() {
+						firstDeltaAt = at
 					}
-					lastTokenAt = now()
-					text.WriteString(t)
+					lastDeltaAt = at
+					if t != "" {
+						if firstTokenAt.IsZero() {
+							firstTokenAt = at
+						}
+						lastTokenAt = at
+						text.WriteString(t)
+					}
 				}
 				if usage > 0 {
 					usageTokens = usage
@@ -148,8 +166,10 @@ func Probe(ctx context.Context, client *http.Client, endpointURL string, pr Prob
 
 	out := text.String()
 	tokens := usageTokens
+	windowStart, windowEnd := firstDeltaAt, lastDeltaAt
 	if tokens == 0 {
 		tokens = approxTokens(out)
+		windowStart, windowEnd = firstTokenAt, lastTokenAt
 	}
 
 	s := Sample{
@@ -160,8 +180,8 @@ func Probe(ctx context.Context, client *http.Client, endpointURL string, pr Prob
 	if !firstTokenAt.IsZero() {
 		s.TTFT = firstTokenAt.Sub(start)
 	}
-	if !firstTokenAt.IsZero() && lastTokenAt.After(firstTokenAt) && tokens > 0 {
-		decode := lastTokenAt.Sub(firstTokenAt).Seconds()
+	if !windowStart.IsZero() && windowEnd.After(windowStart) && tokens > 0 {
+		decode := windowEnd.Sub(windowStart).Seconds()
 		if decode > 0 {
 			s.TokensPerSecond = float64(tokens) / decode
 		}
@@ -174,22 +194,26 @@ func Probe(ctx context.Context, client *http.Client, endpointURL string, pr Prob
 }
 
 // parseSSEChunk extracts generated text and (when present) the usage token count
-// from one SSE line of an OpenAI-compatible completions stream. Non-data lines
-// and the [DONE] sentinel return ok=false.
-func parseSSEChunk(line string) (text string, usageTokens int, ok bool) {
+// from one SSE line of an OpenAI-compatible completions stream. Reasoning text
+// (delta.reasoning_content or delta.reasoning) is not returned in text; the
+// reasoning flag reports only that the chunk carried some. Non-data lines and
+// the [DONE] sentinel return ok=false.
+func parseSSEChunk(line string) (text string, reasoning bool, usageTokens int, ok bool) {
 	line = strings.TrimSpace(line)
 	if line == "" || !strings.HasPrefix(line, "data:") {
-		return "", 0, false
+		return "", false, 0, false
 	}
 	data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 	if data == "[DONE]" {
-		return "", 0, false
+		return "", false, 0, false
 	}
 	var c struct {
 		Choices []struct {
 			Text  string `json:"text"`
 			Delta struct {
-				Content string `json:"content"`
+				Content          string `json:"content"`
+				ReasoningContent string `json:"reasoning_content"`
+				Reasoning        string `json:"reasoning"`
 			} `json:"delta"`
 		} `json:"choices"`
 		Usage *struct {
@@ -197,17 +221,20 @@ func parseSSEChunk(line string) (text string, usageTokens int, ok bool) {
 		} `json:"usage,omitempty"`
 	}
 	if err := json.Unmarshal([]byte(data), &c); err != nil {
-		return "", 0, false
+		return "", false, 0, false
 	}
 	var b strings.Builder
 	for _, ch := range c.Choices {
 		b.WriteString(ch.Text)
 		b.WriteString(ch.Delta.Content)
+		if ch.Delta.ReasoningContent != "" || ch.Delta.Reasoning != "" {
+			reasoning = true
+		}
 	}
 	if c.Usage != nil {
 		usageTokens = c.Usage.CompletionTokens
 	}
-	return b.String(), usageTokens, true
+	return b.String(), reasoning, usageTokens, true
 }
 
 // approxTokens is a whitespace-word fallback when the backend omits usage.
