@@ -1,0 +1,1 @@
+- Scheduler extender now canonicalizes the pod's `flexinfer.ai/backend` annotation with `backend.Canonicalize`, like the controller, so aliases such as `llama-cpp`, `vllm_omni` or `VLLM` hit the GPU-architecture filter and their benchmark scores (`scheduler/scheduler.go`, `scheduler/scheduler_test.go`).

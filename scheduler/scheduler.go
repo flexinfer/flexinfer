@@ -99,15 +99,11 @@ func NewScheduler() (*Scheduler, error) {
 	return s, nil
 }
 
-func canonicalBackend(backend string) string {
-	switch strings.ToLower(strings.TrimSpace(backend)) {
-	case "llama.cpp":
-		return "llamacpp"
-	case "mlc":
-		return "mlc-llm"
-	default:
-		return backend
-	}
+// canonicalBackend normalizes the pod's backend annotation with the same
+// alias table the controller uses, so aliases like "llama-cpp" or "VLLM" match
+// the GPU-compatibility table and benchmark-result keys.
+func canonicalBackend(name string) string {
+	return backend.Canonicalize(name)
 }
 
 func parseWeight(env string, def float64) float64 {

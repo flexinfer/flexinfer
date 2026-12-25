@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"go.opentelemetry.io/otel"
@@ -745,5 +746,144 @@ func TestFilter_RejectsDegradedGPUNode(t *testing.T) {
 		if !bytes.Contains([]byte(reason), []byte(want)) {
 			t.Fatalf("failure reason %q should mention %q", reason, want)
 		}
+	}
+}
+
+// TestFilter_CanonicalizesBackendAnnotationForArchFilter verifies the extender
+// canonicalizes the pod's backend annotation the way the controller does, so
+// aliases the controller accepts still hit the GPU-architecture filter.
+func TestFilter_CanonicalizesBackendAnnotationForArchFilter(t *testing.T) {
+	cache := &fakeCache{
+		nodes: map[string]*corev1.Node{
+			"maxwell": {
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "maxwell",
+					Labels: map[string]string{
+						"flexinfer.ai/gpu.vendor": "NVIDIA",
+						"flexinfer.ai/gpu.arch":   "sm_52",
+					},
+				},
+			},
+		},
+	}
+	sched := &Scheduler{cache: cache}
+
+	tests := []struct {
+		backend  string
+		rejected bool
+	}{
+		{backend: "vllm", rejected: true},
+		{backend: "VLLM", rejected: true},
+		{backend: " vllm ", rejected: true},
+		{backend: "vllm_omni", rejected: true},
+		{backend: "llama-cpp", rejected: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.backend, func(t *testing.T) {
+			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+				Name:        "p",
+				Namespace:   "default",
+				Annotations: map[string]string{"flexinfer.ai/backend": tt.backend},
+			}}
+			kept, failed := filterNodes(t, sched, pod, "maxwell")
+			if tt.rejected {
+				if len(kept) != 0 {
+					t.Fatalf("expected maxwell to be rejected, kept %v", kept)
+				}
+				if reason := failed["maxwell"]; !strings.Contains(reason, "unsupported on GPU arch") {
+					t.Fatalf("expected arch rejection reason, got %q", reason)
+				}
+				return
+			}
+			if len(kept) != 1 || kept[0] != "maxwell" {
+				t.Fatalf("expected maxwell to be kept, got %v (failed %v)", kept, failed)
+			}
+		})
+	}
+}
+
+// TestScore_CanonicalizesBackendAnnotationForBenchmarkKey verifies benchmark
+// results stored under the canonical backend name are used when the pod's
+// annotation carries an alias the controller accepts.
+func TestScore_CanonicalizesBackendAnnotationForBenchmarkKey(t *testing.T) {
+	cache := &fakeCache{
+		nodes: map[string]*corev1.Node{
+			"a100": {
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "a100",
+					Labels: map[string]string{
+						"flexinfer.ai/gpu.vendor": "NVIDIA",
+						"flexinfer.ai/gpu.arch":   "sm_80",
+						"flexinfer.ai/gpu.vram":   "40Gi",
+						"flexinfer.ai/gpu.count":  "1",
+						"flexinfer.ai/gpu.int4":   "true",
+					},
+				},
+			},
+			"h100": {
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "h100",
+					Labels: map[string]string{
+						"flexinfer.ai/gpu.vendor": "NVIDIA",
+						"flexinfer.ai/gpu.arch":   "sm_90",
+						"flexinfer.ai/gpu.vram":   "80Gi",
+						"flexinfer.ai/gpu.count":  "1",
+						"flexinfer.ai/gpu.int4":   "true",
+					},
+				},
+			},
+		},
+		configMaps: map[string]*corev1.ConfigMap{
+			"default/" + defaultBenchmarkResultsConfigMap: {
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      defaultBenchmarkResultsConfigMap,
+					Namespace: "default",
+				},
+				Data: map[string]string{},
+			},
+		},
+	}
+
+	model := "llama3:8b"
+	data := cache.configMaps["default/"+defaultBenchmarkResultsConfigMap].Data
+	data[benchmarkKey("llamacpp", model, deviceClassFromNode(cache.nodes["a100"]))] = "100"
+	data[benchmarkKey("llamacpp", model, deviceClassFromNode(cache.nodes["h100"]))] = "300"
+
+	sched := &Scheduler{
+		cache:                     cache,
+		benchmarkResultsConfigMap: defaultBenchmarkResultsConfigMap,
+		tpsWeight:                 1.0,
+	}
+
+	args := extenderv1.ExtenderArgs{
+		Pod: &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "p",
+				Namespace: "default",
+				Annotations: map[string]string{
+					"flexinfer.ai/model":   model,
+					"flexinfer.ai/backend": "llama-cpp",
+				},
+			},
+		},
+		NodeNames: &[]string{"a100", "h100"},
+	}
+
+	body, _ := json.Marshal(args)
+	req := httptest.NewRequest("POST", "/score", bytes.NewBuffer(body))
+	rr := httptest.NewRecorder()
+	sched.Score(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("unexpected status: %d", rr.Code)
+	}
+
+	var result []extenderv1.HostPriority
+	if err := json.Unmarshal(rr.Body.Bytes(), &result); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	scoreA100 := getScore(result, "a100")
+	scoreH100 := getScore(result, "h100")
+	if scoreH100 <= scoreA100 {
+		t.Fatalf("expected h100 score (%d) > a100 score (%d) from llamacpp benchmark results", scoreH100, scoreA100)
 	}
 }
