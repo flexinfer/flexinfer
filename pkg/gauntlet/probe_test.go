@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -258,5 +259,85 @@ func TestProbe_AppliesBackgroundWorkloadClass(t *testing.T) {
 	}
 	if got := <-seen; got != benchmarkconfig.WorkloadClassBackground {
 		t.Fatalf("workload header = %q, want %q", got, benchmarkconfig.WorkloadClassBackground)
+	}
+}
+
+func TestProbe_ChatReasoningDeltasCountInDecodeWindow(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Two plus two \"}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning\":\"is four.\"}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"The answer \"}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"is 4.\"}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[],\"usage\":{\"completion_tokens\":12}}\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	// Deterministic clock: advance 100ms per now() call.
+	var calls int
+	clock := func() time.Time {
+		calls++
+		return time.Unix(0, 0).Add(time.Duration(calls) * 100 * time.Millisecond)
+	}
+
+	s, err := Probe(context.Background(), srv.Client(), srv.URL, ProbeRequest{
+		API:    ProbeAPIChat,
+		Model:  "m",
+		Prompt: "2+2?",
+	}, clock)
+	if err != nil {
+		t.Fatalf("Probe returned error: %v", err)
+	}
+	if !s.Served {
+		t.Fatalf("expected served, got %+v", s)
+	}
+	if s.CompletionText != "The answer is 4." {
+		t.Errorf("text = %q, want %q (reasoning excluded)", s.CompletionText, "The answer is 4.")
+	}
+	if s.CompletionTokens != 12 {
+		t.Errorf("tokens = %d, want 12 (from usage)", s.CompletionTokens)
+	}
+	// start=100ms, reasoning at 200ms and 300ms, content at 400ms and 500ms.
+	if s.TTFT != 300*time.Millisecond {
+		t.Errorf("TTFT = %s, want 300ms (first content delta)", s.TTFT)
+	}
+	// Usage counts reasoning tokens, so the window runs from the first
+	// reasoning delta (200ms) to the last content delta (500ms).
+	if want := 12 / 0.3; math.Abs(s.TokensPerSecond-want) > 1e-6 {
+		t.Errorf("tok/s = %f, want %f (12 tokens over 300ms)", s.TokensPerSecond, want)
+	}
+}
+
+func TestProbe_ChatReasoningOnlyIsEmptyCompletion(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Thinking about \"}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning\":\"the answer.\"}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[],\"usage\":{\"completion_tokens\":5}}\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	s, err := Probe(context.Background(), srv.Client(), srv.URL, ProbeRequest{
+		API:    ProbeAPIChat,
+		Model:  "m",
+		Prompt: "x",
+	}, nil)
+	if err != nil {
+		t.Fatalf("Probe returned error: %v", err)
+	}
+	if s.Served {
+		t.Error("reasoning-only stream should be marked not served")
+	}
+	if s.CompletionText != "" {
+		t.Errorf("text = %q, want empty (reasoning excluded)", s.CompletionText)
+	}
+	if s.Err != "empty completion" {
+		t.Errorf("err = %q, want \"empty completion\"", s.Err)
+	}
+	if s.TTFT != 0 {
+		t.Errorf("TTFT = %s, want 0 without a content delta", s.TTFT)
 	}
 }
