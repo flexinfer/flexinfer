@@ -119,8 +119,8 @@ func probeChatDecodeTPS(ctx context.Context, client *http.Client, chatURL, model
 	for {
 		line, readErr := reader.ReadString('\n')
 		if line != "" {
-			if content, usage, ok := parseChatSSE(line); ok {
-				if content != "" {
+			if _, token, usage, ok := parseChatSSE(line); ok {
+				if token {
 					now := time.Now()
 					if firstTok.IsZero() {
 						firstTok = now
@@ -152,20 +152,26 @@ func probeChatDecodeTPS(ctx context.Context, client *http.Client, chatURL, model
 }
 
 // parseChatSSE extracts delta content and (when present) usage from one SSE line
-// of an OpenAI-compatible chat-completions stream.
-func parseChatSSE(line string) (content string, usageTokens int, ok bool) {
+// of an OpenAI-compatible chat-completions stream. token reports whether the
+// line carried any generated text, including reasoning deltas
+// (reasoning_content from vLLM/SGLang, reasoning from Ollama/llama.cpp): a
+// thinking lane spends most of its budget there, so the decode window must
+// open on the first reasoning token, not on the first answer token.
+func parseChatSSE(line string) (content string, token bool, usageTokens int, ok bool) {
 	line = strings.TrimSpace(line)
 	if !strings.HasPrefix(line, "data:") {
-		return "", 0, false
+		return "", false, 0, false
 	}
 	data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 	if data == "[DONE]" {
-		return "", 0, false
+		return "", false, 0, false
 	}
 	var c struct {
 		Choices []struct {
 			Delta struct {
-				Content string `json:"content"`
+				Content          string `json:"content"`
+				ReasoningContent string `json:"reasoning_content"`
+				Reasoning        string `json:"reasoning"`
 			} `json:"delta"`
 		} `json:"choices"`
 		Usage *struct {
@@ -173,16 +179,19 @@ func parseChatSSE(line string) (content string, usageTokens int, ok bool) {
 		} `json:"usage,omitempty"`
 	}
 	if err := json.Unmarshal([]byte(data), &c); err != nil {
-		return "", 0, false
+		return "", false, 0, false
 	}
 	var b strings.Builder
 	for _, ch := range c.Choices {
 		b.WriteString(ch.Delta.Content)
+		if ch.Delta.Content != "" || ch.Delta.ReasoningContent != "" || ch.Delta.Reasoning != "" {
+			token = true
+		}
 	}
 	if c.Usage != nil {
 		usageTokens = c.Usage.CompletionTokens
 	}
-	return b.String(), usageTokens, true
+	return b.String(), token, usageTokens, true
 }
 
 func medianFloat(xs []float64) float64 {
