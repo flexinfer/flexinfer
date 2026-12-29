@@ -790,7 +790,42 @@ proxy:
     # in flight on the old pod are not checked by any test here.
     # Rollback = the e80eac71 digest
     # sha256:609c91793692d7289a1af0496e326e455a78992bb1ec369a2a9ac71fd6b98f5e.
-    digest: "sha256:08335698e9d0181b4a5b0269742f5d3c5310e8bec55f3e8a4a5c672f033fb0c8"
+    # 2026-12-29 (in place of the badb630f pin): master ff3b64bf (tag
+    # 20261225-175414, master pipeline 45851: proxy_test, race_test,
+    # govulncheck, publish and trivy_scan_proxy green, 0 HIGH/CRITICAL).
+    # Proxy only; the controller pin does not move. Since badb630f the
+    # proxy's dependency tree changed in ten source files (nine in
+    # internal/proxy, pkg/constants/annotations.go), all from two merge
+    # requests; go.mod, the Dockerfiles and the chart did not change:
+    #   !1627 (warm stay). A Model annotated
+    #   flexinfer.ai/overflow-warm-stay: "<bytes>" keeps a chat completion
+    #   on its full lane when the proxy recently sent that lane at least
+    #   that many bytes of the same `messages` prefix, instead of spilling
+    #   it to a lane that has to read the whole prompt again.
+    #   !1626 (first-free hold). A Model annotated
+    #   flexinfer.ai/overflow-wait: "<duration>" has a request that finds
+    #   it and its overflow-to targets full held in the proxy, oldest
+    #   first, and served on whichever lane frees a seat first.
+    # Neither has run on a live lane; annotating a lane needs its own
+    # validation row. Live read 2026-12-29 (35 Models): one carries
+    # overflow-to (the workhorse lane, as on the badb630f build); none
+    # carries either new annotation, so no request is kept, held or
+    # recorded. What does change at the roll, for every lane:
+    #   - The seat check that overflow and class routing use reads the
+    #     in-flight count through a new function that also counts seats
+    #     promised to held requests. With no request held it returns the
+    #     in-flight count after one atomic load.
+    #   - Each finished request calls the hold list's wake-up, which
+    #     returns after one atomic load when nothing is held.
+    #   - New series: flexinfer_proxy_overflow_wait_depth and
+    #     flexinfer_proxy_overflow_wait_duration_seconds; the overflow
+    #     counter gains the outcome `held` and the reason `warm_prefix`.
+    # The roll restarts the proxy pod once (maxSurge: the new pod starts
+    # first); a job in progress is claimed again by the new pod. Requests
+    # in flight on the old pod are not checked by any test here.
+    # Rollback = the badb630f digest
+    # sha256:08335698e9d0181b4a5b0269742f5d3c5310e8bec55f3e8a4a5c672f033fb0c8.
+    digest: "sha256:ed7de250d3b1beec89b3280d9b142c21a2eb42ed5c49ba3373fb1727522a7d5d"
     pullPolicy: Always
   service:
     type: ClusterIP
