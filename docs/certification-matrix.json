@@ -1980,6 +1980,32 @@
       "source": "deploy/models/embeddings.yaml"
     },
     {
+      "id": "proxy-overflow-wait-2026-12-29",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "proxy",
+      "gpu_class": "n/a",
+      "decision": "pending",
+      "title": "KT-OVERFLOW-WAIT, the first live run of the opt-in annotation flexinfer.ai/overflow-wait (!1626) on the 5930k workhorse lane, pre-registered 2026-12-29 before the option is in the running proxy.…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#proxy-overflow-wait-2026-12-29",
+      "date": "2026-12-29",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
+      "id": "proxy-overflow-warm-stay-2026-12-29",
+      "kind": "validation",
+      "support_level": "experimental",
+      "backend": "proxy",
+      "gpu_class": "n/a",
+      "decision": "pending",
+      "title": "KT-OVERFLOW-WARM, the first live run of the opt-in annotation flexinfer.ai/overflow-warm-stay (!1627) on the 5930k workhorse lane, pre-registered 2026-12-29 before the option is in the running proxy.…",
+      "evidenced": false,
+      "evidence": ".loom/60-validation-matrix.md#proxy-overflow-warm-stay-2026-12-29",
+      "date": "2026-12-29",
+      "source": ".loom/60-validation-matrix.md"
+    },
+    {
       "id": "gfx1100-5930k-workhorse-qwen4-hold2-2026-12-24",
       "kind": "validation",
       "support_level": "experimental",
