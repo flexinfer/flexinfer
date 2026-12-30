@@ -177,6 +177,21 @@ metadata:
     # prompt took 110 s (1,170 tok/s), because the draft context decodes the
     # prompt too (row xtx-qwen4-mtp-fit64-2026-12-17).
     flexinfer.ai/lane-first-byte-budget: 600s
+    # Fallback while this lane cannot serve and waiting would not help: the
+    # 5930k workhorse serves the same weights under the same spec (one slot
+    # at 131,072, MTP draft head, thinking off). The proxy serves a request
+    # that names this lane, or an alias or label only it carries (qwen4,
+    # mills-warm, mills-council, xtx-warm), on the workhorse when this lane
+    # is parked by a gaming session or a GPU lease on the node, preempted by
+    # a creative lane (priority 500 against 300), or Failed, and the
+    # workhorse is Ready with a closed breaker. It never starts the
+    # workhorse, and the workhorse's own overflow-to this lane is not
+    # followed back. Without it, those requests wait 20 s and get 503
+    # model_preempted, or 503 model_parked during a gaming session. Rerouted
+    # requests share the workhorse's one slot: in the 7 days to 2026-12-30
+    # this lane took about 60 by-name requests beside about 984 overflowed
+    # from the workhorse, which this does not move. Rollback: drop the line.
+    flexinfer.ai/unavailable-reroute-to: qwen4-35b-a3b-workhorse
 spec:
   backend: llamacpp
   # llamacpp:rocm-gfx1100-qwen4-b13335 (llama.cpp b13335). Rollback digest

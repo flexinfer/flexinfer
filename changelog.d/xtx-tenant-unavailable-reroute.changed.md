@@ -1,0 +1,1 @@
+The flex card's text tenant names the 5930k workhorse as its `flexinfer.ai/unavailable-reroute-to` lane, so by-name requests are served there while the tenant is parked (gaming session, GPU lease), preempted by a creative lane, or Failed.
