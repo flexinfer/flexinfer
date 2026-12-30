@@ -26,7 +26,9 @@ import (
 // hands a request to the first listed lane that can take it, but only while
 // the Model itself is at its seats (laneSeats; for a background or batch
 // request on a lane that enforces QoS classes, the seats that class may use).
-// A Model that declares no seats is never full and never overflows.
+// A Model that declares no seats is never full and never overflows. A Model
+// whose lane breaker is open is treated as full whatever its seats: it would
+// refuse the request, and a target may not.
 //
 // A target can take the request under the rules of class routing
 // (class_route.go): it is Ready, its breaker is closed, it serves the path,
@@ -136,12 +138,16 @@ func (p *Proxy) routeOverflow(w http.ResponseWriter, r *http.Request, m *aiv1alp
 		return false
 	}
 	d := qosDecisionFrom(ctx)
-	if p.laneHasSeat(m, d) {
+	// A lane whose breaker is open serves nothing, so its free seats are no
+	// reason to stay: the request goes to a target that can take it. With
+	// none, m's normal path refuses it as before.
+	unresponsive := p.laneBreakerOpen(m)
+	if !unresponsive && p.laneHasSeat(m, d) {
 		return false
 	}
 	// A lane that has already read most of this conversation keeps it
 	// (flexinfer.ai/overflow-warm-stay, warm_prefix.go).
-	if p.staysForWarmPrefix(w, r, m, body) {
+	if !unresponsive && p.staysForWarmPrefix(w, r, m, body) {
 		return false
 	}
 	targets := p.overflowTargets(ctx, m)

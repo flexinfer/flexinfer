@@ -456,3 +456,37 @@ func TestLaneHasSeat(t *testing.T) {
 	inFlight(f.p, "undeclared", 50)
 	assert.True(t, f.p.laneHasSeat(undeclared, interactive), "a lane that declares no seats always has one")
 }
+
+// An open breaker on the source is no reason to refuse a request its target
+// can serve, whether or not the source has a free seat.
+func TestOverflowRouteServesOnTheTargetWhenTheSourceBreakerIsOpen(t *testing.T) {
+	f := newSpillFixture(t,
+		classModel("home", aiv1alpha2.ModelPhaseReady, 65536, 2, overflowTo("twin")),
+		classModel("twin", aiv1alpha2.ModelPhaseReady, 131072, 2, nil))
+	openBreaker(f.p, "home")
+	before := overflowCount("twin", overflowRouteRerouted, "none")
+
+	rec := f.serve(t, chatReq("home"))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "twin", rec.Header().Get(headerServedBy))
+	assert.Equal(t, "home->twin", rec.Header().Get(headerOverflowRoute))
+	assert.Zero(t, f.served("home"))
+	assert.Equal(t, before+1, overflowCount("twin", overflowRouteRerouted, "none"))
+}
+
+// With no target able to take it, the request is refused as before.
+func TestOverflowRouteRefusesWhenTheSourceBreakerIsOpenAndTheTargetIsFull(t *testing.T) {
+	f := newSpillFixture(t,
+		classModel("home", aiv1alpha2.ModelPhaseReady, 65536, 2, overflowTo("twin")),
+		classModel("twin", aiv1alpha2.ModelPhaseReady, 131072, 2, nil))
+	inFlight(f.p, "twin", 2)
+	openBreaker(f.p, "home")
+
+	rec := f.serve(t, chatReq("home"))
+
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	assert.Contains(t, rec.Body.String(), "lane_unresponsive")
+	assert.Zero(t, f.served("home"))
+	assert.Zero(t, f.served("twin"))
+}

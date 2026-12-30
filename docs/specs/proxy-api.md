@@ -918,7 +918,8 @@ target's status, or `client_gone` when the caller left first).
 ### Overflow routing for a full lane
 
 A Model annotated `flexinfer.ai/overflow-to: <lane>[,<lane>...]` hands a request to the first
-listed lane that can take it while the Model itself has no free seat. Seats are
+listed lane that can take it while the Model itself has no free seat, or while its lane breaker
+is open. Seats are
 `flexinfer.ai/lane-seats`, else `spec.config.maxNumSeqs`, then `spec.config.parallel`; for a
 background or batch request on a lane that enforces classes they are the seats left after the
 interactive reserve. A target can take the request under the conditions of class routing above,
@@ -942,6 +943,10 @@ full is held for the first free seat among them (`docs/specs/labels-and-annotati
 of the three forms ends with `;waited=<ms>`. The counter has `outcome="held"`, with an empty
 `target`, for a held request that did not go to a target: `reason` is `source`, `timeout`,
 `client_gone`, or `queue_full` for a request that was not held because the lane held its maximum.
+A held request is served on a lane only if that lane is still Ready with its breaker closed when a
+seat frees. Otherwise the lane is skipped (`outcome="skipped"`, `target` the lane; for the source
+itself `reason` is `source_not_ready` or `source_breaker_open`) and the request waits for its
+other lanes until the same deadline.
 
 With `flexinfer.ai/overflow-warm-stay` on the source, a chat completion whose earlier turns the
 source was recently sent is not moved and no target is tried: the header is

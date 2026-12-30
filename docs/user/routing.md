@@ -448,6 +448,9 @@ never overflows.
 - **Not moved:** jobs and prewarm, requests for a LoRA adapter, and requests
   whose body is not JSON (audio uploads).
 
+A lane whose breaker is open counts as full, so its requests go to a target
+that can take them and are not refused while that target is idle.
+
 The response carries `X-FlexInfer-Overflow-Route` only when the lane was full:
 `<source>-><target>`, `<source>-><target>;fallback=<status>` or
 `<source>;stayed=<reason>`. `X-FlexInfer-Served-By` names the lane that
@@ -471,7 +474,8 @@ are off unless set (`docs/specs/labels-and-annotations.md`):
   `flexinfer_proxy_overflow_wait_depth{source}` and
   `flexinfer_proxy_overflow_wait_duration_seconds{source,outcome}`. Keep the
   duration under your callers' first-byte timeouts: a held request gets no
-  bytes.
+  bytes. A held request is never released to a lane that stopped being Ready
+  or opened its breaker while it waited, its own lane included.
 
 With both set, a conversation the lane has read stays on it and is not held;
 other requests are held for the first free seat.
