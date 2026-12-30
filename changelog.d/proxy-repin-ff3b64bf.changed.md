@@ -1,0 +1,1 @@
+The k3s proxy pin moves to the master `ff3b64bf` build (`sha256:ed7de250…`, tag `20261225-175414`); the controller pin is unchanged. This is the roll that makes the opt-in overflow warm stay (!1627) and the opt-in first-free hold (!1626) available to annotate; no lane carries either annotation, so routing does not change at the roll.
