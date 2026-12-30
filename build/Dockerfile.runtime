@@ -439,6 +439,15 @@ RUN chmod +x /opt/flexinfer/steam-headless.sh
 # pre-#5018-break). Do NOT bump past v2026.330 until #5018 (PR #5030) ships in a
 # release AND it's re-validated with a live Moonlight stream here.
 ARG SUNSHINE_VERSION=2025.924.154138
+# Upstream moved to SunshineStream/Sunshine and renamed the Ubuntu package at
+# v2026.906: releases up to v2026.516 ship `sunshine-ubuntu-24.04-amd64.deb`,
+# later ones `sunshine_<version>-1+ubuntu24.04_amd64.deb`. The download tries
+# the new name and falls back to the old one, so the pin above and a canary
+# candidate (`--build-arg SUNSHINE_VERSION=...`) both resolve.
+# SUNSHINE_DEB_SHA256 is optional: when set, the build fails unless the
+# downloaded package matches it. Upstream publishes no checksum file; the
+# value is the asset digest shown on the release page.
+ARG SUNSHINE_DEB_SHA256=""
 RUN if [ "${INCLUDE_GAMING}" = "true" ]; then \
       dpkg --add-architecture i386 && \
       echo "steam steam/question select I AGREE" | debconf-set-selections && \
@@ -456,8 +465,14 @@ RUN if [ "${INCLUDE_GAMING}" = "true" ]; then \
         mesa-vulkan-drivers:i386 libvulkan1:i386 \
         fonts-dejavu-core \
         curl ca-certificates && \
-      curl -fsSL -o /tmp/sunshine.deb \
-        "https://github.com/LizardByte/Sunshine/releases/download/v${SUNSHINE_VERSION}/sunshine-ubuntu-24.04-amd64.deb" && \
+      SUNSHINE_RELEASE="https://github.com/SunshineStream/Sunshine/releases/download/v${SUNSHINE_VERSION}" && \
+      { curl -fsSL -o /tmp/sunshine.deb \
+          "${SUNSHINE_RELEASE}/sunshine_${SUNSHINE_VERSION}-1%2Bubuntu24.04_amd64.deb" || \
+        curl -fsSL -o /tmp/sunshine.deb \
+          "${SUNSHINE_RELEASE}/sunshine-ubuntu-24.04-amd64.deb"; } && \
+      if [ -n "${SUNSHINE_DEB_SHA256}" ]; then \
+        echo "${SUNSHINE_DEB_SHA256}  /tmp/sunshine.deb" | sha256sum -c -; \
+      fi && \
       apt-get install -y --no-install-recommends /tmp/sunshine.deb && \
       rm -f /tmp/sunshine.deb && \
       rm -rf /var/lib/apt/lists/*; \

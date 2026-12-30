@@ -154,6 +154,9 @@ GAMER_ENV=(
     XDG_CACHE_HOME="$GAMER_HOME/.cache"
     XDG_CONFIG_HOME="$GAMER_HOME/.config"
     XDG_DATA_HOME="$GAMER_HOME/.local/share"
+    PIPEWIRE_RUNTIME_DIR="$XDG_RUNTIME_DIR"
+    PULSE_RUNTIME_PATH="$XDG_RUNTIME_DIR/pulse"
+    PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
     DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 )
 as_gamer() {
@@ -191,6 +194,9 @@ chown "$GAMING_USER:$GAMING_GID" "$SWAY_CONFIG"
 cleanup() {
     [ -n "${SUNSHINE_PID:-}" ] && kill "$SUNSHINE_PID" 2>/dev/null || true
     [ -n "${SWAY_PID:-}" ] && kill "$SWAY_PID" 2>/dev/null || true
+    [ -n "${WIREPLUMBER_PID:-}" ] && kill "$WIREPLUMBER_PID" 2>/dev/null || true
+    [ -n "${PIPEWIRE_PULSE_PID:-}" ] && kill "$PIPEWIRE_PULSE_PID" 2>/dev/null || true
+    [ -n "${PIPEWIRE_PID:-}" ] && kill "$PIPEWIRE_PID" 2>/dev/null || true
     [ -n "${DBUS_PID:-}" ] && kill "$DBUS_PID" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -198,9 +204,58 @@ trap cleanup EXIT
 # Session bus + audio (game audio streamed to Moonlight), all as the session
 # user so Steam can reach the sockets directly.
 as_gamer dbus-daemon --session --address="unix:path=$XDG_RUNTIME_DIR/bus" --fork --nopidfile 2>/dev/null || true
-as_gamer pipewire &
-as_gamer pipewire-pulse &
-as_gamer wireplumber &
+# Start the audio stack in order. WirePlumber is the session manager: started
+# before PipeWire's sockets exist it exits, and without it nothing links a
+# game's audio stream to Sunshine's sink (video streams, the game is silent).
+as_gamer pipewire >"${XDG_RUNTIME_DIR}/pipewire.log" 2>&1 &
+PIPEWIRE_PID=$!
+for _ in $(seq 1 50); do
+    [ -S "${XDG_RUNTIME_DIR}/pipewire-0" ] && break
+    sleep 0.1
+done
+as_gamer pipewire-pulse >"${XDG_RUNTIME_DIR}/pipewire-pulse.log" 2>&1 &
+PIPEWIRE_PULSE_PID=$!
+for _ in $(seq 1 50); do
+    [ -S "${XDG_RUNTIME_DIR}/pulse/native" ] && break
+    sleep 0.1
+done
+as_gamer wireplumber >"${XDG_RUNTIME_DIR}/wireplumber.log" 2>&1 &
+WIREPLUMBER_PID=$!
+sleep 1
+if ! kill -0 "$WIREPLUMBER_PID" 2>/dev/null; then
+    echo "warning: wireplumber exited early; game audio may not reach the stream (see ${XDG_RUNTIME_DIR}/wireplumber.log)" >&2
+fi
+
+# Make Sunshine's sink the session default once Sunshine has created it, so a
+# game that opens the default device plays into the stream. Best-effort.
+select_sunshine_audio_sink() {
+    local sink_name sink_id
+    for _ in $(seq 1 60); do
+        for sink_name in sink-sunshine-surround51 sink-sunshine-stereo sink-sunshine-surround71; do
+            sink_id="$(
+                as_gamer wpctl status 2>/dev/null | awk -v name="$sink_name" '
+                    $0 ~ name {
+                        for (i = 1; i <= NF; i++) {
+                            if ($i ~ /^[0-9]+\.$/) {
+                                sub(/\.$/, "", $i)
+                                print $i
+                                exit
+                            }
+                        }
+                    }
+                '
+            )"
+            if [ -n "$sink_id" ] && as_gamer wpctl set-default "$sink_id" 2>/dev/null; then
+                as_gamer pactl set-default-sink "$sink_name" 2>/dev/null || true
+                echo "selected Sunshine audio sink: ${sink_name}"
+                return 0
+            fi
+        done
+        sleep 0.5
+    done
+    echo "warning: no Sunshine audio sink became available" >&2
+    return 1
+}
 
 # mDNS so Moonlight auto-discovers the host on the LAN (requires hostNetwork,
 # Slice 4). Best-effort: without it, pair Moonlight by IP instead.
@@ -224,15 +279,64 @@ done
 # profile's hostNetwork, Slice 4).
 SUNSHINE_CONF="${SUNSHINE_CONFIG:-${SUNSHINE_STATE_DIR}/sunshine.conf}"
 SUNSHINE_APPS="${SUNSHINE_STATE_DIR}/apps.json"
-if [ ! -f "$SUNSHINE_CONF" ]; then
-    mkdir -p "$(dirname "$SUNSHINE_CONF")"
-    {
-        echo "adapter_name = ${GAMING_RENDER_NODE}"
-        echo "encoder = vaapi"
-        echo "capture = wlr"
-        echo "file_state = ${SUNSHINE_STATE_DIR}/sunshine_state.json"
-        echo "file_apps = ${SUNSHINE_APPS}"
-    } > "$SUNSHINE_CONF"
+mkdir -p "$(dirname "$SUNSHINE_CONF")"
+[ -f "$SUNSHINE_CONF" ] || : > "$SUNSHINE_CONF"
+
+# >>> sunshine-conf helpers (exercised by backend/sunshine_script_test.go)
+# Set one key in sunshine.conf, replacing any earlier line for it and leaving
+# every other line as the operator or the web UI saved it.
+set_sunshine_conf() {
+    local key="$1" value="$2" tmp
+    tmp="$(mktemp)"
+    grep -vE "^[[:space:]]*${key}[[:space:]]*=" "$SUNSHINE_CONF" > "$tmp" || true
+    printf '%s = %s\n' "$key" "$value" >> "$tmp"
+    cat "$tmp" > "$SUNSHINE_CONF"
+    rm -f "$tmp"
+}
+
+# Origins the web UI is opened from. Sunshine 2026.516 and later refuse the
+# web UI's state-changing calls (entering a pairing PIN, saving settings,
+# setting the password) from any origin that is not localhost unless it is
+# listed in csrf_allowed_origins, and the UI on a headless host is only ever
+# opened from another machine. GAMING_WEBUI_ORIGINS (comma-separated
+# https:// origins) overrides the list; by default it is the host's name,
+# its .local name and its IPv4 addresses. Prints nothing when none is found.
+sunshine_webui_origins() {
+    if [ -n "${GAMING_WEBUI_ORIGINS:-}" ]; then
+        printf '%s\n' "$GAMING_WEBUI_ORIGINS"
+        return 0
+    fi
+    local name addr origins=""
+    name="$(hostname 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+    if [ -n "$name" ]; then
+        origins="https://${name},https://${name%%.*}.local"
+    fi
+    for addr in $(hostname -I 2>/dev/null); do
+        case "$addr" in
+            *:*|127.*) continue ;;
+        esac
+        origins="${origins:+${origins},}https://${addr}"
+    done
+    printf '%s\n' "$origins"
+}
+# <<< sunshine-conf helpers
+
+# Keys this host cannot stream without are set on every start, so a conf that
+# persisted from an older image or was saved without them cannot drift:
+#   - encoder: Sunshine 2026.914 probes Vulkan encode before VA-API when no
+#     encoder is named; this host is validated on VA-API only.
+#   - adapter_name / capture: the dGPU render node and the wlroots capture.
+#   - file_state / file_apps: pairing state and the app list on the gaming
+#     volume.
+set_sunshine_conf adapter_name "$GAMING_RENDER_NODE"
+set_sunshine_conf encoder vaapi
+set_sunshine_conf capture wlr
+set_sunshine_conf file_state "${SUNSHINE_STATE_DIR}/sunshine_state.json"
+set_sunshine_conf file_apps "$SUNSHINE_APPS"
+WEBUI_ORIGINS="$(sunshine_webui_origins)"
+if [ -n "$WEBUI_ORIGINS" ]; then
+    # Sunshine builds before 2026.516 do not know the key and ignore it.
+    set_sunshine_conf csrf_allowed_origins "$WEBUI_ORIGINS"
 fi
 
 # Per-client resolution: match the headless sway output to whatever the
@@ -355,4 +459,5 @@ env PULSE_SERVER="unix:${XDG_RUNTIME_DIR}/pulse/native" \
     XDG_DATA_HOME="$SUNSHINE_DATA_HOME" \
     sunshine "$SUNSHINE_CONF" &
 SUNSHINE_PID=$!
+(select_sunshine_audio_sink || true) &
 wait "$SUNSHINE_PID"

@@ -142,6 +142,10 @@ The policy (`flexinfer-gaming-policy` ConfigMap, rendered from
 - **Resolution/refresh:** the host output matches the client automatically —
   see "Resolution & refresh rate" below (for a Mac/LG34 → Custom 3440×1440@120).
 - **First run:** open `https://<node-ip>:47990`, set a username/password.
+  Open the web UI by the node's name or IPv4 address: the launch script lists
+  those as the origins Sunshine accepts changes from (`csrf_allowed_origins`).
+  To use another name, set `GAMING_WEBUI_ORIGINS` (comma-separated `https://`
+  origins) on the gaming runtime profile's env.
 - **Pair:** in Moonlight add `<node-ip>`; enter the PIN it shows into the web UI.
 - **Play:** pick an app — `Desktop` (Steam autostarts in the session) or
   `Steam Big Picture`. An empty headless desktop streams as a static gray
@@ -260,6 +264,8 @@ Scraped by the existing `flexinfer-runtime` PodMonitor (`/metrics` on the api po
 | Controller crashlooping `gamingsessions ... is forbidden` | Chart ClusterRole missing `gamingsessions` — add to `charts/flexinfer/templates/rbac.yaml` (the `ai.flexinfer` rule). A new CRD needs both `config/rbac/role.yaml` and the chart ClusterRole. |
 | Moonlight can't reach the node | The gaming runtime profile needs `hostNetwork: true` + `gaming: true`; NodePort's 30000–32767 range cannot serve Moonlight's fixed ports. Ensure no other process holds 47984/47989/47990/48010 on the host. |
 | Stream is letterboxed / pillarboxed / blurry on the ultrawide | The host output did not match the client. Confirm `swaymsg -t get_outputs` shows `HEADLESS-1` at the client's mode after connect; if it is stuck on the base mode, check the runtime pod log for `[sunshine-resize]` warnings (missing sway socket, out-of-range mode), that `GAMING_DYNAMIC_RESOLUTION` is not `false`, and that Moonlight is set to a real 3440×1440 (not "native/auto" scaling a 16:9 mode). |
+| Web UI shows "Missing CSRF token" when entering the pairing PIN or saving settings | Sunshine 2026.516 and later accept changes only from listed origins. The launch script lists the node's name, its `.local` name and its IPv4 addresses; a browser that reached the UI by any other name is refused. Use one of those, or set `GAMING_WEBUI_ORIGINS` on the profile env and restart the session. The pod log names the refused origin. |
+| Stream has video but no game audio | WirePlumber is not running in the session, so nothing links the game's audio to Sunshine's sink. The launch script starts PipeWire, then pipewire-pulse, then WirePlumber, and logs each to `$XDG_RUNTIME_DIR/{pipewire,pipewire-pulse,wireplumber}.log` in the runtime pod; a `wireplumber exited early` warning in the pod log is the sign. |
 | Moonlight video connects but controller/keyboard/mouse input does nothing | Sway must run with `WLR_BACKENDS=headless,libinput`, must not set `WLR_LIBINPUT_NO_DEVICES`, `gamer` must be in the host gids that own `/dev/input/event*`, and the gaming profile must mount `/dev/input`, `/dev/uinput`, and `/run/udev`. Verify with `swaymsg -t get_inputs` inside the runtime pod; it should include Sunshine passthrough devices after a client connects. |
 | GamingSession stuck `Degraded`; no sunshine process in the pod | Sunshine crashes on every supervised restart (e.g. the 2026-07-01 `useradd` exit-4 wrapper crash). The runtime retries with backoff forever while in gaming mode — fix the crash cause; check `flexinfer_runtime_gaming_backend_restarts_total{result="error"}` and the pod log. |
 | Image build fails `Steam License Agreement was DECLINED` | The `steam`/`steamcmd` debconf license preseeds must run **before** `apt-get install` in the `INCLUDE_GAMING` layer (both selectors: `steam steam/question` and `steamcmd steam/question`). |
