@@ -1,5 +1,17 @@
+# The package indexes are fetched into their own stage and bind-mounted into
+# the upgrade step. BuildKit checksums an HTTP ADD source on every build, so
+# the `apt-get upgrade` layer's cache key changes whenever Debian publishes new
+# bookworm-security or bookworm-updates packages. Without it the layer is
+# reused from whichever buildkitd-central pod serves the build, and the image
+# keeps the packages of the day that pod first ran the step (fixed CVEs
+# included). Publish builds linux/amd64 only.
+FROM scratch AS apt-index
+ADD https://deb.debian.org/debian-security/dists/bookworm-security/main/binary-amd64/Packages.xz /bookworm-security-Packages.xz
+ADD https://deb.debian.org/debian/dists/bookworm-updates/main/binary-amd64/Packages.xz /bookworm-updates-Packages.xz
+
 FROM debian:bookworm-slim
-RUN apt-get update \
+RUN --mount=type=bind,from=apt-index,target=/run/apt-index \
+    apt-get update \
     && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
     ca-certificates \
