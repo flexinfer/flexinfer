@@ -77,6 +77,8 @@ pins:
   - registry.harbor.lan/flexinfer/flexinfer-proxy@sha256:ed7de250d3b1beec89b3280d9b142c21a2eb42ed5c49ba3373fb1727522a7d5d
   # Proxy: master cc9eeed7 (tag 20261230-141447), the 2026-12-30 repin target (overflow and hold fixes !1640); ff3b64bf above is its rollback.
   - registry.harbor.lan/flexinfer/flexinfer-proxy@sha256:4bcf6f57e5f33475f9216c021086cead07595b07c24171e2191897cfffe74de3
+  # Proxy: master c6cd240f (tag 20261230-201039), the second 2026-12-30 repin target (prompt 503 for gaming-parked lanes !1643); cc9eeed7 above is its rollback.
+  - registry.harbor.lan/flexinfer/flexinfer-proxy@sha256:74c06c1876eb4b26ad6a1fe8d260d56c2766748c05eaff856471be1223bc1f98
   # Agent: master ac73e607 (tag 20261104-190946), pinned in values-k3s since !1243; the rollback for the a541c524 roll.
   - registry.harbor.lan/flexinfer/flexinfer-agent@sha256:6b832f384c69063dc33248709ae715f3398190b8ed00990501bcca3a139d7b8a
   # Agent: master a541c524 (tag 20261120-220622), the 2026-11-20 repin target (probe-timeout streak, !1365).

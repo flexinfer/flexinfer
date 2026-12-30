@@ -1,0 +1,1 @@
+The k3s proxy pin moves to the master `c6cd240f` build (`sha256:74c06c18…`, tag `20261230-201039`); the controller pin is unchanged. This is the roll that makes the prompt `503 model_parked` for gaming-parked lanes (!1643) live.
