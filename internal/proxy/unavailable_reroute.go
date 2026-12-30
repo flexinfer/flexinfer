@@ -8,6 +8,7 @@ import (
 	"time"
 
 	aiv1alpha2 "github.com/flexinfer/flexinfer/api/v1alpha2"
+	"github.com/flexinfer/flexinfer/pkg/constants"
 )
 
 // Unavailable reroute (G1 of .loom/10-research-voice-stack-and-gpu-placement-2026-10-30.md §8).
@@ -27,7 +28,7 @@ import (
 // label-group fallback never sees their requests; this annotation is what
 // moves them. The reroute happens once: the target is served directly and its
 // own unavailable-reroute-to is never consulted.
-const annotationUnavailableRerouteTo = "flexinfer.ai/unavailable-reroute-to"
+const annotationUnavailableRerouteTo = constants.AnnotationUnavailableRerouteTo
 
 // headerUnavailableReroute tells the caller which lane served the request.
 const headerUnavailableReroute = "X-FlexInfer-Unavailable-Reroute"

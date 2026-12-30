@@ -472,6 +472,7 @@ Forwarding rewrites `"model"` in a JSON body to the backend's model name; a mult
 | Lane breaker open | 503 | `lane_unresponsive` |
 | Not Ready and parked: `spec.litellm.enabled: false` | 404 | `model_parked` |
 | Not Ready and parked behind a higher-priority warm primary | 503 | `model_parked` |
+| Not Ready and parked by a gaming session on its node, with no Ready equivalent (`flexinfer.ai/unavailable-reroute-to`) | 503 | `model_parked` |
 | Background-class request to a lane that is not Ready | 503 | by lane state |
 | Cold start: queue full | 503 | `queue_full` |
 | QoS: no seat for a `background`/`batch` request within the queue bound (enforcing lanes only) | 503 + `Retry-After` | `queue_full` |
@@ -484,7 +485,7 @@ Forwarding rewrites `"model"` in a JSON body to the backend's model name; a mult
 | Every forward attempt failed at the transport | 502 | `lane_unresponsive` |
 | Over the lane's context, overflow lane not Ready or its breaker open | 400 | `context_overflow` |
 
-"By lane state" is `model_failed` (Phase Failed), `model_parked` (parked behind a primary),
+"By lane state" is `model_failed` (Phase Failed), `model_parked` (parked behind a primary or by a gaming session),
 `model_preempted` (Phase Preempted, or shared group Queued/Preempted), else `model_cold_starting`.
 
 Code: `internal/proxy/proxy.go` (`handleRequest`), `errors.go`, `load_eta.go`, `lane_breaker.go`,
@@ -510,7 +511,7 @@ from admission also keeps its top-level `admission` block. The three retrieval c
 | Code | Status | Meaning | `Retry-After` |
 |---|---|---|---|
 | `model_cold_starting` | 503 (`Prefer: wait`, failed activation), 504 (queue timeout) | Not Ready and nothing blocks it: scaled to zero, Pending or Loading. Retrying works. | ETA clamped to 5–30 s; 30 s when the ETA is unknown |
-| `model_parked` | 503, or 404 for `spec.litellm.enabled: false` | Parked behind a warm primary it cannot outrank, or de-advertised | 60 s on the 503; none on the 404 |
+| `model_parked` | 503, or 404 for `spec.litellm.enabled: false` | Parked behind a warm primary it cannot outrank, parked by a gaming session on its node, or de-advertised | 60 s on the 503; none on the 404 |
 | `model_preempted` | 503 / 504 | Lost its shared GPU to a peer; waits on the election. Also the answer at the end of the preempted wait (20 s by default) | 30 s |
 | `model_failed` | 503 / 504 | Phase Failed; retrying cannot help until it recovers | 60 s |
 | `lane_unresponsive` | 503 (breaker open), 504 (first-byte budget), 502 (transport) | The lane is Ready but did not answer | breaker reopen on the 503; 5 s on the 502; none on the 504 |

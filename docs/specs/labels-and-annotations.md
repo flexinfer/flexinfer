@@ -71,7 +71,7 @@ metadata:
 
 Names an equivalent Model (same weights or the same vector space on another card), by name or alias. The proxy reads it in two places:
 
-- **Admission** (G1, `internal/proxy/unavailable_reroute.go`, MR !1204): a request for a Model that cannot serve now (Failed, or parked behind a holder its demand cannot beat) is served once on the equivalent if that Model is Ready with a closed breaker.
+- **Admission** (G1, `internal/proxy/unavailable_reroute.go`, MR !1204): a request for a Model that cannot serve now (Failed, or parked behind a holder its demand cannot beat, a gaming session on its node included) is served once on the equivalent if that Model is Ready with a closed breaker. A lane parked by a gaming session with no Ready equivalent answers 503 `model_parked` at once instead of queueing.
 - **Swap-safe replay** (`internal/proxy/swap_replay.go`): an idempotent request already forwarded to the lane that fails with 502/503/504 while the lane is parked, or after waiting for a draining lane runs out, is replayed once on the equivalent. See `docs/specs/proxy-api.md` § Swap-safe replay.
 
 The equivalent is never cold-started from either path, and its own `unavailable-reroute-to` is never followed. Absent, empty or naming the Model itself: no effect.

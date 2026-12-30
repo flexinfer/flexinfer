@@ -32,7 +32,7 @@ const upstreamErrorType = "upstream_error"
 // rerouteHintAnnotation names an equivalent lane on another card
 // (flexinfer.ai/unavailable-reroute-to, G1). The envelope surfaces it as
 // reroute_to whether or not this proxy reroutes to it itself.
-const rerouteHintAnnotation = "flexinfer.ai/unavailable-reroute-to"
+const rerouteHintAnnotation = annotationUnavailableRerouteTo
 
 // Retry-After hints, in seconds, for states that do not resolve on a clock the
 // proxy can read. A cold start's hint follows its ETA, clamped to
@@ -163,6 +163,8 @@ func modelStateCode(m *aiv1alpha2.Model) string {
 	case m.Status.Phase == aiv1alpha2.ModelPhaseFailed:
 		return validation.CodeModelFailed
 	case parkedBehindPrimary(m):
+		return validation.CodeModelParked
+	case gamingParked(m):
 		return validation.CodeModelParked
 	case m.Status.Phase == aiv1alpha2.ModelPhasePreempted,
 		m.Status.SharedGroup != nil && (m.Status.SharedGroup.State == "Preempted" || m.Status.SharedGroup.State == "Queued"):

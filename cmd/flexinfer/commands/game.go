@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/user"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -20,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	aiv1alpha2 "github.com/flexinfer/flexinfer/api/v1alpha2"
+	"github.com/flexinfer/flexinfer/pkg/constants"
 	"github.com/flexinfer/flexinfer/pkg/gaming"
 )
 
@@ -500,17 +502,60 @@ func runGamePreflight(cmd *cobra.Command, args []string) error {
 		}
 		_, _ = fmt.Fprintln(out)
 	}
-	var darkLabels []string
+	// What a request for each parked lane gets while the session runs: the
+	// proxy serves it on the lane's flexinfer.ai/unavailable-reroute-to
+	// equivalent when that lane is Ready, and otherwise answers 503
+	// model_parked at once.
+	fallbacks := gameFallbacks(models.Items, node)
+	var rerouted, unavailable []string
+	for _, m := range pinned {
+		if !modelLiteLLMEnabled(m) {
+			continue // not served by name with or without a session
+		}
+		fb := fallbacks[m.Name]
+		if fb.problem != "" {
+			warn(fmt.Sprintf("fallback of %s: %s", m.Name, fb.problem))
+		}
+		if fb.target == "" {
+			unavailable = append(unavailable, m.Name)
+			continue
+		}
+		rerouted = append(rerouted, m.Name+" → "+fb.target)
+	}
+	var reroutedLabels, darkLabels []string
 	for l, pinnedCount := range labelPinnedCarriers {
-		if pinnedCount > 0 && labelCarriers[l] == pinnedCount {
+		if pinnedCount == 0 || labelCarriers[l] != pinnedCount {
+			continue // a carrier elsewhere keeps the label served
+		}
+		covered := true
+		for _, m := range pinned {
+			if modelLiteLLMEnabled(m) && slices.Contains(m.Spec.ServiceLabels, l) && fallbacks[m.Name].target == "" {
+				covered = false
+			}
+		}
+		if covered {
+			reroutedLabels = append(reroutedLabels, l)
+		} else {
 			darkLabels = append(darkLabels, l)
 		}
 	}
+	sort.Strings(reroutedLabels)
 	sort.Strings(darkLabels)
-	if len(darkLabels) > 0 {
-		warn(fmt.Sprintf("service label(s) with no carrier off this node — they go dark during the session: %s", strings.Join(darkLabels, ", ")))
+	if len(rerouted) > 0 {
+		line := "rerouted while parked: " + strings.Join(rerouted, ", ")
+		if len(reroutedLabels) > 0 {
+			line += " (labels: " + strings.Join(reroutedLabels, ", ") + ")"
+		}
+		pass(line)
+	}
+	if len(unavailable) > 0 {
+		line := "unavailable during the session, requests get 503 model_parked: " + strings.Join(unavailable, ", ")
+		if len(darkLabels) > 0 {
+			line += " (labels: " + strings.Join(darkLabels, ", ") + ")"
+		}
+		warn(line)
 	} else if len(pinned) > 0 {
-		pass("every service label carried by the node has a carrier elsewhere")
+		pass("every lane served from the node has a carrier elsewhere or a fallback")
 	}
 
 	_, _ = fmt.Fprintln(out)
@@ -519,6 +564,75 @@ func runGamePreflight(cmd *cobra.Command, args []string) error {
 	}
 	_, _ = fmt.Fprintln(out, "Preflight OK — start with: flexinfer game start "+node+" --for 2h")
 	return nil
+}
+
+// gameFallback is where the proxy serves a parked lane's requests during a
+// gaming session: target is the lane named by its
+// flexinfer.ai/unavailable-reroute-to annotation when that lane can serve
+// them, and problem says what is wrong with the annotation or the target.
+type gameFallback struct {
+	target  string
+	problem string
+}
+
+// gameFallbacks resolves the fallback of every Model pinned to node, as the
+// proxy would: the annotation may name a Model or one of its aliases, a Model
+// pinned to the same node is parked by the same session, and the proxy
+// reroutes only to a lane that is Ready (it never starts one).
+func gameFallbacks(models []aiv1alpha2.Model, node string) map[string]gameFallback {
+	byName := map[string]*aiv1alpha2.Model{}
+	alias := map[string]string{}
+	for i := range models {
+		m := &models[i]
+		byName[m.Name] = m
+		if m.Spec.LiteLLM == nil || !modelLiteLLMEnabled(m) {
+			continue
+		}
+		for _, a := range append([]string{m.Spec.LiteLLM.ServedModelName}, m.Spec.LiteLLM.Aliases...) {
+			if a = strings.TrimSpace(a); a != "" {
+				if _, taken := alias[a]; !taken {
+					alias[a] = m.Name
+				}
+			}
+		}
+	}
+	out := map[string]gameFallback{}
+	for i := range models {
+		m := &models[i]
+		if m.Spec.NodeSelector["kubernetes.io/hostname"] != node {
+			continue
+		}
+		named := strings.TrimSpace(m.Annotations[constants.AnnotationUnavailableRerouteTo])
+		if named == "" {
+			continue
+		}
+		target := named
+		if _, ok := byName[target]; !ok {
+			target = alias[named]
+		}
+		tm := byName[target]
+		switch {
+		case tm == nil:
+			out[m.Name] = gameFallback{problem: fmt.Sprintf("%q is not a Model or an alias of one", named)}
+		case target == m.Name:
+			out[m.Name] = gameFallback{problem: "it names itself"}
+		case tm.Spec.NodeSelector["kubernetes.io/hostname"] == node:
+			out[m.Name] = gameFallback{problem: fmt.Sprintf("%s is pinned to this node and is parked by the same session", target)}
+		case tm.Status.Phase != aiv1alpha2.ModelPhaseReady:
+			out[m.Name] = gameFallback{target: target, problem: fmt.Sprintf(
+				"%s is %s now; the proxy reroutes only while it is Ready and answers 503 model_parked until then", target, phaseOrUnknown(tm.Status.Phase))}
+		default:
+			out[m.Name] = gameFallback{target: target}
+		}
+	}
+	return out
+}
+
+func phaseOrUnknown(p aiv1alpha2.ModelPhase) string {
+	if p == "" {
+		return "in an unknown phase"
+	}
+	return string(p)
 }
 
 func modelLiteLLMEnabled(m *aiv1alpha2.Model) bool {

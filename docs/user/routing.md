@@ -606,6 +606,10 @@ Everything else takes the normal path unchanged:
   start still records demand, which a
   [`failover-for`](gpu-sharing.md#failover-stand-ins-failover-for) stand-in
   inherits.
+  The exception is a Model parked by a gaming session (`gaming/`): no demand
+  starts it until the session ends, so with no Ready target it answers
+  `503 model_parked` at once and records no demand. See
+  [the gaming runbook](gaming-mode-runbook.md#what-inference-callers-get-during-a-session).
 - Background requests, which measure the lane they name.
 - LoRA adapter requests.
 - Models with `litellm.enabled: false`.

@@ -61,6 +61,14 @@ const (
 	// up: no effect.
 	AnnotationFailoverFor = "flexinfer.ai/failover-for"
 
+	// AnnotationUnavailableRerouteTo names an equivalent lane, usually the
+	// same weights on another card. The proxy serves a request for the
+	// annotated Model there while the Model cannot serve and waiting would
+	// not help (Failed, or parked behind a hold its demand cannot lift, a
+	// gaming session included) and the equivalent is Ready. See
+	// internal/proxy/unavailable_reroute.go.
+	AnnotationUnavailableRerouteTo = "flexinfer.ai/unavailable-reroute-to"
+
 	// AnnotationReasoningEffortCompat opts a lane that serves with thinking off
 	// into the proxy's reasoning_effort normalization for chat completions: an
 	// effort turns thinking on for that request, and one that means "no
