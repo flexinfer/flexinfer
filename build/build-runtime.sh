@@ -280,6 +280,9 @@ build_profile() {
     if [ -n "${SUNSHINE_VERSION:-}" ]; then
         cmd+=("--build-arg" "SUNSHINE_VERSION=${SUNSHINE_VERSION}")
     fi
+    if [ -n "${SUNSHINE_DEB_SHA256:-}" ]; then
+        cmd+=("--build-arg" "SUNSHINE_DEB_SHA256=${SUNSHINE_DEB_SHA256}")
+    fi
     if [ -n "${NO_CACHE}" ]; then
         cmd+=("${NO_CACHE}")
     fi
