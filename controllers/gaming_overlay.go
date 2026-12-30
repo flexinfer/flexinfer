@@ -27,7 +27,7 @@ import (
 // gamingPreemptedByPrefix marks a SharedGroup.PreemptedBy attribution as a
 // gaming lease hold ("gaming/<session-name>"), distinct from a training GPU
 // lease ("gpu-lease/<owner>") and a warm primary ("primary/<model>").
-const gamingPreemptedByPrefix = "gaming/"
+const gamingPreemptedByPrefix = aiv1alpha2.PreemptedByGamingPrefix
 
 // gamingSessionActiveIntent reports whether a GamingSession currently asserts
 // gaming intent for its node. Intent begins only once the session controller

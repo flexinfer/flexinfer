@@ -76,10 +76,37 @@ client reaches Sunshine on its fixed ports (see below).
    passes the canary in `docs/dev/gaming-image-canary.md`; until then every
    session is refused before touching inference.
 
+## What inference callers get during a session
+
+Every lane pinned to the node is parked for as long as the session runs. A
+request for one of them, by name, alias or a label only that node carries,
+gets one of two answers from the proxy:
+
+- **Rerouted.** A lane annotated with `flexinfer.ai/unavailable-reroute-to`
+  is served on the lane it names, while that lane is Ready. The response
+  carries `X-FlexInfer-Unavailable-Reroute: <lane>-><equivalent>`. The
+  equivalent is never started from here, so it has to be a lane that is
+  already warm, on another node.
+- **Unavailable.** Any other lane answers `503 model_parked` at once, with
+  `Retry-After: 60` and a message naming the session. Nothing queues and
+  nothing is recorded as demand, so a caller that retries gets the same
+  answer until the session ends. Proxy jobs (`/v1/jobs`) for such a lane
+  retry on that answer and run after the session, within their own deadline.
+  The count is `flexinfer_proxy_requests_total{status="parked_gaming"}`.
+
+`flexinfer game preflight <node>` lists both groups before you start, and
+warns when a named equivalent cannot serve (not Ready, pinned to the same
+node, or not a Model). A label with a carrier on another node is served
+there as usual and is listed in neither group.
+
+This applies to lanes in a shared-GPU group, which is every lane on the
+gfx1100 flex host. A dedicated Model pinned to the node is parked too, but
+its requests still wait in the cold-start queue.
+
 ## Start a session (one command)
 
 ```bash
-flexinfer game preflight <node>                 # policy/image/runtime/drain/label checks, read-only
+flexinfer game preflight <node>                 # policy/image/runtime/drain/fallback checks, read-only
 flexinfer game start <node> --for 2h --wait     # creates GamingSession gaming-<node>
 ```
 

@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"fmt"
 	"strings"
 
 	aiv1alpha2 "github.com/flexinfer/flexinfer/api/v1alpha2"
@@ -55,6 +56,46 @@ func litellmExplicitlyDisabled(m *aiv1alpha2.Model) bool {
 func parkedBehindPrimary(m *aiv1alpha2.Model) bool {
 	return m != nil && m.Status.SharedGroup != nil &&
 		strings.HasPrefix(m.Status.SharedGroup.PreemptedBy, aiv1alpha2.PreemptedByPrimaryPrefix)
+}
+
+// parkedForGaming reports whether a shared-GPU Model is parked because its
+// node is leased for gaming, and names the session. The controller's
+// scheduling overlay elects no leader for the group while a GamingSession
+// holds the node, and attributes every member's park to
+// "gaming/<session>" (controllers/gaming_overlay.go).
+//
+// No demand lifts that park, so a request for such a Model must not join the
+// cold-start queue: it would wait out the lane's whole cold-start timeout (25
+// minutes on the creative lanes) for a load the election will not start. The
+// proxy answers 503 model_parked at once unless the Model names a Ready
+// equivalent (flexinfer.ai/unavailable-reroute-to), which is tried first. The
+// attribution clears when the session ends, so the gate lifts by itself.
+//
+// A Model without a shared group is parked by the same overlay through its
+// replica count alone and carries no attribution; it is not recognised here
+// and keeps the cold-start path.
+func parkedForGaming(m *aiv1alpha2.Model) (session string, parked bool) {
+	if m == nil || m.Status.SharedGroup == nil || m.Status.SharedGroup.State == "Active" {
+		return "", false
+	}
+	session, parked = strings.CutPrefix(m.Status.SharedGroup.PreemptedBy, aiv1alpha2.PreemptedByGamingPrefix)
+	if !parked {
+		return "", false
+	}
+	return session, true
+}
+
+// gamingParked is parkedForGaming without the session name.
+func gamingParked(m *aiv1alpha2.Model) bool {
+	_, parked := parkedForGaming(m)
+	return parked
+}
+
+// gamingParkedMessage is the error text for a request that names a Model its
+// node's gaming session has parked.
+func gamingParkedMessage(modelName, session string) string {
+	return fmt.Sprintf("model %q is parked while its node is leased for gaming (session %q) and names no equivalent lane that is Ready; retry after the session ends",
+		modelName, session)
 }
 
 // modelServesPath reports whether a Model serves the given request path.

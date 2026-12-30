@@ -297,6 +297,12 @@ func (p *Proxy) handleColdStart(ctx context.Context, w http.ResponseWriter, r *h
 			preemptedC = nil
 			m := p.peekModel(ctx, modelName)
 			holder := p.losingCardTo(ctx, m)
+			// A gaming session that took the node while the request waited
+			// parks the lane for as long as the session runs.
+			session, gaming := parkedForGaming(m)
+			if gaming {
+				holder = aiv1alpha2.PreemptedByGamingPrefix + session
+			}
 			if holder == "" {
 				// The lane may win the card, or holds it: wait for its
 				// load, up to the full timeout, and look again shortly,
@@ -315,11 +321,15 @@ func (p *Proxy) handleColdStart(ctx context.Context, w http.ResponseWriter, r *h
 			waited := time.Since(qr.enqueuedAt)
 			queueWaitDuration.WithLabelValues(modelName).Observe(waited.Seconds())
 			w.Header().Set(headerActivation, activationValue(m))
+			message := fmt.Sprintf("model %q is not ready after waiting %s: %q outranks it for its shared GPU; the request is recorded as demand",
+				modelName, waited.Round(time.Second), holder)
+			if gaming {
+				message = gamingParkedMessage(modelName, session)
+			}
 			p.writeLaneError(w, m, laneError{
-				status: http.StatusServiceUnavailable,
-				code:   modelStateCode(m),
-				message: fmt.Sprintf("model %q is not ready after waiting %s: %q outranks it for its shared GPU; the request is recorded as demand",
-					modelName, waited.Round(time.Second), holder),
+				status:  http.StatusServiceUnavailable,
+				code:    modelStateCode(m),
+				message: message,
 			})
 			return &preemptedRefusal{model: modelName, holder: holder, waited: waited.Round(time.Millisecond)}
 		case <-queueCtx.Done():

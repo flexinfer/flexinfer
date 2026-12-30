@@ -1084,6 +1084,23 @@ func (p *Proxy) handleRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		// Parked by a gaming session on its node: no demand starts the lane
+		// until the session ends, so the queue below would hold the request
+		// for the lane's whole cold-start timeout. Answer 503 now, without
+		// queueing or touching demand. A Model with a Ready equivalent was
+		// served there by the reroute above. See parkedForGaming.
+		if session, parked := parkedForGaming(m); parked {
+			slog.Debug("rejecting cold start: model is parked by a gaming session",
+				"model", modelName, "session", session, "request_id", requestID)
+			p.writeLaneError(w, m, laneError{
+				status:  http.StatusServiceUnavailable,
+				code:    validation.CodeModelParked,
+				message: gamingParkedMessage(modelName, session),
+			})
+			requestsTotal.WithLabelValues(modelName, "parked_gaming").Inc()
+			return
+		}
+
 		// Model is scaled to zero or not ready - use queue. For a LoRA adapter
 		// request this cold-starts the PARENT model (lookupName); the adapter has
 		// no Model CR of its own to warm. The parent's runtime reloads its

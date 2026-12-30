@@ -1008,6 +1008,13 @@ type SharedGroupStatus struct {
 // cross-package needs it.
 const PreemptedByPrimaryPrefix = "primary/"
 
+// PreemptedByGamingPrefix marks a SharedGroupStatus.PreemptedBy attribution as
+// a gaming session hold ("gaming/<session>"): the group's node is leased for
+// gaming and no member runs until the session ends, whatever its demand. The
+// controller's scheduling overlay writes it and the proxy reads it to answer
+// requests for such a lane at once.
+const PreemptedByGamingPrefix = "gaming/"
+
 // CacheStatus tracks the cache state.
 // +kubebuilder:object:generate=true
 type CacheStatus struct {

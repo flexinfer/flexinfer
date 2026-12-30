@@ -8,10 +8,12 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	aiv1alpha2 "github.com/flexinfer/flexinfer/api/v1alpha2"
+	"github.com/flexinfer/flexinfer/pkg/constants"
 	"github.com/flexinfer/flexinfer/pkg/gaming"
 )
 
@@ -237,5 +239,128 @@ func TestRunGamePreflight_PassesWithPolicyAndWarnsDarkLabels(t *testing.T) {
 	}
 	if !strings.Contains(outStr, "Preflight OK") {
 		t.Fatalf("expected Preflight OK:\n%s", outStr)
+	}
+}
+
+// gamePreflightOutput runs the preflight for gameTestNode with an approved
+// runtime image and the given Models, and returns what it printed.
+func gamePreflightOutput(t *testing.T, models ...*aiv1alpha2.Model) string {
+	t.Helper()
+	stubGameEnv(t)
+	image := "registry.test/runtime@sha256:aaa"
+	objs := []runtime.Object{
+		&corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: gaming.PolicyConfigMapName, Namespace: "flexinfer-system"},
+			Data:       map[string]string{gaming.KeyApprovedImages: image},
+		},
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "flexinfer-runtime-xyz",
+				Namespace: "flexinfer-system",
+				Labels:    map[string]string{"app.kubernetes.io/component": "flexinfer-runtime"},
+			},
+			Spec: corev1.PodSpec{
+				NodeName:    gameTestNode,
+				HostNetwork: true,
+				Containers:  []corev1.Container{{Name: "runtime", Image: image}},
+			},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning},
+		},
+	}
+	for _, m := range models {
+		objs = append(objs, m)
+	}
+	stubClient(t, fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objs...).Build())
+	cmd, stdout, _ := newTestCmd()
+	if err := runGamePreflight(cmd, []string{gameTestNode}); err != nil {
+		t.Fatalf("preflight should pass, got %v\n%s", err, stdout.String())
+	}
+	return stdout.String()
+}
+
+// gameLane is a Model pinned to node that carries labels.
+func gameLane(name, node string, phase aiv1alpha2.ModelPhase, labels ...string) *aiv1alpha2.Model {
+	return &aiv1alpha2.Model{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "flexinfer-system", Annotations: map[string]string{}},
+		Spec: aiv1alpha2.ModelSpec{
+			Backend:       "vllm",
+			NodeSelector:  map[string]string{"kubernetes.io/hostname": node},
+			ServiceLabels: labels,
+		},
+		Status: aiv1alpha2.ModelStatus{Phase: phase},
+	}
+}
+
+// lineWith returns the first output line that contains marker.
+func lineWith(out, marker string) string {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, marker) {
+			return line
+		}
+	}
+	return ""
+}
+
+func TestRunGamePreflight_ListsReroutedAndUnavailableLanes(t *testing.T) {
+	tenant := gameLane("tenant", gameTestNode, aiv1alpha2.ModelPhaseReady, "warm", "chat")
+	tenant.Annotations[constants.AnnotationUnavailableRerouteTo] = "workhorse-alias"
+	image := gameLane("image", gameTestNode, aiv1alpha2.ModelPhaseIdle, "image-gen")
+	hidden := gameLane("hidden", gameTestNode, aiv1alpha2.ModelPhaseIdle, "hidden-label")
+	off := false
+	hidden.Spec.LiteLLM = &aiv1alpha2.LiteLLMSpec{Enabled: &off}
+	workhorse := gameLane("workhorse", "cblevins-5930k", aiv1alpha2.ModelPhaseReady, "chat")
+	workhorse.Spec.LiteLLM = &aiv1alpha2.LiteLLMSpec{Aliases: []string{"workhorse-alias"}}
+
+	out := gamePreflightOutput(t, tenant, image, hidden, workhorse)
+
+	rerouted := lineWith(out, "rerouted while parked")
+	if !strings.Contains(rerouted, "✓") || !strings.Contains(rerouted, "tenant → workhorse") || !strings.Contains(rerouted, "(labels: warm)") {
+		t.Fatalf("expected the tenant and its only-here label as rerouted:\n%s", out)
+	}
+	unavailable := lineWith(out, "unavailable during the session")
+	if !strings.Contains(unavailable, "!") || !strings.Contains(unavailable, "503 model_parked: image (labels: image-gen)") {
+		t.Fatalf("expected the image lane and its label as unavailable:\n%s", out)
+	}
+	if strings.Contains(unavailable, "tenant") || strings.Contains(out, "hidden") {
+		t.Fatalf("a rerouted lane and a lane not served by name must not be listed as unavailable:\n%s", out)
+	}
+	if strings.Contains(rerouted, "chat") || strings.Contains(unavailable, "chat") {
+		t.Fatalf("a label with a carrier elsewhere is neither rerouted nor unavailable:\n%s", out)
+	}
+}
+
+func TestRunGamePreflight_WarnsAboutAFallbackThatCannotServe(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		target      *aiv1alpha2.Model
+		named       string
+		warning     string
+		unavailable bool
+	}{
+		{name: "not Ready now", target: gameLane("twin", "cblevins-5930k", aiv1alpha2.ModelPhaseIdle),
+			named: "twin", warning: "fallback of tenant: twin is Idle now"},
+		{name: "pinned to the same node", target: gameLane("twin", gameTestNode, aiv1alpha2.ModelPhaseReady),
+			named: "twin", warning: "fallback of tenant: twin is pinned to this node", unavailable: true},
+		{name: "not a Model", target: gameLane("twin", "cblevins-5930k", aiv1alpha2.ModelPhaseReady),
+			named: "gone", warning: `fallback of tenant: "gone" is not a Model or an alias of one`, unavailable: true},
+		{name: "itself", target: gameLane("twin", "cblevins-5930k", aiv1alpha2.ModelPhaseReady),
+			named: "tenant", warning: "fallback of tenant: it names itself", unavailable: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tenant := gameLane("tenant", gameTestNode, aiv1alpha2.ModelPhaseReady, "warm")
+			tenant.Annotations[constants.AnnotationUnavailableRerouteTo] = tc.named
+			out := gamePreflightOutput(t, tenant, tc.target)
+
+			if !strings.Contains(lineWith(out, "fallback of tenant"), "! "+tc.warning) {
+				t.Fatalf("expected warning %q:\n%s", tc.warning, out)
+			}
+			listed := strings.Contains(lineWith(out, "unavailable during the session"), "tenant")
+			if listed != tc.unavailable {
+				t.Fatalf("tenant listed as unavailable = %v, want %v:\n%s", listed, tc.unavailable, out)
+			}
+			if tc.unavailable == strings.Contains(lineWith(out, "rerouted while parked"), "tenant → ") {
+				t.Fatalf("tenant must be listed as rerouted exactly when it is not unavailable:\n%s", out)
+			}
+		})
 	}
 }

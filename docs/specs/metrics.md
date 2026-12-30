@@ -149,7 +149,7 @@ These metrics are registered to **controller-runtime's Prometheus registry** so 
 
 Defined in `services/flexinfer/internal/proxy/metrics.go`:
 
-- `flexinfer_proxy_requests_total{model,status}`
+- `flexinfer_proxy_requests_total{model,status}`: `status="parked_gaming"` counts requests refused with 503 `model_parked` because a gaming session holds the lane's node (not counted as `error`)
 - `flexinfer_proxy_scale_ups_total{model}`
 - `flexinfer_proxy_request_duration_seconds{model}` (histogram)
 - `flexinfer_proxy_queued_requests_total{model}`
