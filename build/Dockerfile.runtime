@@ -503,11 +503,17 @@ RUN set -e; \
       # does not have — `import torchao` dies at build. The docker layer cache
       # hid it until the 08-22 audio2 rebuild re-resolved pip. Same class as
       # the kernels pin above: quantizer deps move faster than our torch.
+      # tokenizers pinned 2026-12-30 to the range the baked transformers
+      # (529504b2) checks at import (>=0.22.0,<=0.23.0). An earlier layer's
+      # unpinned transformers>=5.0 now pulls 0.23.3, a bare `tokenizers` here
+      # counts as already satisfied, and `import transformers` then raises
+      # ImportError at the check below. The layer cache hid it until the file
+      # changed and the build ran these layers again.
       pip install --no-cache-dir \
         "kernels>=0.10.2,<0.11" "torchao==0.17.0" \
         datasets zstandard safetensors accelerate sentencepiece \
         huggingface_hub protobuf pillow hf_transfer device-smi \
-        tokenizers logbar maturin pyarrow dill defuser; \
+        "tokenizers>=0.22.0,<=0.23.0" logbar maturin pyarrow dill defuser; \
       # numpy ABI fix for older ROCm bases (e.g. gfx906 with numpy <1.26)
       if ! python3 -c "import numpy; exit(0 if tuple(map(int,numpy.__version__.split('.')[:2]))>=(1,26) else 1)" 2>/dev/null; then \
         pip uninstall -y numba llvmlite 2>/dev/null || true; \
