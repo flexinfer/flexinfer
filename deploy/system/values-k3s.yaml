@@ -862,7 +862,44 @@ proxy:
     # in flight or held on the old pod are not checked by any test here.
     # Rollback = the ff3b64bf digest
     # sha256:ed7de250d3b1beec89b3280d9b142c21a2eb42ed5c49ba3373fb1727522a7d5d.
-    digest: "sha256:4bcf6f57e5f33475f9216c021086cead07595b07c24171e2191897cfffe74de3"
+    # 2026-12-30, second repin (in place of the cc9eeed7 pin): master
+    # c6cd240f (tag 20261230-201039, master pipeline 46551: proxy_test,
+    # race_test, unit_test, integration_test, govulncheck, publish and
+    # trivy_scan_proxy green, 0 HIGH/CRITICAL). Proxy only; the controller
+    # pin does not move. Since cc9eeed7 the proxy's dependency tree changed
+    # in seven source files, all from one merge request; go.mod, the
+    # proxy's Dockerfile and the chart did not change:
+    #   !1643 (gaming-parked lanes):
+    #   - A shared-GPU lane whose status reads preemptedBy "gaming/<session>"
+    #     answers 503 model_parked at once (Retry-After 60, no queue, no
+    #     demand stamp) unless it names a Ready
+    #     flexinfer.ai/unavailable-reroute-to lane, which is tried first as
+    #     before. It used to hold the request in the cold-start queue for
+    #     the lane's cold-start timeout.
+    #   - A request already queued on a lane when a session parks it is
+    #     released with the same answer at its next preempted-wait check.
+    #   - New status value on flexinfer_proxy_requests_total:
+    #     parked_gaming. Not counted as error.
+    #   - The gaming prefix and the reroute annotation name moved to shared
+    #     constants; the strings are unchanged.
+    # Live read 2026-12-30 (35 Models): no GamingSession exists and none
+    # can start (gaming.approvedImages is empty), so no lane is in the new
+    # state and no request takes the new path at the roll. Two lanes name a
+    # reroute lane (the gfx906 embedding lane and, since !1645, the flex
+    # card's text tenant); their reroute is the code that is already live.
+    # What does change for every lane: one in-memory check of the Model's
+    # status per request that reaches the not-Ready branch, and one per
+    # preempted-wait check. No extra API read.
+    # Proven by unit tests only (the three behaviour tests fail with the
+    # new checks disabled). Not run against a live gaming session: the
+    # first one is the gaming image's kill test, which is the owner's
+    # window.
+    # The roll restarts the proxy pod once (maxSurge: the new pod starts
+    # first); a job in progress is claimed again by the new pod. Requests
+    # in flight or held on the old pod are not checked by any test here.
+    # Rollback = the cc9eeed7 digest
+    # sha256:4bcf6f57e5f33475f9216c021086cead07595b07c24171e2191897cfffe74de3.
+    digest: "sha256:74c06c1876eb4b26ad6a1fe8d260d56c2766748c05eaff856471be1223bc1f98"
     pullPolicy: Always
   service:
     type: ClusterIP
