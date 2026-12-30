@@ -438,10 +438,7 @@ func TestOverflowWaitSkipsATargetThatLeftWhileTheRequestWasHeld(t *testing.T) {
 	before := overflowCount("twin", overflowRouteSkipped, classStayNotReady)
 	done := serveAsync(f.p, chatReq("home"))
 	waitHeld(t, f.p, "home", 1)
-	m := &aiv1alpha2.Model{}
-	require.NoError(t, f.p.client.Get(context.Background(), client.ObjectKey{Name: "twin", Namespace: f.p.namespace}, m))
-	m.Status.Phase = aiv1alpha2.ModelPhaseIdle
-	require.NoError(t, f.p.client.Status().Update(context.Background(), m))
+	setPhase(t, f.p, "twin", aiv1alpha2.ModelPhaseIdle)
 
 	f.p.decrementConnections("twin")
 	require.Eventually(t, func() bool {
@@ -485,13 +482,21 @@ func TestOverflowWaitOnALaneThatEnforcesClasses(t *testing.T) {
 }
 
 func TestOverflowWaitClaimEndsWithARequestThatIsNeverForwarded(t *testing.T) {
-	// The source's breaker opens while the request is held: rejectLane
-	// answers it and trackAndServe never runs.
+	// The target leaves and then the source's breaker opens while the request
+	// is held. The source is all that is left, so it gets the request:
+	// rejectLane answers it and trackAndServe never runs.
 	f := waitFixture(t, "60s")
 	f.p.laneConfig.LaneBreakerThreshold = 1
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	before := overflowCount("twin", overflowRouteSkipped, classStayNotReady)
 	done := serveAsync(f.p, chatReq("home").WithContext(ctx))
+	waitHeld(t, f.p, "home", 1)
+	setPhase(t, f.p, "twin", aiv1alpha2.ModelPhaseIdle)
+	f.p.decrementConnections("twin")
+	require.Eventually(t, func() bool {
+		return overflowCount("twin", overflowRouteSkipped, classStayNotReady) == before+1
+	}, 5*time.Second, time.Millisecond)
 	waitHeld(t, f.p, "home", 1)
 	b := f.p.lane("home")
 	b.mu.Lock()
@@ -525,5 +530,181 @@ func TestHoldForSeatCanWaitForTheSourceAlone(t *testing.T) {
 	assert.False(t, <-answered, "left for the source's normal path")
 	assert.EqualValues(t, 1, f.p.laneLoad("home"), "with the seat claimed")
 	seatClaimFrom(r.Context()).release()
+	requireNoHolds(t, f.p)
+}
+
+// A request released at its deadline to a lane that then refuses it waits
+// again; that second wait must end at once. Whether the first wait returns
+// through the release or through the deadline is the select's choice, so the
+// case is run repeatedly: with a shared timer every second round would hang.
+func TestOverflowWaitKeepsItsLimitAfterARefusedRelease(t *testing.T) {
+	for range 50 {
+		load := map[string]int64{"home": 1, "twin": 1}
+		h := &seatHolds{
+			inFlight: func(name string) int64 { return load[name] },
+			held:     map[string]int{},
+			claims:   map[string]int{},
+		}
+		w, ok := h.join("home", []seatLane{{"home", 1}, {"twin", 1}})
+		require.True(t, ok)
+		until := time.Now().Add(-time.Millisecond)
+		h.mu.Lock()
+		load["twin"] = 0
+		h.grantLocked()
+		h.mu.Unlock()
+
+		lane, outcome := h.wait(context.Background(), w, until)
+		require.Equal(t, "twin", lane)
+		require.Empty(t, outcome)
+
+		h.rejoin(w, "twin")
+		h.mu.Lock()
+		load["twin"] = 1 // the refused lane is of no use to w anyway
+		h.mu.Unlock()
+		done := make(chan [2]string, 1)
+		go func() {
+			lane, outcome := h.wait(context.Background(), w, until)
+			done <- [2]string{lane, outcome}
+		}()
+		select {
+		case got := <-done:
+			require.Equal(t, [2]string{"", overflowWaitTimeout}, got)
+		case <-time.After(5 * time.Second):
+			t.Fatal("the second wait has no end")
+		}
+		assert.Zero(t, h.active.Load())
+		assert.Empty(t, h.waiters)
+	}
+}
+
+func setPhase(t *testing.T, p *Proxy, name string, phase aiv1alpha2.ModelPhase) {
+	t.Helper()
+	m := &aiv1alpha2.Model{}
+	require.NoError(t, p.client.Get(context.Background(), client.ObjectKey{Name: name, Namespace: p.namespace}, m))
+	m.Status.Phase = phase
+	require.NoError(t, p.client.Status().Update(context.Background(), m))
+}
+
+func openBreaker(p *Proxy, name string) {
+	p.laneConfig.LaneBreakerThreshold = 1
+	b := p.lane(name)
+	b.mu.Lock()
+	b.open = true
+	b.mu.Unlock()
+}
+
+// The home lane dies while requests are held: its in-flight request ends and
+// frees the seat, which must not draw the held requests onto the dead lane.
+func TestOverflowWaitSkipsASourceThatStoppedServingWhileTheRequestWasHeld(t *testing.T) {
+	for name, tc := range map[string]struct {
+		fail   func(f *spillFixture)
+		reason string
+	}{
+		"not ready":    {func(f *spillFixture) { setPhase(t, f.p, "home", aiv1alpha2.ModelPhaseIdle) }, overflowSourceNotReady},
+		"breaker open": {func(f *spillFixture) { openBreaker(f.p, "home") }, overflowSourceBreakerOpen},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := waitFixture(t, "60s")
+			before := overflowCount("home", overflowRouteSkipped, tc.reason)
+			done := serveAsync(f.p, chatReq("home"))
+			waitHeld(t, f.p, "home", 1)
+			tc.fail(f)
+
+			f.p.decrementConnections("home")
+			require.Eventually(t, func() bool {
+				return overflowCount("home", overflowRouteSkipped, tc.reason) == before+1
+			}, 5*time.Second, time.Millisecond)
+			waitHeld(t, f.p, "home", 1)
+			f.p.decrementConnections("twin")
+
+			rec := answer(t, done)
+			require.Equal(t, http.StatusOK, rec.Code)
+			assert.Equal(t, "twin", rec.Header().Get(headerServedBy))
+			assertWaitedRoute(t, "home->twin", rec)
+			assert.Zero(t, f.served("home"))
+			requireNoHolds(t, f.p)
+		})
+	}
+}
+
+// With no other lane to wait for, a source that stopped serving gets the
+// request at once and answers it as it would one that was never held.
+func TestHoldForSeatLeavesADeadSourceToItsNormalPathWhenItIsTheOnlyLane(t *testing.T) {
+	f := waitFixture(t, "")
+	m := &aiv1alpha2.Model{}
+	require.NoError(t, f.p.client.Get(context.Background(), client.ObjectKey{Name: "home", Namespace: f.p.namespace}, m))
+	r := chatReq("home")
+	answered := make(chan bool, 1)
+	go func() {
+		answered <- f.p.holdForSeat(httptest.NewRecorder(), r, m, []seatLane{{"home", 1}}, time.Minute, []byte(`{}`), time.Now())
+	}()
+	waitHeld(t, f.p, "home", 1)
+	openBreaker(f.p, "home")
+
+	f.p.decrementConnections("home")
+
+	select {
+	case got := <-answered:
+		assert.False(t, got, "left for the source's normal path")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request stayed held")
+	}
+	seatClaimFrom(r.Context()).release()
+	requireNoHolds(t, f.p)
+}
+
+// A lane with an open breaker and a free seat: the hold starts on the target
+// alone and the request is served there.
+func TestOverflowWaitHoldsForTheTargetWhenTheSourceBreakerIsOpen(t *testing.T) {
+	f := newSpillFixture(t,
+		classModel("home", aiv1alpha2.ModelPhaseReady, 65536, 1, overflowWaitAnn("twin", "60s")),
+		classModel("twin", aiv1alpha2.ModelPhaseReady, 131072, 1, nil))
+	inFlight(f.p, "twin", 1)
+	openBreaker(f.p, "home")
+	done := serveAsync(f.p, chatReq("home"))
+	waitHeld(t, f.p, "home", 1)
+
+	f.p.decrementConnections("twin")
+
+	rec := answer(t, done)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "twin", rec.Header().Get(headerServedBy))
+	assertWaitedRoute(t, "home->twin", rec)
+	assert.Zero(t, f.served("home"))
+	requireNoHolds(t, f.p)
+}
+
+// Both lanes stop serving while a request is held. Once the last of them is
+// given up there is nothing to wait for: the hold ends at once, not at its
+// deadline, and the source's normal path answers.
+func TestHoldForSeatEndsWhenEveryLaneStoppedServing(t *testing.T) {
+	f := waitFixture(t, "")
+	m := &aiv1alpha2.Model{}
+	require.NoError(t, f.p.client.Get(context.Background(), client.ObjectKey{Name: "home", Namespace: f.p.namespace}, m))
+	r := chatReq("home")
+	before := heldCount(overflowWaitTimeout)
+	answered := make(chan bool, 1)
+	go func() {
+		answered <- f.p.holdForSeat(httptest.NewRecorder(), r, m, []seatLane{{"home", 1}, {"twin", 1}}, time.Minute, []byte(`{}`), time.Now())
+	}()
+	waitHeld(t, f.p, "home", 1)
+	openBreaker(f.p, "home")
+	skipped := overflowCount("home", overflowRouteSkipped, overflowSourceBreakerOpen)
+	f.p.decrementConnections("home")
+	require.Eventually(t, func() bool {
+		return overflowCount("home", overflowRouteSkipped, overflowSourceBreakerOpen) == skipped+1
+	}, 5*time.Second, time.Millisecond)
+	setPhase(t, f.p, "twin", aiv1alpha2.ModelPhaseIdle)
+
+	f.p.decrementConnections("twin")
+
+	select {
+	case got := <-answered:
+		assert.False(t, got, "left for the source's normal path")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request stayed held with no lane left")
+	}
+	assert.Equal(t, before+1, heldCount(overflowWaitTimeout))
+	assert.Empty(t, seatClaimFrom(r.Context()).lane, "no seat is claimed")
 	requireNoHolds(t, f.p)
 }

@@ -43,6 +43,11 @@ import (
 // least-loaded ledger (reservations.go) is not reused because it matches
 // placeholders by lane name only, expires them, and can be switched off.
 //
+// A dead lane gets nobody. A request released to a lane is served there only
+// if that lane is still Ready with its breaker closed, its own lane included;
+// otherwise it gives the seat back and waits for its other lanes, to the end
+// of the same wait.
+//
 // Requests that never ask for a seat are outside this: a caller that names
 // the target lane is forwarded to it at once, as before. Everything is
 // counted in this proxy replica.
@@ -264,6 +269,18 @@ func (h *seatHolds) rejoin(w *seatWaiter, lane string) {
 	h.grantLocked()
 }
 
+// hasOtherLane reports whether w may be served on a lane besides lane.
+func (h *seatHolds) hasOtherLane(w *seatWaiter, lane string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, l := range w.lanes {
+		if l.name != lane {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *seatHolds) dropClaimLocked(lane string) {
 	if h.claims[lane]--; h.claims[lane] <= 0 {
 		delete(h.claims, lane)
@@ -271,12 +288,19 @@ func (h *seatHolds) dropClaimLocked(lane string) {
 	h.active.Add(-1)
 }
 
-// wait blocks until w is released to a lane, the deadline passes or ctx ends.
-// A release that raced either of the last two wins, except that a caller who
+// wait blocks until w is released to a lane, until passes or ctx ends. A
+// release that raced either of the last two wins, except that a caller who
 // has gone gives the seat back. The outcome is empty for a release.
-func (h *seatHolds) wait(ctx context.Context, w *seatWaiter, deadline <-chan time.Time) (lane, outcome string) {
+//
+// until is a time, not a timer's channel: a request that is released at its
+// deadline to a lane that then cannot serve it waits again (rejoin), and a
+// timer that already fired would leave that second wait without an end.
+func (h *seatHolds) wait(ctx context.Context, w *seatWaiter, until time.Time) (lane, outcome string) {
 	recheck := time.NewTicker(overflowWaitRecheck)
 	defer recheck.Stop()
+	timer := time.NewTimer(time.Until(until))
+	defer timer.Stop()
+	deadline := timer.C
 	for {
 		select {
 		case lane = <-w.granted:
@@ -351,6 +375,38 @@ func (p *Proxy) overflowWaitLanes(ctx context.Context, m *aiv1alpha2.Model, targ
 	return lanes
 }
 
+// Why a held request released to its own lane is not served there
+// (sourceStayReason): the reason label of an overflowRouteSkipped whose target
+// is the source.
+const (
+	overflowSourceNotReady    = "source_not_ready"
+	overflowSourceBreakerOpen = "source_breaker_open"
+)
+
+// sourceStayReason is why m cannot serve a request now, or "": the check
+// detourStayReason makes of a target, for the lane the request came for. m
+// is read again because the caller's copy is as old as the hold.
+func (p *Proxy) sourceStayReason(ctx context.Context, m *aiv1alpha2.Model) string {
+	sm, err := p.getModel(ctx, m.Name)
+	if err != nil || sm == nil || sm.Status.Phase != aiv1alpha2.ModelPhaseReady {
+		return overflowSourceNotReady
+	}
+	if p.laneBreakerOpen(sm) {
+		return overflowSourceBreakerOpen
+	}
+	return ""
+}
+
+// laneBreakerOpen reports whether m's breaker is open. Like every check that
+// may be followed by a forward, it refreshes the lane's budget (prepareLane).
+func (p *Proxy) laneBreakerOpen(m *aiv1alpha2.Model) bool {
+	if p.laneConfig.LaneBreakerThreshold <= 0 {
+		return false
+	}
+	open, _, _ := p.prepareLane(m.Name, m.Annotations)
+	return open
+}
+
 // anySeat is the seat rule of a check that leaves seats out.
 func anySeat(*aiv1alpha2.Model) bool { return true }
 
@@ -385,19 +441,37 @@ func (p *Proxy) holdForSeat(w http.ResponseWriter, r *http.Request, m *aiv1alpha
 		return false
 	}
 	heldAt := time.Now()
-	deadline := time.NewTimer(maxWait)
-	defer deadline.Stop()
+	until := heldAt.Add(maxWait)
 
 	var lane, outcome string
 	for {
-		lane, outcome = holds.wait(ctx, waiter, deadline.C)
-		if lane == "" || lane == m.Name {
+		lane, outcome = holds.wait(ctx, waiter, until)
+		if lane == "" {
 			break
 		}
-		// The target was checked when the hold began; it may have left its
-		// card or opened its breaker since.
-		reason, _ := p.detourStayReason(ctx, m, lane, r.URL.Path, anySeat)
+		// Every lane was checked when the hold began; it may have left its
+		// card or opened its breaker since. That holds for m too: when m dies
+		// its in-flight request ends, and that freed seat must not draw the
+		// held requests onto it while another lane can still serve them.
+		var reason string
+		if lane == m.Name {
+			reason = p.sourceStayReason(ctx, m)
+		} else {
+			reason, _ = p.detourStayReason(ctx, m, lane, r.URL.Path, anySeat)
+		}
 		if reason == "" {
+			break
+		}
+		if !holds.hasOtherLane(waiter, lane) {
+			if lane == m.Name {
+				// m is all that is left: its normal path answers, with the
+				// error a request that was never held would get.
+				break
+			}
+			// Nothing is left to wait for; m was given up earlier.
+			overflowRouteTotal.WithLabelValues(m.Name, lane, overflowRouteSkipped, reason).Inc()
+			holds.claim(lane).release()
+			lane, outcome = "", overflowWaitTimeout
 			break
 		}
 		overflowRouteTotal.WithLabelValues(m.Name, lane, overflowRouteSkipped, reason).Inc()

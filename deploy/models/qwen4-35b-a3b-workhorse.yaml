@@ -182,7 +182,8 @@ metadata:
     # 11.4 s against 21.3 s, and no caller with more than 13.5 % of the
     # requests against 49 %. Kept by the owner. Must stay in git: Flux
     # removes a hand annotation within its 5 min interval. A held request
-    # gets no bytes: 60s is under the gateway's 180 s FlexInfer timeout.
+    # gets no bytes: 60s is far under the gateway's 1800 s timeout for this
+    # lane, but callers with their own shorter timeouts see it as latency.
     # Rollback: delete the annotation line and reconcile flexinfer-models.
     flexinfer.ai/overflow-wait: 60s
     flexinfer.ai/lane-first-byte-budget: 600s
