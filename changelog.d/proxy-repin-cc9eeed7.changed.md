@@ -1,0 +1,1 @@
+The k3s proxy pin moves to the master `cc9eeed7` build (`sha256:4bcf6f57…`, tag `20261230-141447`); the controller pin is unchanged. This is the roll that makes the overflow and hold fixes (!1640) live: a lane with `flexinfer.ai/overflow-to` whose breaker is open is served by its target instead of a 503, and held requests are no longer released to a lane that stopped serving.

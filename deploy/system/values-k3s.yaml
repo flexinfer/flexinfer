@@ -825,7 +825,44 @@ proxy:
     # in flight on the old pod are not checked by any test here.
     # Rollback = the badb630f digest
     # sha256:08335698e9d0181b4a5b0269742f5d3c5310e8bec55f3e8a4a5c672f033fb0c8.
-    digest: "sha256:ed7de250d3b1beec89b3280d9b142c21a2eb42ed5c49ba3373fb1727522a7d5d"
+    # 2026-12-30 (in place of the ff3b64bf pin): master cc9eeed7 (tag
+    # 20261230-141447, master pipeline 46436: proxy_test, race_test,
+    # govulncheck, publish and trivy_scan_proxy green, 0 HIGH/CRITICAL).
+    # Proxy only; the controller pin does not move. Since ff3b64bf the
+    # proxy's dependency tree changed in two source files, both in
+    # internal/proxy and both from one merge request; go.mod, the proxy's
+    # Dockerfile and the chart did not change:
+    #   !1640 (overflow and hold fixes), three faults on the path of a lane
+    #   with flexinfer.ai/overflow-to:
+    #   - A lane whose breaker is open counts as full, so its requests go
+    #     to a target that can take them. They were refused with 503
+    #     lane_unresponsive while the target sat idle.
+    #   - A request held under flexinfer.ai/overflow-wait is served on a
+    #     lane, its own included, only if that lane is still Ready with its
+    #     breaker closed when a seat frees. A lane that died used to draw
+    #     its held requests onto itself as its seat freed.
+    #   - A request released at its deadline to a target that then refuses
+    #     it keeps the wait's limit; it could wait with no end but its own
+    #     lane freeing or the caller leaving.
+    # Live read 2026-12-30 (35 Models): one lane carries overflow-to and
+    # overflow-wait: 60s (the 5930k workhorse, gate KT-OVERFLOW-WAIT passed
+    # 2026-12-30), so these paths are in use from the first request. What
+    # changes for that lane's callers: with its breaker open they are served
+    # by the overflow target under that target's lane (header
+    # X-FlexInfer-Overflow-Route: <source>-><target>) instead of a 503. The
+    # overflow counter gains the reasons source_not_ready and
+    # source_breaker_open on outcome `skipped`. Lanes without overflow-to
+    # are not on these paths.
+    # Proven by unit tests only (each new test fails without its fix; the
+    # overflow and hold tests pass under the race detector). Not run
+    # against a live lane: the live check is a restart of the workhorse
+    # lane with requests held, which is the owner's window.
+    # The roll restarts the proxy pod once (maxSurge: the new pod starts
+    # first); a job in progress is claimed again by the new pod. Requests
+    # in flight or held on the old pod are not checked by any test here.
+    # Rollback = the ff3b64bf digest
+    # sha256:ed7de250d3b1beec89b3280d9b142c21a2eb42ed5c49ba3373fb1727522a7d5d.
+    digest: "sha256:4bcf6f57e5f33475f9216c021086cead07595b07c24171e2191897cfffe74de3"
     pullPolicy: Always
   service:
     type: ClusterIP
