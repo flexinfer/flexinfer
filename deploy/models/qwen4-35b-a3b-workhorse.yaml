@@ -174,14 +174,16 @@ metadata:
     # 7-day replay of the incumbent's traffic had two requests at once 1.64 %
     # of the time, some callers in bursts. Needs prerequisite (5).
     flexinfer.ai/overflow-to: qwen4-35b-a3b-xtx
-    # KT-OVERFLOW-WAIT on arm (validation row proxy-overflow-wait-2026-12-29):
-    # a request that finds this lane and the XTX tenant both full is held in
+    # A request that finds this lane and the XTX tenant both full is held in
     # the proxy for up to 60 s, oldest first, and served on whichever frees
     # a seat first, instead of queueing here while a later arrival takes the
-    # other card. Set in git because Flux removes a hand annotation within
-    # its 5 min interval (2026-12-30). A held request gets no bytes: 60s is
-    # under the gateway's 180 s FlexInfer timeout. Removed again by reverting
-    # this change unless the gate passes and the owner keeps it.
+    # other card. Gate KT-OVERFLOW-WAIT passed 2026-12-30 (validation row
+    # proxy-overflow-wait-2026-12-29): at 8 callers time to first token p95
+    # 11.4 s against 21.3 s, and no caller with more than 13.5 % of the
+    # requests against 49 %. Kept by the owner. Must stay in git: Flux
+    # removes a hand annotation within its 5 min interval. A held request
+    # gets no bytes: 60s is under the gateway's 180 s FlexInfer timeout.
+    # Rollback: delete the annotation line and reconcile flexinfer-models.
     flexinfer.ai/overflow-wait: 60s
     flexinfer.ai/lane-first-byte-budget: 600s
 spec:

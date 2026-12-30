@@ -1,0 +1,1 @@
+The 5930k workhorse lane holds a request that finds it and its overflow lane both full for up to 60 s and serves it on whichever frees a seat first (`flexinfer.ai/overflow-wait: 60s`), so callers in a burst are served in arrival order. Gate KT-OVERFLOW-WAIT passed 2026-12-30.
