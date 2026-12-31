@@ -276,17 +276,32 @@ fi
 pulse_has_sink() {
     awk -F'\t' -v name="$1" '$2 == name { found = 1 } END { exit !found }'
 }
+# Succeeds when $1 is one of the sinks Sunshine creates for its clients.
+is_sunshine_sink() {
+    case "$1" in
+        sink-sunshine-stereo|sink-sunshine-surround51|sink-sunshine-surround71) return 0 ;;
+        *) return 1 ;;
+    esac
+}
 # <<< sunshine-audio helpers
 
-# Make Sunshine's sink the session default once Sunshine has created it, so a
-# game that opens the default device plays into the stream. Best-effort:
-# Sunshine creates its sinks when the first client connects and makes the one
-# that client asked for the default itself, so on a host nobody has connected
-# to yet this times out and only says so.
+# Make one of Sunshine's sinks the session default once Sunshine has created
+# them, so a game that opens the default device plays into the stream.
+# Best-effort: Sunshine creates its sinks when the first client connects and
+# makes the one matching that client's channel count the default itself, and
+# it records from that one. So a default that is already one of Sunshine's
+# sinks is left alone: moving it to another layout's sink would send the game
+# to a sink Sunshine is not recording. On a host nobody has connected to yet
+# this times out and only says so.
 select_sunshine_audio_sink() {
-    local sink_name
+    local sink_name current
     for _ in $(seq 1 60); do
-        for sink_name in sink-sunshine-surround51 sink-sunshine-stereo sink-sunshine-surround71; do
+        current="$(as_gamer pactl get-default-sink 2>/dev/null || true)"
+        if is_sunshine_sink "$current"; then
+            echo "Sunshine audio sink already selected: ${current}"
+            return 0
+        fi
+        for sink_name in sink-sunshine-stereo sink-sunshine-surround51 sink-sunshine-surround71; do
             if as_gamer pactl list short sinks 2>/dev/null | pulse_has_sink "$sink_name" &&
                 as_gamer pactl set-default-sink "$sink_name" >/dev/null 2>&1; then
                 echo "selected Sunshine audio sink: ${sink_name}"
@@ -336,6 +351,24 @@ set_sunshine_conf() {
     rm -f "$tmp"
 }
 
+# Remove an audio_sink line that names one of Sunshine's own virtual sinks
+# (sink-sunshine-stereo, -surround51, -surround71). Sunshine makes the sink
+# matching the client's channel count the default, so games play into that
+# one, but with audio_sink set it records from the named sink whatever the
+# client asked for: a conf pinned to the 5.1 sink streams silence to every
+# stereo client. An audio_sink naming any other device is the operator's
+# choice and stays. Prints the removed value.
+drop_sunshine_virtual_sink_pin() {
+    local pinned tmp
+    pinned="$(sed -n -E 's/^[[:space:]]*audio_sink[[:space:]]*=[[:space:]]*(sink-sunshine-[A-Za-z0-9]+)[[:space:]]*$/\1/p' "$SUNSHINE_CONF" | tail -n 1)"
+    [ -n "$pinned" ] || return 0
+    tmp="$(mktemp)"
+    grep -vE '^[[:space:]]*audio_sink[[:space:]]*=[[:space:]]*sink-sunshine-[A-Za-z0-9]+[[:space:]]*$' "$SUNSHINE_CONF" > "$tmp" || true
+    cat "$tmp" > "$SUNSHINE_CONF"
+    rm -f "$tmp"
+    printf '%s\n' "$pinned"
+}
+
 # Origins the web UI is opened from. Sunshine 2026.516 and later refuse the
 # web UI's state-changing calls (entering a pairing PIN, saving settings,
 # setting the password) from any origin that is not localhost unless it is
@@ -375,6 +408,11 @@ set_sunshine_conf encoder vaapi
 set_sunshine_conf capture wlr
 set_sunshine_conf file_state "${SUNSHINE_STATE_DIR}/sunshine_state.json"
 set_sunshine_conf file_apps "$SUNSHINE_APPS"
+# Audio: let Sunshine record from the sink it selects for each client.
+UNPINNED_SINK="$(drop_sunshine_virtual_sink_pin)"
+if [ -n "$UNPINNED_SINK" ]; then
+    echo "removed audio_sink = ${UNPINNED_SINK} from $(basename "$SUNSHINE_CONF"): Sunshine records from the sink it selects per client"
+fi
 WEBUI_ORIGINS="$(sunshine_webui_origins)"
 if [ -n "$WEBUI_ORIGINS" ]; then
     # Sunshine builds before 2026.516 do not know the key and ignore it.

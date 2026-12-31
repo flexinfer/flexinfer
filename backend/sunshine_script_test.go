@@ -184,6 +184,133 @@ hostname() {
 
 // The launch script must name the encoder and the web UI origins on every
 // start, and must bring the audio session manager up after PipeWire.
+// A saved audio_sink that names one of Sunshine's own virtual sinks makes
+// Sunshine record from that sink while games play into the sink matching the
+// client's channel count: a conf pinned to the 5.1 sink streamed silence to a
+// stereo client. The launch script removes that pin and nothing else.
+func TestSunshineConfDropsVirtualSinkPin(t *testing.T) {
+	for _, tc := range []struct {
+		name, saved, want, out string
+	}{
+		{
+			name:  "pinned to the 5.1 sink",
+			saved: "audio_sink = sink-sunshine-surround51\nstream_audio = enabled\nupnp = disabled\n",
+			want:  "stream_audio = enabled\nupnp = disabled\n",
+			out:   "sink-sunshine-surround51",
+		},
+		{
+			name:  "pinned to the stereo sink, odd spacing",
+			saved: "upnp = disabled\n  audio_sink=sink-sunshine-stereo  \n",
+			want:  "upnp = disabled\n",
+			out:   "sink-sunshine-stereo",
+		},
+		{
+			name:  "a real device stays",
+			saved: "audio_sink = alsa_output.pci-0000_03_00.1.hdmi-stereo\nupnp = disabled\n",
+			want:  "audio_sink = alsa_output.pci-0000_03_00.1.hdmi-stereo\nupnp = disabled\n",
+		},
+		{
+			name:  "virtual_sink and other keys stay",
+			saved: "virtual_sink = sink-sunshine-stereo\nencoder = vaapi\n",
+			want:  "virtual_sink = sink-sunshine-stereo\nencoder = vaapi\n",
+		},
+		{name: "empty conf", saved: "", want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conf := filepath.Join(t.TempDir(), "sunshine.conf")
+			if err := os.WriteFile(conf, []byte(tc.saved), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out := runSunshineConfHelpers(t, conf, "drop_sunshine_virtual_sink_pin\ndrop_sunshine_virtual_sink_pin")
+			got, err := os.ReadFile(conf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Errorf("sunshine.conf after the drop:\n%q\nwant:\n%q", got, tc.want)
+			}
+			if strings.TrimSpace(out) != tc.out {
+				t.Errorf("printed %q, want %q (and nothing on the second run)", strings.TrimSpace(out), tc.out)
+			}
+		})
+	}
+	script, err := os.ReadFile("../build/sunshine-headless.sh")
+	if err != nil {
+		t.Fatalf("read sunshine-headless.sh: %v", err)
+	}
+	text := string(script)
+	after := text[strings.Index(text, "# <<< sunshine-conf helpers"):]
+	drop := strings.Index(after, `"$(drop_sunshine_virtual_sink_pin)"`)
+	start := strings.Index(after, `sunshine "$SUNSHINE_CONF" &`)
+	if drop < 0 || start < 0 || drop > start {
+		t.Fatalf("sunshine-headless.sh must drop the virtual-sink pin before it starts Sunshine (offsets %d, %d)", drop, start)
+	}
+}
+
+// The sink helper must leave a default that is already one of Sunshine's
+// sinks alone: Sunshine records from the sink it made the default for the
+// connected client, and moving the default to another layout's sink sends the
+// game somewhere Sunshine is not recording.
+func TestSunshineSelectAudioSinkKeepsSunshinesChoice(t *testing.T) {
+	script, err := os.ReadFile("../build/sunshine-headless.sh")
+	if err != nil {
+		t.Fatalf("read sunshine-headless.sh: %v", err)
+	}
+	text := string(script)
+	const begin, end = "# >>> sunshine-audio helpers", "# <<< sunshine-audio helpers"
+	i, j := strings.Index(text, begin), strings.Index(text, end)
+	fnStart := strings.Index(text, "select_sunshine_audio_sink() {")
+	fnEnd := strings.Index(text[fnStart:], "\n}\n")
+	if i < 0 || j < i || fnStart < 0 || fnEnd < 0 {
+		t.Fatal("sunshine-headless.sh is missing the audio helpers or select_sunshine_audio_sink")
+	}
+	fn := text[fnStart : fnStart+fnEnd+3]
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	sinks := "263\tsink-sunshine-stereo\tPipeWire\tfloat32le 2ch 48000Hz\tRUNNING\n" +
+		"265\tsink-sunshine-surround51\tPipeWire\tfloat32le 6ch 48000Hz\tIDLE\n"
+	for _, tc := range []struct {
+		name, current, sinks, wantOut, wantSet string
+	}{
+		{"default already Sunshine's stereo sink", "sink-sunshine-stereo", sinks, "Sunshine audio sink already selected: sink-sunshine-stereo", ""},
+		{"default already Sunshine's 5.1 sink", "sink-sunshine-surround51", sinks, "Sunshine audio sink already selected: sink-sunshine-surround51", ""},
+		{"default is something else", "auto_null", sinks, "selected Sunshine audio sink: sink-sunshine-stereo", "sink-sunshine-stereo"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setFile := filepath.Join(t.TempDir(), "set")
+			// pactl stand-in: answers the three calls the helper makes.
+			prog := "set -uo pipefail\n" + text[i:j] + "\n" + fn + `
+seq() { echo 1; }
+sleep() { :; }
+as_gamer() {
+    shift
+    case "$1" in
+        get-default-sink) printf '%s\n' "$CURRENT" ;;
+        list) printf '%s' "$SINKS" ;;
+        set-default-sink) printf '%s' "$2" > "$SET_FILE" ;;
+    esac
+}
+select_sunshine_audio_sink
+`
+			cmd := exec.Command(bash, "-c", prog)
+			cmd.Env = append(os.Environ(), "CURRENT="+tc.current, "SINKS="+tc.sinks, "SET_FILE="+setFile)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("select_sunshine_audio_sink failed: %v\n%s", err, out)
+			}
+			if strings.TrimSpace(string(out)) != tc.wantOut {
+				t.Errorf("output %q, want %q", strings.TrimSpace(string(out)), tc.wantOut)
+			}
+			set, _ := os.ReadFile(setFile)
+			if string(set) != tc.wantSet {
+				t.Errorf("set-default-sink got %q, want %q", set, tc.wantSet)
+			}
+		})
+	}
+}
+
 func TestSunshineHeadlessSetsHostKeysOnEveryStart(t *testing.T) {
 	script, err := os.ReadFile("../build/sunshine-headless.sh")
 	if err != nil {
