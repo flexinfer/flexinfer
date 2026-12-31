@@ -205,10 +205,96 @@ func TestSunshineHeadlessSetsHostKeysOnEveryStart(t *testing.T) {
 			t.Fatalf("sunshine-headless.sh does not run %q after defining the helpers", want)
 		}
 	}
-	pipewire := strings.Index(text, "as_gamer pipewire >")
-	pulse := strings.Index(text, "as_gamer pipewire-pulse >")
-	wireplumber := strings.Index(text, "as_gamer wireplumber >")
+	pipewire := strings.Index(text, "as_gamer_audio pipewire >")
+	pulse := strings.Index(text, "as_gamer_audio pipewire-pulse >")
+	wireplumber := strings.Index(text, "as_gamer_audio wireplumber >")
 	if pipewire < 0 || pulse < pipewire || wireplumber < pulse {
 		t.Fatalf("audio stack must start pipewire, pipewire-pulse, wireplumber in that order (offsets %d, %d, %d)", pipewire, pulse, wireplumber)
+	}
+}
+
+// The audio-sink check must match a sink by its whole name in pactl's list.
+// The lookup it replaced read wpctl's status text and took the saved-default
+// line ("0. Audio/Sink  <name>") for a sink before Sunshine had created any.
+func TestSunshinePulseHasSinkMatchesWholeNames(t *testing.T) {
+	script, err := os.ReadFile("../build/sunshine-headless.sh")
+	if err != nil {
+		t.Fatalf("read sunshine-headless.sh: %v", err)
+	}
+	text := string(script)
+	const begin, end = "# >>> sunshine-audio helpers", "# <<< sunshine-audio helpers"
+	i, j := strings.Index(text, begin), strings.Index(text, end)
+	if i < 0 || j < i {
+		t.Fatalf("sunshine-headless.sh is missing the %q ... %q block", begin, end)
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	sinks := "52\tauto_null\tPipeWire\tfloat32le 2ch 48000Hz\tSUSPENDED\n" +
+		"134\tsink-sunshine-surround51\tPipeWire\tfloat32le 6ch 48000Hz\tRUNNING\n" +
+		"104\tsink-sunshine-surround71\tPipeWire\tfloat32le 8ch 48000Hz\tSUSPENDED\n"
+	for _, tc := range []struct {
+		name, list string
+		want       bool
+	}{
+		{"sink-sunshine-surround51", sinks, true},
+		{"sink-sunshine-surround71", sinks, true},
+		{"sink-sunshine-stereo", sinks, false},
+		// A prefix of a longer name, an index and an empty list are not a match.
+		{"sink-sunshine-surround5", sinks, false},
+		{"134", sinks, false},
+		{"sink-sunshine-surround51", "", false},
+	} {
+		prog := "set -euo pipefail\n" + text[i:j] + "\nif pulse_has_sink \"$1\"; then echo yes; else echo no; fi\n"
+		cmd := exec.Command(bash, "-c", prog, "bash", tc.name)
+		cmd.Stdin = strings.NewReader(tc.list)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("pulse_has_sink %q failed: %v\n%s", tc.name, err, out)
+		}
+		if got := strings.TrimSpace(string(out)) == "yes"; got != tc.want {
+			t.Errorf("pulse_has_sink %q = %v, want %v (output %q)", tc.name, got, tc.want, out)
+		}
+	}
+	if strings.Contains(text, "as_gamer wpctl") {
+		t.Error("sunshine-headless.sh still selects the sink by a wpctl id")
+	}
+}
+
+// A restarted container keeps /tmp: the launch script has to clear the last
+// session's sockets before it starts anything that waits for a new one, and
+// the audio daemons have to start through the helper that raises their
+// realtime limit.
+func TestSunshineHeadlessClearsStaleSessionSocketsFirst(t *testing.T) {
+	script, err := os.ReadFile("../build/sunshine-headless.sh")
+	if err != nil {
+		t.Fatalf("read sunshine-headless.sh: %v", err)
+	}
+	text := string(script)
+	clear := strings.Index(text, `rm -rf "${XDG_RUNTIME_DIR}"/wayland-*`)
+	if clear < 0 {
+		t.Fatal("sunshine-headless.sh does not clear stale session sockets")
+	}
+	for _, first := range []string{
+		"as_gamer dbus-daemon --session",
+		"as_gamer_audio pipewire >",
+		`as_gamer sway -c "$SWAY_CONFIG"`,
+	} {
+		at := strings.Index(text, first)
+		if at < 0 {
+			t.Fatalf("sunshine-headless.sh no longer runs %q", first)
+		}
+		if at < clear {
+			t.Errorf("%q starts before the stale sockets are cleared", first)
+		}
+	}
+	for _, stale := range []string{`"${XDG_RUNTIME_DIR}"/sway-ipc.*.sock`, `"${XDG_RUNTIME_DIR}"/pipewire-*`, `"${XDG_RUNTIME_DIR}/pulse"`, "/tmp/.X0-lock"} {
+		if !strings.Contains(text, stale) {
+			t.Errorf("stale-socket cleanup does not cover %s", stale)
+		}
+	}
+	if !strings.Contains(text, `ulimit -r "$GAMING_AUDIO_RTPRIO"`) {
+		t.Error("as_gamer_audio does not raise RLIMIT_RTPRIO")
 	}
 }

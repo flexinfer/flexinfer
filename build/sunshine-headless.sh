@@ -106,6 +106,20 @@ fi
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/xdg-runtime}"
 mkdir -p "$XDG_RUNTIME_DIR"
 chown "$GAMING_USER:$GAMING_GID" "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+# A container restart, or a supervised restart of this script, keeps /tmp, so
+# the previous session's sockets are still here. Left in place, the wait loops
+# below find the old PipeWire and Wayland sockets and return at once, sway
+# takes the next free display name, and Sunshine starts against a dead
+# compositor with no display and no encoder (seen 2026-12-31 after a
+# `docker restart`). Nothing of this session exists yet, so anything found
+# here is stale.
+rm -rf "${XDG_RUNTIME_DIR}"/wayland-* "${XDG_RUNTIME_DIR}"/sway-ipc.*.sock \
+    "${XDG_RUNTIME_DIR}"/pipewire-* "${XDG_RUNTIME_DIR}/pulse" "${XDG_RUNTIME_DIR}/bus"
+# Same for Xwayland's display lock: steam-app.sh below assumes DISPLAY=:0, and
+# a lock left by the previous session can push the new Xwayland to :1.
+if ! pgrep -x Xwayland >/dev/null 2>&1; then
+    rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
+fi
 # Headless renders the virtual display; libinput is required for Moonlight
 # controller/keyboard/mouse events that Sunshine injects through uinput.
 export WLR_BACKENDS="${WLR_BACKENDS:-headless,libinput}"
@@ -122,8 +136,9 @@ GAMING_FPS="${GAMING_FPS:-60}"
 # Match the headless output to each connecting Moonlight client (e.g. a Mac on a
 # 3440x1440 21:9 ultrawide) instead of a single fixed mode: Sunshine exports the
 # client's requested WIDTH/HEIGHT/FPS into a global_prep_cmd, which resizes the
-# sway output on stream start and reverts to GAMING_RES on end (see below). The
-# ${GAMING_RES}@${GAMING_FPS} values above stay the pre-connection/desktop base.
+# sway output when the client launches an app and reverts to GAMING_RES when
+# the app is quit (see below). The ${GAMING_RES}@${GAMING_FPS} values above
+# stay the pre-connection/desktop base.
 # Set GAMING_DYNAMIC_RESOLUTION=false to pin the base mode for every client.
 GAMING_DYNAMIC_RESOLUTION="${GAMING_DYNAMIC_RESOLUTION:-true}"
 
@@ -191,6 +206,31 @@ SWAY_CONFIG="${XDG_RUNTIME_DIR}/sway.config"
 } > "$SWAY_CONFIG"
 chown "$GAMING_USER:$GAMING_GID" "$SWAY_CONFIG"
 
+# Run one audio daemon as the session user with room to schedule its data
+# threads realtime. PipeWire asks for SCHED_FIFO; with no RealtimeKit in the
+# container it can only get it through RLIMIT_RTPRIO, which is 0 by default,
+# so it logs "Realtime scheduling disabled" and runs the graph at ordinary
+# priority. On 2026-12-31 that showed as buffer errors on the game's and
+# Sunshine's audio streams under a 4K session. Raising the limits is
+# best-effort (it needs CAP_SYS_RESOURCE) and applies to that daemon only.
+# GAMING_AUDIO_RTPRIO=0 keeps the default limits. Call it in the background
+# only: it changes the calling shell's limits and then replaces it.
+GAMING_AUDIO_RTPRIO="${GAMING_AUDIO_RTPRIO:-20}"
+as_gamer_audio() {
+    case "$GAMING_AUDIO_RTPRIO" in
+        ''|0|*[!0-9]*) ;;
+        *)
+            ulimit -r "$GAMING_AUDIO_RTPRIO" 2>/dev/null ||
+                echo "warning: could not raise RLIMIT_RTPRIO for $1; it runs without realtime scheduling" >&2
+            # Nice down to -11, which PipeWire also asks for.
+            ulimit -e 31 2>/dev/null || true
+            ;;
+    esac
+    exec setpriv --reuid "$GAMING_UID" --regid "$GAMING_GID" \
+        --groups "$SESSION_SUPPLEMENTARY_GIDS" \
+        env "${GAMER_ENV[@]}" "$@"
+}
+
 cleanup() {
     [ -n "${SUNSHINE_PID:-}" ] && kill "$SUNSHINE_PID" 2>/dev/null || true
     [ -n "${SWAY_PID:-}" ] && kill "$SWAY_PID" 2>/dev/null || true
@@ -207,53 +247,55 @@ as_gamer dbus-daemon --session --address="unix:path=$XDG_RUNTIME_DIR/bus" --fork
 # Start the audio stack in order. WirePlumber is the session manager: started
 # before PipeWire's sockets exist it exits, and without it nothing links a
 # game's audio stream to Sunshine's sink (video streams, the game is silent).
-as_gamer pipewire >"${XDG_RUNTIME_DIR}/pipewire.log" 2>&1 &
+as_gamer_audio pipewire >"${XDG_RUNTIME_DIR}/pipewire.log" 2>&1 &
 PIPEWIRE_PID=$!
 for _ in $(seq 1 50); do
     [ -S "${XDG_RUNTIME_DIR}/pipewire-0" ] && break
     sleep 0.1
 done
-as_gamer pipewire-pulse >"${XDG_RUNTIME_DIR}/pipewire-pulse.log" 2>&1 &
+as_gamer_audio pipewire-pulse >"${XDG_RUNTIME_DIR}/pipewire-pulse.log" 2>&1 &
 PIPEWIRE_PULSE_PID=$!
 for _ in $(seq 1 50); do
     [ -S "${XDG_RUNTIME_DIR}/pulse/native" ] && break
     sleep 0.1
 done
-as_gamer wireplumber >"${XDG_RUNTIME_DIR}/wireplumber.log" 2>&1 &
+as_gamer_audio wireplumber >"${XDG_RUNTIME_DIR}/wireplumber.log" 2>&1 &
 WIREPLUMBER_PID=$!
 sleep 1
 if ! kill -0 "$WIREPLUMBER_PID" 2>/dev/null; then
     echo "warning: wireplumber exited early; game audio may not reach the stream (see ${XDG_RUNTIME_DIR}/wireplumber.log)" >&2
 fi
 
+# >>> sunshine-audio helpers (exercised by backend/sunshine_script_test.go)
+# Succeeds when `pactl list short sinks` on stdin has a sink whose name is
+# exactly $1. The earlier lookup read `wpctl status` and took the first
+# "<number>." on any line naming the sink; before Sunshine has created its
+# sinks the only such line is the saved default under Settings
+# ("0. Audio/Sink  <name>"), so it ran `wpctl set-default 0`, which fails and
+# prints wpctl's usage, on every poll.
+pulse_has_sink() {
+    awk -F'\t' -v name="$1" '$2 == name { found = 1 } END { exit !found }'
+}
+# <<< sunshine-audio helpers
+
 # Make Sunshine's sink the session default once Sunshine has created it, so a
-# game that opens the default device plays into the stream. Best-effort.
+# game that opens the default device plays into the stream. Best-effort:
+# Sunshine creates its sinks when the first client connects and makes the one
+# that client asked for the default itself, so on a host nobody has connected
+# to yet this times out and only says so.
 select_sunshine_audio_sink() {
-    local sink_name sink_id
+    local sink_name
     for _ in $(seq 1 60); do
         for sink_name in sink-sunshine-surround51 sink-sunshine-stereo sink-sunshine-surround71; do
-            sink_id="$(
-                as_gamer wpctl status 2>/dev/null | awk -v name="$sink_name" '
-                    $0 ~ name {
-                        for (i = 1; i <= NF; i++) {
-                            if ($i ~ /^[0-9]+\.$/) {
-                                sub(/\.$/, "", $i)
-                                print $i
-                                exit
-                            }
-                        }
-                    }
-                '
-            )"
-            if [ -n "$sink_id" ] && as_gamer wpctl set-default "$sink_id" 2>/dev/null; then
-                as_gamer pactl set-default-sink "$sink_name" 2>/dev/null || true
+            if as_gamer pactl list short sinks 2>/dev/null | pulse_has_sink "$sink_name" &&
+                as_gamer pactl set-default-sink "$sink_name" >/dev/null 2>&1; then
                 echo "selected Sunshine audio sink: ${sink_name}"
                 return 0
             fi
         done
         sleep 0.5
     done
-    echo "warning: no Sunshine audio sink became available" >&2
+    echo "note: Sunshine has not created its audio sinks yet; it does so, and selects one, when the first client connects" >&2
     return 1
 }
 
@@ -342,11 +384,14 @@ fi
 # Per-client resolution: match the headless sway output to whatever the
 # Moonlight client requests (a Mac on a 3440x1440 21:9 ultrawide, a 1080p TV, a
 # 1280x800 Steam Deck) so no client is letter/pillar-boxed. Sunshine runs this
-# helper as a global_prep_cmd, exporting SUNSHINE_CLIENT_WIDTH/HEIGHT/FPS on
-# stream start ("do") and again on stream end ("undo", reverting to the base
-# mode). The helper is regenerated every start so script updates ship with the
-# image, and is best-effort — a failed resize leaves the client on the base mode
-# rather than aborting the stream.
+# helper as a global_prep_cmd, exporting SUNSHINE_CLIENT_WIDTH/HEIGHT/FPS when
+# a client launches an app ("do") and again when the app is quit ("undo",
+# reverting to the base mode). Sunshine runs neither when a client disconnects
+# or resumes a running app, so a client that reconnects at another resolution
+# keeps the mode of the launch until the app is quit from Moonlight (see the
+# runbook). The helper is regenerated every start so script updates ship with
+# the image, and is best-effort — a failed resize leaves the client on the base
+# mode rather than aborting the stream.
 RESIZE_HELPER="${SUNSHINE_STATE_DIR}/sunshine-resize.sh"
 if [ "$GAMING_DYNAMIC_RESOLUTION" = "true" ]; then
     {
