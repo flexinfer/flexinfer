@@ -1,0 +1,1 @@
+Gaming launch script: remove a saved `audio_sink` that pins Sunshine's recording to one of its own virtual sinks (a stereo client heard nothing while the game played into the stereo sink), and stop the sink helper from moving the default off the sink Sunshine selected.
