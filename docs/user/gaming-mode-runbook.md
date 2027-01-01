@@ -184,19 +184,30 @@ The headless `sway` output has no physical panel, so it presents whatever mode
 we tell it. Two mechanisms set that mode:
 
 1. **Base mode** — `GAMING_RESOLUTION` × `GAMING_FPS` on the gaming runtime
-   profile env (`deploy/system/values-k3s.yaml`). This is the pre-connection /
-   desktop mode. On `cblevins-7900xtx` it is `3440x1440` @ `120` — native for
-   the operator's **LG 34" 21:9 ultrawide (3440×1440)** driven from a Mac.
+   profile env (`deploy/system/values-k3s.yaml`). This is the mode the session
+   starts in, before any client launches an app. On `cblevins-7900xtx` it is
+   `3440x1440` @ `120` — native for the operator's **LG 34" 21:9 ultrawide (3440×1440)** driven from a Mac.
 2. **Per-client override** — `sunshine-headless.sh` writes a Sunshine
    `global_prep_cmd` (the `sunshine-resize.sh` helper on the gaming volume) that
    resizes the `sway` output to the **connecting client's** requested
-   width/height/fps when the client launches an app, then reverts to the base
-   mode when the app is quit. So a 3440×1440 Mac, a 1920×1080 TV, and a 1280×800 Steam Deck each get a
-   pixel-matched stream with no per-client server config. Set
-   `GAMING_DYNAMIC_RESOLUTION=false` to pin the base mode for every client.
+   width/height/fps when the client launches an app. So a 3440×1440 Mac, a
+   1920×1080 TV, and a 1280×800 Steam Deck each get a pixel-matched stream with
+   no per-client server config. Set `GAMING_DYNAMIC_RESOLUTION=false` to pin the
+   base mode for every client.
+
+   `GAMING_RESOLUTION_ON_QUIT` on the same profile env sets what happens when
+   the app is quit:
+
+   | Value | On quit |
+   |-------|---------|
+   | `keep` (default) | The output stays at the last client's mode until the next launch. Steam and a running game outlive the quit, and a game that sees the display shrink can save the smaller resolution. |
+   | `base` | The output reverts to `GAMING_RESOLUTION` × `GAMING_FPS`. |
+
+   Any other value behaves as `keep`.
 
    The helper is best-effort: an invalid or out-of-range client mode (caps at
-   3840×2160) leaves the client on the base mode rather than aborting the stream.
+   3840×2160) leaves the output at its current mode rather than aborting the
+   stream.
    Verify inside the runtime pod after a client connects:
    ```bash
    swaymsg -t get_outputs | grep -A2 HEADLESS-1   # current_mode should match the client
@@ -305,10 +316,10 @@ Scraped by the existing `flexinfer-runtime` PodMonitor (`/metrics` on the api po
 | Node won't warm the new primary after freeing the card | Election prefers the higher-priority incumbent; raise the intended primary's `gpu.priority` above it (it must also be `litellm.enabled: true` + `minReplicas ≥ 1`). |
 | Controller crashlooping `gamingsessions ... is forbidden` | Chart ClusterRole missing `gamingsessions` — add to `charts/flexinfer/templates/rbac.yaml` (the `ai.flexinfer` rule). A new CRD needs both `config/rbac/role.yaml` and the chart ClusterRole. |
 | Moonlight can't reach the node | The gaming runtime profile needs `hostNetwork: true` + `gaming: true`; NodePort's 30000–32767 range cannot serve Moonlight's fixed ports. Ensure no other process holds 47984/47989/47990/48010 on the host. |
-| Stream is letterboxed / pillarboxed / blurry on the ultrawide | The host output did not match the client. Confirm `swaymsg -t get_outputs` shows `HEADLESS-1` at the client's mode after connect; if it is stuck on the base mode, check the runtime pod log for `[sunshine-resize]` warnings (missing sway socket, out-of-range mode), that `GAMING_DYNAMIC_RESOLUTION` is not `false`, and that Moonlight is set to a real 3440×1440 (not "native/auto" scaling a 16:9 mode). |
+| Stream is letterboxed / pillarboxed / blurry on the ultrawide | The host output did not match the client. Confirm `swaymsg -t get_outputs` shows `HEADLESS-1` at the client's mode after connect; if it is stuck on the base mode or an earlier client's mode, check the runtime pod log for `[sunshine-resize]` warnings (missing sway socket, out-of-range mode), that `GAMING_DYNAMIC_RESOLUTION` is not `false`, and that Moonlight is set to a real 3440×1440 (not "native/auto" scaling a 16:9 mode). |
 | Web UI shows "Missing CSRF token" when entering the pairing PIN or saving settings | Sunshine 2026.516 and later accept changes only from listed origins. The launch script lists the node's name, its `.local` name and its IPv4 addresses; a browser that reached the UI by any other name is refused. Use one of those, or set `GAMING_WEBUI_ORIGINS` on the profile env and restart the session. The pod log names the refused origin. |
 | Sunshine starts with no display and no encoder after the container or the launch script restarts | Sockets of the previous session were still in `$XDG_RUNTIME_DIR`, so the script took the old Wayland socket for the new compositor. The launch script now clears them (and Xwayland's `:0` lock) before it starts anything; on an image without that fix, recreate the container instead of restarting it. |
-| Game audio stutters every so often, video is fine | Open, first seen 2026-12-31 on a 4K stream. PipeWire in the session ran without realtime scheduling (`Realtime scheduling disabled` in `$XDG_RUNTIME_DIR/pipewire.log`) and `pw-top` counted errors on the game's and Sunshine's streams. The launch script now raises `RLIMIT_RTPRIO` for the audio daemons (`GAMING_AUDIO_RTPRIO`, default 20, 0 to turn off); check `ps -eLo cls,rtprio,comm` shows `FF` for `pw-data-loop`. That change has not been proven against the stutter. Do not force a large graph quantum to hide it: Sunshine sends 5 ms audio packets and a 21 ms quantum delivers them in bursts. Sunshine's own `setpriority failed` warnings are a second lead: it expects RealtimeKit, which the container does not run. |
+| Game audio stutters every so often, video is fine | Open, first seen 2026-12-31 on a 4K stream. PipeWire in the session ran without realtime scheduling (`Realtime scheduling disabled` in `$XDG_RUNTIME_DIR/pipewire.log`) and `pw-top` counted errors on the game's and Sunshine's streams. The launch script now raises `RLIMIT_RTPRIO` for the audio daemons (`GAMING_AUDIO_RTPRIO`, default 20, 0 to turn off); check `ps -eLo cls,rtprio,comm` shows `FF` for `pw-data-loop`. That change has not been proven against the stutter. Do not force a large graph quantum to hide it: Sunshine sends 5 ms audio packets and a 21 ms quantum delivers them in bursts. Sunshine's own `setpriority failed` warnings were a second lead: it asks for nice -10 and -15 for its capture, encode and audio threads after it has dropped its capabilities, so every request was refused. The launch script now raises `RLIMIT_NICE` for Sunshine (`GAMING_SUNSHINE_NICE_LIMIT`, default 35, 0 to turn off); check the container log no longer prints `setpriority failed` and `ps -eLo ni,comm` shows negative values for Sunshine's threads. Not proven against the stutter either. |
 | A stereo client hears nothing while a 5.1 client hears the game (or the reverse) | `sunshine.conf` had `audio_sink` set to one of Sunshine's own sinks (`sink-sunshine-surround51` on this host since July 2026). Sunshine makes the sink matching the client's channel count the default, so the game plays there, but records from the `audio_sink` one. Seen 2026-12-31: Sunshine logged `Setting default sink to: [sink-sunshine-stereo]` then `Found default monitor by name: sink-sunshine-surround51.monitor`, and the game's stream was stalled. The launch script now removes such a line on every start and says so. On a running session, `pactl move-source-output <id> <default sink>.monitor` moves Sunshine's recording until the next connect. |
 | Stream has video but no game audio | WirePlumber is not running in the session, so nothing links the game's audio to Sunshine's sink. The launch script starts PipeWire, then pipewire-pulse, then WirePlumber, and logs each to `$XDG_RUNTIME_DIR/{pipewire,pipewire-pulse,wireplumber}.log` in the runtime pod; a `wireplumber exited early` warning in the pod log is the sign. |
 | Moonlight video connects but controller/keyboard/mouse input does nothing | Sway must run with `WLR_BACKENDS=headless,libinput`, must not set `WLR_LIBINPUT_NO_DEVICES`, `gamer` must be in the host gids that own `/dev/input/event*`, and the gaming profile must mount `/dev/input`, `/dev/uinput`, and `/run/udev`. Verify with `swaymsg -t get_inputs` inside the runtime pod; it should include Sunshine passthrough devices after a client connects. |
