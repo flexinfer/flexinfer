@@ -1,0 +1,1 @@
+Gaming launch script: quitting a stream app no longer reverts the display to the base mode, which made a game still running save the smaller resolution (`GAMING_RESOLUTION_ON_QUIT=base` restores the revert), and Steam started from the Sunshine app list now gets the session's device groups, so it can open Sunshine's virtual gamepads.

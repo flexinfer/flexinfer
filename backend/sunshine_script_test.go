@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -423,5 +424,155 @@ func TestSunshineHeadlessClearsStaleSessionSocketsFirst(t *testing.T) {
 	}
 	if !strings.Contains(text, `ulimit -r "$GAMING_AUDIO_RTPRIO"`) {
 		t.Error("as_gamer_audio does not raise RLIMIT_RTPRIO")
+	}
+}
+
+// sunshineScriptSection returns the launch script from begin through the
+// first end that follows it.
+func sunshineScriptSection(t *testing.T, begin, end string) string {
+	t.Helper()
+	script, err := os.ReadFile("../build/sunshine-headless.sh")
+	if err != nil {
+		t.Fatalf("read sunshine-headless.sh: %v", err)
+	}
+	text := string(script)
+	i := strings.Index(text, begin)
+	if i < 0 {
+		t.Fatalf("sunshine-headless.sh is missing %q", begin)
+	}
+	j := strings.Index(text[i:], end)
+	if j < 0 {
+		t.Fatalf("sunshine-headless.sh is missing %q after %q", end, begin)
+	}
+	return text[i : i+j+len(end)]
+}
+
+// writeArgRecorder puts a stand-in for a command on dir that appends its
+// arguments, one line per call, to the returned file.
+func writeArgRecorder(t *testing.T, dir, name string) string {
+	t.Helper()
+	record := filepath.Join(dir, name+".args")
+	stub := "#!/bin/bash\necho \"$*\" >> '" + record + "'\n"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return record
+}
+
+// Quitting the Sunshine app must not shrink the display under a game that is
+// still running, unless GAMING_RESOLUTION_ON_QUIT=base asks for the revert.
+func TestSunshineResizeHelperOnQuit(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	gen := sunshineScriptSection(t, `GAMING_RES="${GAMING_RESOLUTION:-`, "|| GAMING_RESOLUTION_ON_QUIT=keep\n") +
+		sunshineScriptSection(t, `RESIZE_HELPER="${SUNSHINE_STATE_DIR}/sunshine-resize.sh"`, `chmod +x "$RESIZE_HELPER"`) + "\nfi\n"
+	const (
+		clientMode = "output HEADLESS-1 mode --custom 3840x2160@60Hz"
+		baseMode   = "output HEADLESS-1 mode --custom 1920x1080@60Hz"
+		keepLog    = "[sunshine-resize] app quit; keeping current mode on HEADLESS-1"
+		baseLog    = "[sunshine-resize] set HEADLESS-1 -> 1920x1080@60Hz"
+	)
+	for _, tc := range []struct {
+		name, onQuit, wantLog string
+		wantModes             []string
+	}{
+		{"default keeps the client's mode", "", keepLog, []string{clientMode}},
+		{"keep", "keep", keepLog, []string{clientMode}},
+		{"an unknown value keeps", `no"pe`, keepLog, []string{clientMode}},
+		{"base reverts", "base", baseLog, []string{clientMode, baseMode}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// A short path: unix socket names are limited to about 100 bytes.
+			dir, err := os.MkdirTemp("", "fx")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			sock, err := net.Listen("unix", filepath.Join(dir, "sway-ipc.0.1.sock"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = sock.Close() }()
+			record := writeArgRecorder(t, dir, "swaymsg")
+			env := append(os.Environ(),
+				"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"SUNSHINE_STATE_DIR="+dir, "XDG_RUNTIME_DIR="+dir,
+				"GAMING_RESOLUTION=", "GAMING_FPS=", "GAMING_DYNAMIC_RESOLUTION=",
+				"GAMING_RESOLUTION_ON_QUIT="+tc.onQuit,
+				"SUNSHINE_CLIENT_WIDTH=3840", "SUNSHINE_CLIENT_HEIGHT=2160", "SUNSHINE_CLIENT_FPS=60")
+			run := func(args ...string) string {
+				t.Helper()
+				cmd := exec.Command(bash, args...)
+				cmd.Env = env
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("%q failed: %v\n%s", args, err, out)
+				}
+				return strings.TrimSpace(string(out))
+			}
+			run("-c", "set -euo pipefail\n"+gen)
+			helper := filepath.Join(dir, "sunshine-resize.sh")
+			run(helper)
+			if got := run(helper, "--undo"); got != tc.wantLog {
+				t.Errorf("undo logged %q, want %q", got, tc.wantLog)
+			}
+			raw, err := os.ReadFile(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := strings.Split(strings.TrimSpace(string(raw)), "\n")
+			if len(calls) != len(tc.wantModes) {
+				t.Fatalf("swaymsg calls = %q, want modes %q", calls, tc.wantModes)
+			}
+			for i, want := range tc.wantModes {
+				if !strings.HasSuffix(calls[i], want) {
+					t.Errorf("swaymsg call %d = %q, want suffix %q", i, calls[i], want)
+				}
+			}
+		})
+	}
+}
+
+// Steam started from the Sunshine app list needs the session's explicit group
+// list: --init-groups drops the host device gids, and with them the access to
+// Sunshine's virtual gamepads.
+func TestSunshineSteamAppKeepsSessionGroups(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	dir := t.TempDir()
+	record := writeArgRecorder(t, dir, "setpriv")
+	gen := "set -euo pipefail\nGAMER_ENV=(HOME=/home/x USER=gamer)\n" +
+		sunshineScriptSection(t, `STEAM_APP_SH="${SUNSHINE_STATE_DIR}/steam-app.sh"`, `chmod +x "$STEAM_APP_SH"`) + "\nfi\n"
+	env := append(os.Environ(),
+		"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"SUNSHINE_STATE_DIR="+dir, "STEAM_BIN=/usr/games/steam",
+		"GAMING_USER=gamer", "GAMING_UID=1000", "GAMING_GID=1001",
+		"SESSION_SUPPLEMENTARY_GIDS=1001,44,992")
+	wrapper := filepath.Join(dir, "steam-app.sh")
+	for _, args := range [][]string{{"-c", gen}, {wrapper}} {
+		cmd := exec.Command(bash, args...)
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%q failed: %v\n%s", args, err, out)
+		}
+	}
+	text, err := os.ReadFile(wrapper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(text), "--init-groups") {
+		t.Errorf("steam-app.sh still uses --init-groups:\n%s", text)
+	}
+	got, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "--reuid 1000 --regid 1001 --groups 1001,44,992 env HOME=/home/x USER=gamer DISPLAY=:0 /usr/games/steam steam://open/bigpicture"
+	if strings.TrimSpace(string(got)) != want {
+		t.Errorf("setpriv args = %q, want %q", strings.TrimSpace(string(got)), want)
 	}
 }
