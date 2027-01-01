@@ -242,7 +242,7 @@ func TestSunshineConfDropsVirtualSinkPin(t *testing.T) {
 	text := string(script)
 	after := text[strings.Index(text, "# <<< sunshine-conf helpers"):]
 	drop := strings.Index(after, `"$(drop_sunshine_virtual_sink_pin)"`)
-	start := strings.Index(after, `sunshine "$SUNSHINE_CONF" &`)
+	start := strings.Index(after, `sunshine "$SUNSHINE_CONF"`+"\n) &")
 	if drop < 0 || start < 0 || drop > start {
 		t.Fatalf("sunshine-headless.sh must drop the virtual-sink pin before it starts Sunshine (offsets %d, %d)", drop, start)
 	}
@@ -530,6 +530,88 @@ func TestSunshineResizeHelperOnQuit(t *testing.T) {
 				if !strings.HasSuffix(calls[i], want) {
 					t.Errorf("swaymsg call %d = %q, want suffix %q", i, calls[i], want)
 				}
+			}
+		})
+	}
+}
+
+// A fresh sunshine.conf has no global_prep_cmd line. Wiring the resize helper
+// must add one instead of ending the script on grep's "no match" exit status.
+func TestSunshineResizeHelperWiresIntoAFreshConf(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	gen := sunshineScriptSection(t, `GAMING_RES="${GAMING_RESOLUTION:-`, "|| GAMING_RESOLUTION_ON_QUIT=keep\n") +
+		sunshineScriptSection(t, `RESIZE_HELPER="${SUNSHINE_STATE_DIR}/sunshine-resize.sh"`, `--undo\"}]" >> "$SUNSHINE_CONF"`) + "\n    fi\nfi\n"
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "sunshine.conf")
+	if err := os.WriteFile(conf, []byte("origin_web_ui_allowed = lan\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bash, "-c", "set -euo pipefail\n"+gen)
+	cmd.Env = append(os.Environ(), "SUNSHINE_STATE_DIR="+dir, "SUNSHINE_CONF="+conf,
+		"GAMING_RESOLUTION=", "GAMING_FPS=", "GAMING_DYNAMIC_RESOLUTION=", "GAMING_RESOLUTION_ON_QUIT=")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("wiring the helper into a fresh conf failed: %v\n%s", err, out)
+	}
+	raw, err := os.ReadFile(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper := filepath.Join(dir, "sunshine-resize.sh")
+	want := `global_prep_cmd = [{"do":"` + helper + `","undo":"` + helper + ` --undo"}]`
+	if got := string(raw); !strings.Contains(got, want) || !strings.Contains(got, "origin_web_ui_allowed = lan") {
+		t.Errorf("sunshine.conf = %q, want the kept line and %q", got, want)
+	}
+}
+
+// Sunshine's own thread-priority requests need RLIMIT_NICE raised before it
+// starts. The limit must be set in Sunshine's subshell only, 0 must leave the
+// default alone, and a refused raise must not stop Sunshine from starting.
+// ulimit is a stand-in here: RLIMIT_NICE exists on Linux only.
+func TestSunshineStartRaisesNiceLimit(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	start := sunshineScriptSection(t, `GAMING_SUNSHINE_NICE_LIMIT="${GAMING_SUNSHINE_NICE_LIMIT:-`, "\n) &\n")
+	for _, tc := range []struct {
+		name, limit string
+		refuse      bool
+		want        string
+	}{
+		{"default", "", false, "ulimit -e 35\nsunshine started"},
+		{"a chosen limit", "30", false, "ulimit -e 30\nsunshine started"},
+		{"0 keeps the default limit", "0", false, "sunshine started"},
+		{"not a number keeps the default limit", "high", false, "sunshine started"},
+		{"a refused raise still starts", "", true,
+			"ulimit -e 35\nwarning: could not raise RLIMIT_NICE; Sunshine's threads run at ordinary priority\nsunshine started"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			stub := "#!/bin/bash\necho 'sunshine started'\n"
+			if err := os.WriteFile(filepath.Join(dir, "sunshine"), []byte(stub), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			rc := "0"
+			if tc.refuse {
+				rc = "1"
+			}
+			script := "set -euo pipefail\nulimit() { LIMIT_SET=1; echo \"ulimit $*\"; return " + rc + "; }\n" + start +
+				"wait $!\n[ -z \"${LIMIT_SET:-}\" ] || echo 'the limit was set in the script shell'\n"
+			cmd := exec.Command(bash, "-c", script)
+			cmd.Env = append(os.Environ(),
+				"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"XDG_RUNTIME_DIR="+dir, "SUNSHINE_HOME="+dir, "SUNSHINE_CONFIG_HOME="+dir,
+				"SUNSHINE_DATA_HOME="+dir, "SUNSHINE_CONF="+filepath.Join(dir, "sunshine.conf"),
+				"GAMING_SUNSHINE_NICE_LIMIT="+tc.limit)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("start section failed: %v\n%s", err, out)
+			}
+			if got := strings.TrimSpace(string(out)); got != tc.want {
+				t.Errorf("start section printed %q, want %q", got, tc.want)
 			}
 		})
 	}

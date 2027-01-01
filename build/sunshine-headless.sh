@@ -508,7 +508,9 @@ RESIZE_BODY
     # writes an empty `[{"do":"","undo":""}]` line whenever settings are saved
     # via the web UI, so a plain "does a global_prep_cmd line exist" guard would
     # wrongly skip wiring on a persisted conf — key off the actual "do" value.
-    existing_do=$(grep -oE '"do":"[^"]*"' "$SUNSHINE_CONF" 2>/dev/null | head -1 | sed 's/^"do":"//; s/"$//')
+    # "|| true": with no such line (a fresh conf) grep exits 1, and under
+    # "set -o pipefail" the failed assignment would end this script.
+    existing_do=$(grep -oE '"do":"[^"]*"' "$SUNSHINE_CONF" 2>/dev/null | head -1 | sed 's/^"do":"//; s/"$//' || true)
     if [ -z "$existing_do" ] || [ "$existing_do" = "$RESIZE_HELPER" ]; then
         sed -i -E '/^[[:space:]]*global_prep_cmd/d' "$SUNSHINE_CONF"
         echo "global_prep_cmd = [{\"do\":\"${RESIZE_HELPER}\",\"undo\":\"${RESIZE_HELPER} --undo\"}]" >> "$SUNSHINE_CONF"
@@ -554,11 +556,29 @@ EOF
     fi
 fi
 
-env PULSE_SERVER="unix:${XDG_RUNTIME_DIR}/pulse/native" \
-    HOME="$SUNSHINE_HOME" \
-    XDG_CONFIG_HOME="$SUNSHINE_CONFIG_HOME" \
-    XDG_DATA_HOME="$SUNSHINE_DATA_HOME" \
-    sunshine "$SUNSHINE_CONF" &
+# Sunshine asks for a higher scheduling priority for its capture, encode and
+# audio threads (nice -10 and -15), but only after it has dropped its
+# capabilities, so every request failed with "setpriority failed ...
+# Permission denied" and the stream competed with other work on the host at
+# ordinary priority. RLIMIT_NICE allows a lower nice value without the
+# capability: a limit of L allows nice down to 20-L. Raising it is best-effort
+# (it needs CAP_SYS_RESOURCE) and is done in a subshell, so it applies to
+# Sunshine only. GAMING_SUNSHINE_NICE_LIMIT=0 keeps the default limit.
+GAMING_SUNSHINE_NICE_LIMIT="${GAMING_SUNSHINE_NICE_LIMIT:-35}"
+(
+    case "$GAMING_SUNSHINE_NICE_LIMIT" in
+        ''|0|*[!0-9]*) ;;
+        *)
+            ulimit -e "$GAMING_SUNSHINE_NICE_LIMIT" 2>/dev/null ||
+                echo "warning: could not raise RLIMIT_NICE; Sunshine's threads run at ordinary priority" >&2
+            ;;
+    esac
+    exec env PULSE_SERVER="unix:${XDG_RUNTIME_DIR}/pulse/native" \
+        HOME="$SUNSHINE_HOME" \
+        XDG_CONFIG_HOME="$SUNSHINE_CONFIG_HOME" \
+        XDG_DATA_HOME="$SUNSHINE_DATA_HOME" \
+        sunshine "$SUNSHINE_CONF"
+) &
 SUNSHINE_PID=$!
 (select_sunshine_audio_sink || true) &
 wait "$SUNSHINE_PID"
