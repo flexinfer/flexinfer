@@ -582,6 +582,110 @@ EOF
     fi
 fi
 
+# ── Retro app (emulation frontend) ────────────────────────────────────────────
+# A second couch app beside Steam Big Picture: an emulation frontend (ES-DE, or
+# RetroDECK, which wraps it) started in the gamer session. The image does not
+# have to carry one: the entry appears only when a frontend is found, so this
+# whole section does nothing on a host without one.
+#   GAMING_RETRO=auto|off     off never adds the app (default auto)
+#   GAMING_RETRO_CMD=...      the frontend command, when the search below is
+#                             not wanted (split on spaces)
+#   GAMING_EMULATION_DIR=...  the library (default ${GAMING_STATE_DIR}/emulation)
+# apps.json is written once and then belongs to the owner (the Sunshine web UI
+# edits it), so the app is merged into the existing file by name and never
+# replaces or reorders what is there. Deleting the entry in the web UI brings
+# it back on the next start; GAMING_RETRO=off is how to keep it out.
+# >>> sunshine-apps helpers (exercised by backend/sunshine_script_test.go)
+# retro_frontend_cmd prints the command that starts the emulation frontend,
+# or nothing when there is none. First match wins: the operator's command, a
+# RetroDECK Flatpak installed for the gamer or system-wide, an ES-DE install
+# baked into the image, an ES-DE AppImage dropped into the library.
+retro_frontend_cmd() {
+    local home="${GAMER_HOME:-}" dir="${GAMING_EMULATION_DIR:-}" image
+    if [ -n "${GAMING_RETRO_CMD:-}" ]; then
+        echo "$GAMING_RETRO_CMD"
+        return 0
+    fi
+    if command -v flatpak >/dev/null 2>&1 &&
+        { [ -d "${home}/.local/share/flatpak/app/net.retrodeck.retrodeck" ] ||
+            [ -d /var/lib/flatpak/app/net.retrodeck.retrodeck ]; }; then
+        echo "flatpak run net.retrodeck.retrodeck"
+        return 0
+    fi
+    if [ -x /opt/emulation/es-de/AppRun ]; then
+        echo /opt/emulation/es-de/AppRun
+        return 0
+    fi
+    for image in "$dir"/ES-DE*.AppImage; do
+        if [ -x "$image" ]; then
+            # Run extracted: the container has no FUSE device for the mount.
+            echo "env APPIMAGE_EXTRACT_AND_RUN=1 $image"
+            return 0
+        fi
+    done
+    return 0
+}
+
+# ensure_sunshine_app NAME COMMAND [IMAGE] adds a detached app to apps.json
+# unless one of that name is already there. An apps.json that does not parse
+# is left exactly as it is.
+ensure_sunshine_app() {
+    local name="$1" cmd="$2" image="${3:-}" tmp="${SUNSHINE_APPS}.new"
+    [ -f "$SUNSHINE_APPS" ] || return 0
+    if ! command -v jq >/dev/null 2>&1 || ! jq -e . "$SUNSHINE_APPS" >/dev/null 2>&1; then
+        echo "warning: could not read ${SUNSHINE_APPS}; app '${name}' not added" >&2
+        return 0
+    fi
+    if jq -e --arg n "$name" '(.apps // []) | any(.name == $n)' "$SUNSHINE_APPS" >/dev/null; then
+        return 0
+    fi
+    if jq --arg n "$name" --arg c "$cmd" --arg i "$image" \
+        '.apps = ((.apps // []) + [{name: $n, detached: [$c]} + (if $i == "" then {} else {"image-path": $i} end)])' \
+        "$SUNSHINE_APPS" > "$tmp" && cat "$tmp" > "$SUNSHINE_APPS"; then
+        echo "added Sunshine app: ${name}"
+    else
+        echo "warning: could not add app '${name}' to ${SUNSHINE_APPS}" >&2
+    fi
+    rm -f "$tmp"
+}
+# <<< sunshine-apps helpers
+
+GAMING_EMULATION_DIR="${GAMING_EMULATION_DIR:-${GAMING_STATE_DIR}/emulation}"
+RETRO_APP_SH="${SUNSHINE_STATE_DIR}/retro-app.sh"
+RETRO_CMD=""
+case "$(printf '%s' "${GAMING_RETRO:-auto}" | tr '[:upper:]' '[:lower:]')" in
+    off|false|no|0|disabled) ;;
+    *) RETRO_CMD="$(retro_frontend_cmd)" ;;
+esac
+if [ -n "$RETRO_CMD" ]; then
+    # The library tree every frontend here expects (ES-DE's layout). Created
+    # once, owned by the gamer; the owner's own game and BIOS files go in it.
+    for sub in roms bios saves states; do
+        [ -d "${GAMING_EMULATION_DIR}/${sub}" ] ||
+            install -d -o "$GAMING_UID" -g "$GAMING_GID" "${GAMING_EMULATION_DIR}/${sub}" ||
+            echo "warning: could not create ${GAMING_EMULATION_DIR}/${sub}" >&2
+    done
+    # A library on its own disk arrives as a bind mount whose root the
+    # container runtime created as root. The frontend keeps its own folders
+    # beside roms/, so the root itself goes to the gamer; its contents are the
+    # owner's and are not touched.
+    [ "$(stat -c %u "$GAMING_EMULATION_DIR" 2>/dev/null || true)" = "$GAMING_UID" ] ||
+        chown "${GAMING_UID}:${GAMING_GID}" "$GAMING_EMULATION_DIR" ||
+        echo "warning: ${GAMING_EMULATION_DIR} is not writable by ${GAMING_USER:-the gamer}" >&2
+    # Same re-entry as steam-app.sh: the session's uid, gid and group list, so
+    # the frontend and every emulator it starts can open Sunshine's gamepads.
+    {
+        echo "#!/bin/bash"
+        echo "exec setpriv --reuid ${GAMING_UID} --regid ${GAMING_GID} \\"
+        echo "  --groups ${SESSION_SUPPLEMENTARY_GIDS} \\"
+        echo "  env ${GAMER_ENV[*]} DISPLAY=:0 FLEXINFER_EMULATION_DIR=${GAMING_EMULATION_DIR} \\"
+        echo "  ${RETRO_CMD}"
+    } > "$RETRO_APP_SH"
+    chmod +x "$RETRO_APP_SH"
+    ensure_sunshine_app "Retro" "$RETRO_APP_SH"
+    echo "retro frontend: ${RETRO_CMD} (library ${GAMING_EMULATION_DIR})"
+fi
+
 # Sunshine asks for a higher scheduling priority for its capture, encode and
 # audio threads (nice -10 and -15), but only after it has dropped its
 # capabilities, so every request failed with "setpriority failed ...

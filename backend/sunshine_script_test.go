@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"encoding/json"
 	"net"
 	"os"
 	"os/exec"
@@ -693,5 +694,181 @@ func TestSunshineSteamAppKeepsSessionGroups(t *testing.T) {
 	want := "--reuid 1000 --regid 1001 --groups 1001,44,992 env HOME=/home/x USER=gamer DISPLAY=:0 /usr/games/steam steam://open/bigpicture"
 	if strings.TrimSpace(string(got)) != want {
 		t.Errorf("setpriv args = %q, want %q", strings.TrimSpace(string(got)), want)
+	}
+}
+
+// runRetroSection runs the launch script's Retro app section (helpers through
+// the closing fi) against a state dir, with a stand-in for setpriv on PATH.
+func runRetroSection(t *testing.T, state string, env ...string) string {
+	t.Helper()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq not available")
+	}
+	prog := "set -euo pipefail\nGAMER_ENV=(HOME=/home/x USER=gamer)\n" +
+		"GAMING_UID=$(id -u); GAMING_GID=$(id -g)\nSUNSHINE_APPS=\"${SUNSHINE_STATE_DIR}/apps.json\"\n" +
+		sunshineScriptSection(t, "# >>> sunshine-apps helpers", `echo "retro frontend: ${RETRO_CMD} (library ${GAMING_EMULATION_DIR})"`) + "\nfi\n"
+	cmd := exec.Command(bash, "-c", prog)
+	cmd.Env = append(append(os.Environ(),
+		"SUNSHINE_STATE_DIR="+filepath.Join(state, "sunshine"), "GAMING_STATE_DIR="+state,
+		"GAMER_HOME="+filepath.Join(state, "home"), "SESSION_SUPPLEMENTARY_GIDS=1001,44,992"), env...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("retro section failed: %v\n%s", err, out)
+	}
+	return string(out)
+}
+
+// appNames returns the app names in an apps.json, in file order.
+func appNames(t *testing.T, path string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Apps []struct {
+			Name string `json:"name"`
+		} `json:"apps"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("apps.json does not parse: %v\n%s", err, raw)
+	}
+	names := make([]string, 0, len(doc.Apps))
+	for _, a := range doc.Apps {
+		names = append(names, a.Name)
+	}
+	return names
+}
+
+// The Retro app joins an apps.json the owner may have edited: it is appended
+// by name, the owner's entries keep their place, a second start adds nothing,
+// and the wrapper re-enters the session with the session's own groups.
+func TestSunshineRetroAppMergesIntoExistingApps(t *testing.T) {
+	state := t.TempDir()
+	sun := filepath.Join(state, "sunshine")
+	if err := os.MkdirAll(sun, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	apps := filepath.Join(sun, "apps.json")
+	const owned = `{ "env": {}, "apps": [ { "name": "Desktop", "image-path": "desktop" }, { "name": "My Game", "cmd": "mygame --fullscreen" }, { "name": "Steam Big Picture", "detached": ["/x/steam-app.sh"] } ] }`
+	if err := os.WriteFile(apps, []byte(owned), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := runRetroSection(t, state, "GAMING_RETRO_CMD=/opt/emulation/es-de/AppRun --no-splash")
+	if !strings.Contains(out, "added Sunshine app: Retro") {
+		t.Errorf("first start did not report adding the app:\n%s", out)
+	}
+	want := []string{"Desktop", "My Game", "Steam Big Picture", "Retro"}
+	if got := appNames(t, apps); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("apps = %v, want %v", got, want)
+	}
+	first, _ := os.ReadFile(apps)
+	if !strings.Contains(string(first), `"mygame --fullscreen"`) {
+		t.Errorf("the owner's entry was changed:\n%s", first)
+	}
+	wrapper, err := os.ReadFile(filepath.Join(sun, "retro-app.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{
+		"--groups 1001,44,992", "HOME=/home/x USER=gamer DISPLAY=:0",
+		"FLEXINFER_EMULATION_DIR=" + filepath.Join(state, "emulation"),
+		"/opt/emulation/es-de/AppRun --no-splash",
+	} {
+		if !strings.Contains(string(wrapper), part) {
+			t.Errorf("retro-app.sh is missing %q:\n%s", part, wrapper)
+		}
+	}
+	if strings.Contains(string(wrapper), "--init-groups") {
+		t.Errorf("retro-app.sh uses --init-groups:\n%s", wrapper)
+	}
+	for _, sub := range []string{"roms", "bios", "saves", "states"} {
+		if info, err := os.Stat(filepath.Join(state, "emulation", sub)); err != nil || !info.IsDir() {
+			t.Errorf("library folder %s was not created", sub)
+		}
+	}
+	if out := runRetroSection(t, state, "GAMING_RETRO_CMD=/opt/emulation/es-de/AppRun --no-splash"); strings.Contains(out, "added Sunshine app") {
+		t.Errorf("second start added the app again:\n%s", out)
+	}
+	if second, _ := os.ReadFile(apps); string(second) != string(first) {
+		t.Errorf("second start rewrote apps.json:\n%s", second)
+	}
+}
+
+// With no frontend on the host, or with GAMING_RETRO=off, the section leaves
+// the state dir exactly as it found it.
+func TestSunshineRetroAppIsInertWithoutAFrontend(t *testing.T) {
+	const owned = `{ "env": {}, "apps": [ { "name": "Desktop" } ] }`
+	for _, env := range [][]string{
+		{"PATH=/usr/bin:/bin"}, // no flatpak, no /opt/emulation, empty library
+		{"GAMING_RETRO=off", "GAMING_RETRO_CMD=/opt/emulation/es-de/AppRun"},
+		{"GAMING_RETRO=OFF", "GAMING_RETRO_CMD=/opt/emulation/es-de/AppRun"},
+	} {
+		state := t.TempDir()
+		sun := filepath.Join(state, "sunshine")
+		if err := os.MkdirAll(sun, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		apps := filepath.Join(sun, "apps.json")
+		if err := os.WriteFile(apps, []byte(owned), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat("/opt/emulation/es-de/AppRun"); err == nil {
+			t.Skip("this machine has a baked ES-DE")
+		}
+		out := runRetroSection(t, state, env...)
+		if got, _ := os.ReadFile(apps); string(got) != owned {
+			t.Errorf("%v: apps.json changed:\n%s", env, got)
+		}
+		for _, p := range []string{filepath.Join(sun, "retro-app.sh"), filepath.Join(state, "emulation")} {
+			if _, err := os.Stat(p); err == nil {
+				t.Errorf("%v: %s was created", env, p)
+			}
+		}
+		if strings.Contains(out, "retro frontend:") {
+			t.Errorf("%v: a frontend was reported:\n%s", env, out)
+		}
+	}
+}
+
+// An ES-DE AppImage dropped into the library is found only when it can run,
+// and is started extracted because the container has no FUSE device. An
+// apps.json that does not parse is never rewritten.
+func TestSunshineRetroFrontendSearchAndBrokenApps(t *testing.T) {
+	state := t.TempDir()
+	sun, lib := filepath.Join(state, "sunshine"), filepath.Join(state, "emulation")
+	for _, d := range []string{sun, lib} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apps := filepath.Join(sun, "apps.json")
+	const broken = `{ "apps": [ { "name": "Desktop" }, `
+	if err := os.WriteFile(apps, []byte(broken), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	image := filepath.Join(lib, "ES-DE_x64.AppImage")
+	if err := os.WriteFile(image, []byte("#!/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out := runRetroSection(t, state, "PATH=/usr/bin:/bin"); strings.Contains(out, "retro frontend:") {
+		t.Errorf("an AppImage without the execute bit was used:\n%s", out)
+	}
+	if err := os.Chmod(image, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := runRetroSection(t, state, "PATH=/usr/bin:/bin")
+	if !strings.Contains(out, "retro frontend: env APPIMAGE_EXTRACT_AND_RUN=1 "+image) {
+		t.Errorf("the library AppImage was not picked up:\n%s", out)
+	}
+	if !strings.Contains(out, "app 'Retro' not added") {
+		t.Errorf("no warning for the unreadable apps.json:\n%s", out)
+	}
+	if got, _ := os.ReadFile(apps); string(got) != broken {
+		t.Errorf("a broken apps.json was rewritten:\n%s", got)
 	}
 }
