@@ -268,6 +268,34 @@ Install games from the Steam UI over the stream. For Windows titles enable
 Proton: Steam → Settings → Compatibility → "Enable Steam Play for all other
 titles". `steamcmd` is also in the image for scripted/depot installs.
 
+## Retro app (emulation frontend)
+
+A second couch app, "Retro", appears in Moonlight beside "Steam Big Picture"
+when the host has an emulation frontend. The launch script looks for one on
+every start, in this order:
+
+1. `GAMING_RETRO_CMD`, when the operator sets it.
+2. A RetroDECK Flatpak (`net.retrodeck.retrodeck`) installed for the gamer or
+   system-wide.
+3. ES-DE baked into the image at `/opt/emulation/es-de/AppRun`.
+4. An executable `ES-DE*.AppImage` in the library folder.
+
+The current gaming images carry none of these, so nothing changes until one
+is installed. `GAMING_RETRO=off` keeps the app out even when one is found.
+
+The library lives on the persistent gaming volume at
+`${GAMING_STATE_DIR}/emulation` (`GAMING_EMULATION_DIR` overrides it), with
+`roms/`, `bios/`, `saves/` and `states/` created on the first start that finds
+a frontend. Game, BIOS and firmware files are the owner's own; nothing here
+downloads them. To keep the library on another disk, bind-mount that folder
+at the same path; the launch script hands the mount's root to the gamer and
+leaves its contents alone.
+
+The app is merged into the existing `apps.json` by name. Entries added in the
+Sunshine web UI keep their place, and an `apps.json` that does not parse is
+left untouched with a warning in the log. Removing "Retro" in the web UI does
+not stick: it returns on the next start unless `GAMING_RETRO=off` is set.
+
 ## Revert to inference
 
 ```bash
