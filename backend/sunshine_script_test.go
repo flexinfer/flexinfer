@@ -328,6 +328,8 @@ func TestSunshineHeadlessSetsHostKeysOnEveryStart(t *testing.T) {
 		"set_sunshine_conf capture wlr",
 		`set_sunshine_conf adapter_name "$GAMING_RENDER_NODE"`,
 		`set_sunshine_conf csrf_allowed_origins "$WEBUI_ORIGINS"`,
+		`set_sunshine_conf vaapi_strict_rc_buffer "$(sunshine_switch "${GAMING_VAAPI_STRICT_RC_BUFFER:-}" enabled)"`,
+		`set_sunshine_conf upnp "$(sunshine_switch "${GAMING_UPNP:-}" disabled)"`,
 	} {
 		if !strings.Contains(after, want) {
 			t.Fatalf("sunshine-headless.sh does not run %q after defining the helpers", want)
@@ -338,6 +340,41 @@ func TestSunshineHeadlessSetsHostKeysOnEveryStart(t *testing.T) {
 	wireplumber := strings.Index(text, "as_gamer_audio wireplumber >")
 	if pipewire < 0 || pulse < pipewire || wireplumber < pulse {
 		t.Fatalf("audio stack must start pipewire, pipewire-pulse, wireplumber in that order (offsets %d, %d, %d)", pipewire, pulse, wireplumber)
+	}
+}
+
+// The rate-control buffer and UPnP settings are written on every start from
+// an on/off word. An unset or unreadable value must fall back to the default
+// the launch script names (single-frame buffer on, UPnP off), never to
+// whatever an earlier conf saved.
+func TestSunshineSwitchDefaultsAndOverrides(t *testing.T) {
+	for _, tc := range []struct {
+		name, strict, upnp, wantStrict, wantUPnP string
+	}{
+		{name: "unset", wantStrict: "enabled", wantUPnP: "disabled"},
+		{name: "operator turns both around", strict: "disabled", upnp: "enabled", wantStrict: "disabled", wantUPnP: "enabled"},
+		{name: "other spellings", strict: "OFF", upnp: "True", wantStrict: "disabled", wantUPnP: "enabled"},
+		{name: "not an on/off word", strict: "maybe", upnp: "lan", wantStrict: "enabled", wantUPnP: "disabled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conf := filepath.Join(t.TempDir(), "sunshine.conf")
+			saved := "upnp = enabled\nvaapi_strict_rc_buffer = disabled\nstream_audio = enabled\n"
+			if err := os.WriteFile(conf, []byte(saved), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			runSunshineConfHelpers(t, conf, `
+set_sunshine_conf vaapi_strict_rc_buffer "$(sunshine_switch "${GAMING_VAAPI_STRICT_RC_BUFFER:-}" enabled)"
+set_sunshine_conf upnp "$(sunshine_switch "${GAMING_UPNP:-}" disabled)"
+`, "GAMING_VAAPI_STRICT_RC_BUFFER="+tc.strict, "GAMING_UPNP="+tc.upnp)
+			got, err := os.ReadFile(conf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "stream_audio = enabled\nvaapi_strict_rc_buffer = " + tc.wantStrict + "\nupnp = " + tc.wantUPnP + "\n"
+			if string(got) != want {
+				t.Fatalf("sunshine.conf:\n%s\nwant:\n%s", got, want)
+			}
+		})
 	}
 }
 

@@ -401,6 +401,16 @@ sunshine_webui_origins() {
     done
     printf '%s\n' "$origins"
 }
+
+# Print "enabled" or "disabled" for an on/off setting given as $1, or the
+# default $2 when $1 is empty or not an on/off word.
+sunshine_switch() {
+    case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" in
+        enabled|true|on|yes|1) echo enabled ;;
+        disabled|false|off|no|0) echo disabled ;;
+        *) echo "$2" ;;
+    esac
+}
 # <<< sunshine-conf helpers
 
 # Keys this host cannot stream without are set on every start, so a conf that
@@ -410,11 +420,27 @@ sunshine_webui_origins() {
 #   - adapter_name / capture: the dGPU render node and the wlroots capture.
 #   - file_state / file_apps: pairing state and the app list on the gaming
 #     volume.
+#   - vaapi_strict_rc_buffer: on an AMD card Sunshine's H.264 and HEVC rate
+#     control otherwise works over a one-second buffer, so a scene change can
+#     produce a frame 10 to 35 times the average size. Sunshine sends such a
+#     frame without error correction ("Skipping FEC for abnormally large
+#     encoded frame"), and one lost packet then costs the whole frame. On
+#     this host a two-hour 4K stream without the setting logged 25 such
+#     frames; about eight hours of streams with it logged 7, five of them
+#     in the seconds after a connect or a mode switch (2026-12-31 to
+#     2027-01-02). The cost is lower quality for a moment after a scene
+#     change; GAMING_VAAPI_STRICT_RC_BUFFER=disabled goes back to the
+#     one-second buffer.
+#   - upnp: off, so Sunshine never asks the router to forward its ports from
+#     the internet, whatever an earlier conf saved. Streaming is for clients
+#     on the LAN; GAMING_UPNP=enabled hands the choice back to the operator.
 set_sunshine_conf adapter_name "$GAMING_RENDER_NODE"
 set_sunshine_conf encoder vaapi
 set_sunshine_conf capture wlr
 set_sunshine_conf file_state "${SUNSHINE_STATE_DIR}/sunshine_state.json"
 set_sunshine_conf file_apps "$SUNSHINE_APPS"
+set_sunshine_conf vaapi_strict_rc_buffer "$(sunshine_switch "${GAMING_VAAPI_STRICT_RC_BUFFER:-}" enabled)"
+set_sunshine_conf upnp "$(sunshine_switch "${GAMING_UPNP:-}" disabled)"
 # Audio: let Sunshine record from the sink it selects for each client.
 UNPINNED_SINK="$(drop_sunshine_virtual_sink_pin)"
 if [ -n "$UNPINNED_SINK" ]; then
